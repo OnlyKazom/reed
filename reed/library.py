@@ -1,4 +1,4 @@
-"""The library: reed's own folders (independent of the file system) plus recently opened PDFs."""
+"""The library: reed's own folders (independent of the file system) plus recently opened files."""
 import os
 import re
 
@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, Q
                                QWidgetAction)
 
 from reed import icons, theme
-from reed.board import Board, _Draggable, display_name, drag_pixmap, is_pdf, make_mime, read_mime
+from reed.board import Board, _Draggable, drag_pixmap, make_mime, read_mime
+from reed.formats import dialog_filter, display_name, is_supported
 from reed.folderstyle import FolderDialog, emoji_font, paint_folder
 from reed.reader import doc_key
 from reed.store import FOLDER_COLORS, Store
@@ -375,14 +376,14 @@ class RecentPanel(DragHost, QFrame):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setWidget(self.rows_box)
         self.scroll.viewport().setAutoFillBackground(False)
-        self.empty = QLabel("PDFs you open will show up here.", objectName="dim", alignment=Qt.AlignCenter)
+        self.empty = QLabel("Files you open will show up here.", objectName="dim", alignment=Qt.AlignCenter)
         self.empty.setWordWrap(True)
-        open_btn = QPushButton("  Open a PDF…")
+        open_btn = QPushButton("  Open a file…")
         open_btn.setIcon(icons.icon("file"))
         open_btn.setCursor(Qt.PointingHandCursor)
         open_btn.setFocusPolicy(Qt.NoFocus)
-        open_btn.setToolTip("Open a PDF from your computer  (Ctrl+O)")
-        open_btn.clicked.connect(view.open_pdf_dialog)
+        open_btn.setToolTip("Open a file from your computer  (Ctrl+O)")
+        open_btn.clicked.connect(view.open_file_dialog)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 14, 10, 10)
@@ -618,7 +619,7 @@ class LibraryView(QWidget):
             tool_button("import", "Import a folder from disk", self.import_folder),
         ]
         self.folder_actions = [
-            tool_button("file", "Add PDFs to this folder  (Ctrl+Shift+O)", self.add_pdfs),
+            tool_button("file", "Add files to this folder  (Ctrl+Shift+O)", self.add_files),
             tool_button("group-plus", "New group  (Ctrl+Shift+G)", lambda: self.board.new_group(0)),
             tool_button("columns", "New column", lambda: self.board.new_column()),
             tool_button("edit", "Customize folder  (F2)", lambda: self.customize_folder(self.fid)),
@@ -700,9 +701,9 @@ class LibraryView(QWidget):
             self.addAction(a)
 
         add(["Backspace", "Alt+Up", "Alt+Left"], self.go_up)
-        add(["Ctrl+O"], self.open_pdf_dialog)
+        add(["Ctrl+O"], self.open_file_dialog)
         add(["Ctrl+Shift+N"], self.new_folder)
-        add(["Ctrl+Shift+O"], lambda: self.add_pdfs() if self.fid else None)
+        add(["Ctrl+Shift+O"], lambda: self.add_files() if self.fid else None)
         add(["Ctrl+Shift+G"], lambda: self.board.new_group(0) if self.fid else None)
         add(["F2"], lambda: self.customize_folder(self.fid) if self.fid else None)
         add(["F5"], self.refresh)
@@ -816,9 +817,9 @@ class LibraryView(QWidget):
         self.settings.setValue("recent", [p for p in (self.settings.value("recent", []) or []) if p != path])
         self.recent_panel.refresh()
 
-    def open_pdf_dialog(self):
+    def open_file_dialog(self):
         start = self.settings.value("import_dir", os.path.expanduser("~"))
-        path, _ = QFileDialog.getOpenFileName(self, "Open a PDF", start, "PDF files (*.pdf)")
+        path, _ = QFileDialog.getOpenFileName(self, "Open a file", start, dialog_filter())
         if path:
             self.settings.setValue("import_dir", os.path.dirname(path))
             self.openRequested.emit(path)
@@ -826,20 +827,23 @@ class LibraryView(QWidget):
     # ------------------------------------------------------------------ files
 
     def rename_file(self, path):
-        """Rename the PDF on disk and carry everything that refers to it over to the new name."""
+        """Rename the file on disk (keeping its extension) and carry everything that refers to it over."""
         if not os.path.exists(path):
             QMessageBox.warning(self, "Rename file", f"Couldn't find\n{path}")
             return
         name, ok = QInputDialog.getText(self, "Rename file", "New name:", text=display_name(path))
-        name = name.strip().removesuffix(".pdf").removesuffix(".PDF").strip() if ok else ""
+        ext = os.path.splitext(path)[1]
+        name = name.strip() if ok else ""
+        if name.lower().endswith(ext.lower()) and ext:
+            name = name[:-len(ext)].strip()
         if not name or name == display_name(path):
             return
         if "/" in name:
             QMessageBox.warning(self, "Rename file", "A file name can't contain “/”.")
             return
-        new = os.path.join(os.path.dirname(path), name + ".pdf")
+        new = os.path.join(os.path.dirname(path), name + ext)
         if os.path.exists(new):
-            QMessageBox.warning(self, "Rename file", f"There's already a file called “{name}.pdf” there.")
+            QMessageBox.warning(self, "Rename file", f"There's already a file called “{name}{ext}” there.")
             return
         try:
             os.rename(path, new)
@@ -899,17 +903,17 @@ class LibraryView(QWidget):
             return
         n = len(self.store.files(folder))
         msg = f"Delete the folder “{folder['name']}”"
-        msg += f" and its {n} PDF{'s' * (n != 1)}?" if n else "?"
+        msg += f" and its {n} file{'s' * (n != 1)}?" if n else "?"
         msg += f"\n\nThis moves {self.store.folder_dir(folder)} to the trash."
         if QMessageBox.question(self, "Delete folder", msg) == QMessageBox.Yes:
             self.store.delete_folder(fid)
             self._report_trash_failures()
 
-    def add_pdfs(self):
+    def add_files(self):
         if self.fid is None:
             return
         start = self.settings.value("import_dir", os.path.expanduser("~"))
-        paths, _ = QFileDialog.getOpenFileNames(self, "Add PDFs to this folder", start, "PDF files (*.pdf)")
+        paths, _ = QFileDialog.getOpenFileNames(self, "Add files to this folder", start, dialog_filter())
         if paths:
             self.settings.setValue("import_dir", os.path.dirname(paths[0]))
             self.store.place_files(self.fid, sorted(paths, key=lambda p: natural_key(os.path.basename(p))))
@@ -917,7 +921,7 @@ class LibraryView(QWidget):
     def import_folder(self):
         """Make a reed folder from a folder on disk; its sub-folders become groups."""
         start = self.settings.value("import_dir", os.path.expanduser("~"))
-        root = QFileDialog.getExistingDirectory(self, "Import a folder of PDFs", start)
+        root = QFileDialog.getExistingDirectory(self, "Import a folder of files", start)
         if root:
             self.settings.setValue("import_dir", root)
             self.import_path(root)
@@ -926,13 +930,13 @@ class LibraryView(QWidget):
         groups = []
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = sorted((d for d in dirnames if not d.startswith(".")), key=natural_key)
-            pdfs = sorted((f for f in filenames if is_pdf(f)), key=natural_key)
-            if pdfs:
+            found = sorted((f for f in filenames if not f.startswith(".") and is_supported(f)), key=natural_key)
+            if found:
                 rel = os.path.relpath(dirpath, root)
                 groups.append(("" if rel == "." else rel.replace(os.sep, " › "),
-                               [os.path.join(dirpath, f) for f in pdfs]))
+                               [os.path.join(dirpath, f) for f in found]))
         if not groups:
-            QMessageBox.information(self, "Import folder", "No PDFs found in that folder.")
+            QMessageBox.information(self, "Import folder", "No supported files found in that folder.")
             return
         color = FOLDER_COLORS[len(self.store.folders) % len(FOLDER_COLORS)]
         QApplication.setOverrideCursor(Qt.WaitCursor)      # copying can take a moment

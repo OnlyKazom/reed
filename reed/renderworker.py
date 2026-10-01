@@ -3,7 +3,7 @@
 PyMuPDF can't be used from several threads, so the heavy lifting runs in its own
 process. The window sends small request dicts over a pipe and gets results back:
 
-  open    {path, password}            → opened {path, ok, needs_pass, error, sizes, toc, title}
+  open    {path, password}            → opened {path, ok, needs_pass, error, sizes, toc, title, reflowable}
   want    {path, items: [[page, scale, clip]]}
                                       → rendered {path, page, scale, clip, w, h, stride, samples}  (one per item)
                                         clip is None for a whole page, or (x0, y0, x1, y1) in page points
@@ -19,6 +19,7 @@ then text, then search (in small steps), then thumbnails.
 
 This module must not import Qt: it's started with multiprocessing's "spawn".
 """
+import io
 from collections import OrderedDict
 
 import pymupdf
@@ -26,16 +27,29 @@ import pymupdf
 MAX_PAGE_PIXELS = 24_000_000
 SEARCH_STEP = 8          # pages searched before checking for more urgent work
 MAX_OPEN_DOCS = 3
+REFLOW_RECT = pymupdf.Rect(0, 0, 520, 720)      # page size (points) that e-books are laid out into
+REFLOW_FONT = 12                                # ... and their base font size
 
 
 def open_fast(path: str, password: str = None) -> pymupdf.Document:
-    """Open a document, minus the parts that only slow rendering down.
+    """Open any supported file as a paged document, minus the parts that only slow rendering down.
+
+    E-books (EPUB, MOBI, FB2) have no pages of their own, so they're laid out into fixed
+    pages first; the layout never changes, so a saved reading position always points at
+    the same place. WebP isn't known to MuPDF, so it's converted to PNG in memory.
 
     Tagged PDFs carry an accessibility "structure tree"; MuPDF consults it for every
     marked-content run while drawing, which can take seconds per page in big books.
     We never use it, so detach it from this in-memory copy (the file isn't changed).
     """
+    if path.lower().endswith(".webp"):
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.open(path).convert("RGBA").save(buf, "PNG")
+        return pymupdf.open(stream=buf.getvalue(), filetype="png")
     doc = pymupdf.open(path)
+    if doc.is_reflowable:
+        doc.layout(REFLOW_RECT, fontsize=REFLOW_FONT)
     if doc.needs_pass and password:
         doc.authenticate(password)
     if doc.is_pdf and not doc.needs_pass:
@@ -135,11 +149,14 @@ class Worker:
             self.docs.move_to_end(path)
             while len(self.docs) > MAX_OPEN_DOCS:
                 self.docs.popitem(last=False)[1].close()
-            sizes = []
-            for i in range(doc.page_count):
-                r = doc[i].rect
-                sizes.append((r.width, r.height))
-            reply.update(ok=True, sizes=sizes, toc=doc.get_toc(simple=True),
+            if doc.is_reflowable:        # every page has the layout's size
+                sizes = [(REFLOW_RECT.width, REFLOW_RECT.height)] * doc.page_count
+            else:
+                sizes = []
+                for i in range(doc.page_count):
+                    r = doc[i].rect
+                    sizes.append((r.width, r.height))
+            reply.update(ok=True, sizes=sizes, toc=doc.get_toc(simple=True), reflowable=doc.is_reflowable,
                          title=(doc.metadata or {}).get("title") or "")
         except Exception as exc:
             reply["error"] = str(exc)

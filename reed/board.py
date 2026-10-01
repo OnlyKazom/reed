@@ -8,21 +8,13 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QInputDialog, 
                                QScrollArea, QVBoxLayout, QWidget)
 
 from reed import theme
+from reed.formats import display_name, is_supported
 from reed.thumbs import paint_thumb
 
 MIME = "application/x-reed-item"
 ROW_H = 46
 MIN_COL_W = 300
 HEADER_H = 32
-
-
-def is_pdf(path: str) -> bool:
-    return path.lower().endswith(".pdf")
-
-
-def display_name(path: str) -> str:
-    name = os.path.basename(path)
-    return name[:-4] if is_pdf(name) else name
 
 
 def make_mime(payload: dict) -> QMimeData:
@@ -34,14 +26,14 @@ def make_mime(payload: dict) -> QMimeData:
 
 
 def read_mime(md: QMimeData):
-    """Drag payload: our own items, or PDFs dropped from a file manager as {"kind": "files"}."""
+    """Drag payload: our own items, or files dropped from a file manager as {"kind": "files"}."""
     if md.hasFormat(MIME):
         try:
             return json.loads(bytes(md.data(MIME)).decode())
         except ValueError:
             return None
     if md.hasUrls():
-        paths = [u.toLocalFile() for u in md.urls() if u.isLocalFile() and is_pdf(u.toLocalFile())]
+        paths = [u.toLocalFile() for u in md.urls() if u.isLocalFile() and is_supported(u.toLocalFile())]
         if paths:
             return {"kind": "files", "paths": paths}
     return None
@@ -251,7 +243,7 @@ class GroupWidget(QWidget):
             lay.addWidget(row)
         self.hint = None
         if not group["items"]:
-            self.hint = EmptyHint("Drop PDFs here" if only_group else "Empty group — drop files here")
+            self.hint = EmptyHint("Drop files here" if only_group else "Empty group — drop files here")
             lay.addWidget(self.hint)
 
 
@@ -427,7 +419,7 @@ class Board(QWidget):
         n = len(paths)
         if n == 0:
             return True
-        files = f"“{display_name(paths[0])}”" if n == 1 else f"its {n} PDFs"
+        files = f"“{display_name(paths[0])}”" if n == 1 else f"its {n} files"
         msg = f"{what}\n\nThis moves {files} to the trash." if what else f"Move {files} to the trash?"
         return QMessageBox.question(self, title, msg) == QMessageBox.Yes
 

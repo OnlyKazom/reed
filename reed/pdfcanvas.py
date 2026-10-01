@@ -23,6 +23,7 @@ DETAIL_MARGIN = 0.5              # detail covers the view plus this fraction of 
 WHEEL_STEP = 110                 # px per mouse-wheel notch
 ZOOM_SETTLE_MS = 120             # while zooming, wait this long before asking for sharp pages
 LINK_URI = 2                     # MuPDF link kind for web links
+REFLOW_MAX_FIT = 1.6             # e-book pages are laid out for reading size; "fit width" stops growing here
 
 SELECTION = QColor(138, 180, 255, 95)
 SEARCH_HIT = QColor(255, 210, 80, 110)
@@ -115,6 +116,7 @@ class PdfCanvas(QAbstractScrollArea):
 
         self.path = None
         self.password = None
+        self._max_fit = MAX_ZOOM
         self.night = False
         self._sizes = []         # page sizes in points
         self._rects = []         # page rects in canvas pixels
@@ -160,6 +162,7 @@ class PdfCanvas(QAbstractScrollArea):
         """Show a document the worker has opened (info = its "opened" reply)."""
         self.close()
         self.path, self.password = path, password
+        self._max_fit = REFLOW_MAX_FIT if info.get("reflowable") else MAX_ZOOM
         self._sizes = [tuple(s) for s in info["sizes"]]
         self._fit = "width"
         self._relayout()
@@ -217,9 +220,9 @@ class PdfCanvas(QAbstractScrollArea):
         max_w = max(w for w, h in self._sizes)
         max_h = max(h for w, h in self._sizes)
         if self._fit == "width":
-            self._zoom = (vw - 2 * MARGIN) / max_w
+            self._zoom = min((vw - 2 * MARGIN) / max_w, self._max_fit)
         elif self._fit == "page":
-            self._zoom = min((vw - 2 * MARGIN) / max_w, (vh - 2 * GAP) / max_h)
+            self._zoom = min((vw - 2 * MARGIN) / max_w, (vh - 2 * GAP) / max_h, self._max_fit)
         self._zoom = min(max(self._zoom, MIN_ZOOM), MAX_ZOOM)
         z = self._zoom
         content_w = max(vw, max_w * z + 2 * MARGIN)

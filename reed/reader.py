@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHB
                                QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from reed import icons, theme
+from reed.formats import default_fit, display_name
 from reed.pdfcanvas import PdfCanvas
 from reed.renderclient import RenderClient
 
@@ -442,7 +443,7 @@ class ReaderView(QWidget):
         self.save_state()
         self.path = path
         self._fill_toc(info["toc"])
-        self.title.setText(info["title"] or os.path.basename(path)[:-4])
+        self.title.setText(info["title"] or display_name(path))
         self.canvas.open(path, info, password)
         self.page_total.setText(f"/ {self.canvas.page_count}")
         self._restore_state()
@@ -473,7 +474,7 @@ class ReaderView(QWidget):
 
     def _restore_state(self):
         key = f"docs/{doc_key(self.path)}"
-        fit = self.settings.value(f"{key}/fit", "width")
+        fit = self.settings.value(f"{key}/fit", default_fit(self.path))
         if fit:
             self.canvas.set_fit(fit)
         else:

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QMessageBox, QStackedW
                                QVBoxLayout, QWidget)
 
 from reed import blur, icons, theme
+from reed.formats import display_name
 from reed.help import HelpOverlay
 from reed.library import LibraryView
 from reed.reader import ReaderView, reading_progress
@@ -116,7 +117,7 @@ class MainWindow(QMainWindow):
             return
         recent = [p for p in (self.settings.value("recent", []) or []) if p != path]
         self.settings.setValue("recent", [path] + recent[:29])
-        self.setWindowTitle(f"{os.path.basename(path)[:-4]} — reed")
+        self.setWindowTitle(f"{display_name(path)} — reed")
         if self._animations_on() and self.stack.currentWidget() is self.library:
             self._animate_to(self.reader, self.library.grab(), self._snapshot_reader(), forward=True)
         else:
@@ -150,7 +151,7 @@ class MainWindow(QMainWindow):
             self.library.go_up()
 
     def go_forward(self):
-        """Mouse forward button in the library reopens the last read PDF."""
+        """Mouse forward button in the library reopens the last file you read."""
         if self.stack.currentWidget() is self.library:
             recent = [p for p in (self.settings.value("recent", []) or []) if os.path.exists(p)]
             if recent:

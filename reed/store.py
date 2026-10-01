@@ -1,8 +1,8 @@
-"""reed's library: folders → columns → groups → ordered PDFs.
+"""reed's library: folders → columns → groups → ordered files (PDFs, e-books, comics, images…).
 
-Each reed folder owns a real directory, ~/Documents/reed/<folder>/, and the PDFs
-in it. Adding a PDF to a folder copies it there (the original is left alone);
-deleting a file, group, column or folder moves its PDFs to the trash. Columns
+Each reed folder owns a real directory, ~/Documents/reed/<folder>/, and the files
+in it. Adding a file to a folder copies it there (the original is left alone);
+deleting a file, group, column or folder moves its files to the trash. Columns
 and groups are reed-only organization and never move files around on disk.
 
 The structure lives in one JSON file (~/.local/share/reed/library.json), saved
@@ -18,6 +18,8 @@ import uuid
 
 from PySide6.QtCore import QFile, QObject, QStandardPaths, Signal
 
+from reed.formats import is_supported
+
 FOLDER_COLORS = ["#8ab4ff", "#7ad7c4", "#9ee493", "#f6d365", "#ffb37a", "#ff8fa3",
                  "#d29bff", "#a3a8b8", "#5fb3ff", "#ff7a7a", "#c7a27a", "#6be0ff"]
 
@@ -32,10 +34,6 @@ def new_group(title: str = "") -> dict:
 
 def new_column(title: str = "") -> dict:
     return {"id": _id(), "title": title, "groups": [new_group()]}
-
-
-def is_pdf(name: str) -> bool:
-    return name.lower().endswith(".pdf")
 
 
 def default_root() -> str:
@@ -135,7 +133,7 @@ class Store(QObject):
         n = 2
         while os.path.exists(dst):
             if os.path.getsize(dst) == os.path.getsize(src) and filecmp.cmp(src, dst, shallow=False):
-                return dst       # the same PDF is already in this folder
+                return dst       # the same file is already in this folder
             dst = os.path.join(fdir, f"{stem} ({n}){ext}")
             n += 1
         shutil.copy2(src, dst)
@@ -145,7 +143,7 @@ class Store(QObject):
     # ------------------------------------------------------------------ syncing with the disk
 
     def sync(self):
-        """Migrate old link-only folders, and pick up PDFs/folders added to the library root by hand."""
+        """Migrate old link-only folders, and pick up files/folders added to the library root by hand."""
         changes, dirty = [], False
         os.makedirs(self.root, exist_ok=True)
         for folder in self.folders:
@@ -162,11 +160,12 @@ class Store(QObject):
                         if new != p:
                             group["items"][i] = new
                             dirty = True
-            # PDFs dropped into the folder's directory from outside reed
+            # files dropped into the folder's directory from outside reed
             if os.path.isdir(fdir):
                 known = {os.path.normpath(p) for p in self.files(folder)}
                 extra = sorted(e.path for e in os.scandir(fdir)
-                               if e.is_file() and is_pdf(e.name) and os.path.normpath(e.path) not in known)
+                               if e.is_file() and not e.name.startswith(".") and is_supported(e.name)
+                               and os.path.normpath(e.path) not in known)
                 if extra:
                     self._ensure_group(folder, 0)
                     folder["columns"][0]["groups"][-1]["items"].extend(extra)
@@ -175,7 +174,8 @@ class Store(QObject):
         owned = {f["dir"] for f in self.folders}
         for e in sorted(os.scandir(self.root), key=lambda e: e.name.lower()):
             if e.is_dir() and not e.name.startswith(".") and e.name not in owned:
-                pdfs = sorted(x.path for x in os.scandir(e.path) if x.is_file() and is_pdf(x.name))
+                pdfs = sorted(x.path for x in os.scandir(e.path)
+                              if x.is_file() and not x.name.startswith(".") and is_supported(x.name))
                 folder = {"id": _id(), "name": e.name, "dir": e.name, "emoji": "",
                           "color": FOLDER_COLORS[len(self.folders) % len(FOLDER_COLORS)],
                           "columns": [new_column()]}
@@ -225,7 +225,7 @@ class Store(QObject):
             self.pathsChanged.emit(changes)
 
     def delete_folder(self, fid: str):
-        """Delete the folder and move its directory (with all its PDFs) to the trash."""
+        """Delete the folder and move its directory (with all its files) to the trash."""
         folder = self.folder(fid)
         if folder is None:
             return
