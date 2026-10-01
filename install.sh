@@ -38,5 +38,12 @@ MimeType=application/pdf;
 StartupWMClass=reed
 DESKTOP
 update-desktop-database "$APPS" 2>/dev/null || true
-kbuildsycoca6 >/dev/null 2>&1 || true
+# Plasma caches icons in memory: mark the icon theme as changed, refresh the app
+# database, and restart KRunner so it shows the current icon.
+touch "$HOME/.local/share/icons/hicolor" "$ICONS"
+gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+if pgrep -x krunner >/dev/null; then
+    kquitapp6 krunner >/dev/null 2>&1 || true      # it starts again on demand (Alt+Space)
+fi
 echo "Installed. Find 'reed' in KRunner / the app launcher, or run: reed [file.pdf]"
