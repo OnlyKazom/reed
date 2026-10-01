@@ -24,15 +24,16 @@ READER = [
 ]
 
 LIBRARY = [
-    ("Open", "Enter  ·  Double click"),
-    ("Parent folder", "Backspace  ·  Alt+↑  ·  Mouse back"),
+    ("Open a file / folder", "Click"),
+    ("All folders", "Backspace  ·  Alt+↑  ·  Mouse back"),
     ("Reopen last PDF", "Mouse forward"),
-    ("Library root", "Alt+Home"),
-    ("Search", "Ctrl+F  ·  /"),
+    ("Open a PDF from disk", "Ctrl+O"),
     ("New folder", "Ctrl+Shift+N"),
-    ("Add PDFs", "Ctrl+O  ·  Drop files"),
-    ("Move into folder", "Drag onto a folder or path"),
-    ("Rename  ·  Trash", "F2  ·  Delete"),
+    ("In a folder: add PDFs  ·  new group", "Ctrl+Shift+O  ·  Ctrl+Shift+G"),
+    ("Customize folder", "F2  ·  right-click a folder"),
+    ("Rearrange files, groups, columns", "Drag and drop"),
+    ("File a recent PDF", "Drag it onto a folder or into a group"),
+    ("Rename a group / column", "Double-click its title"),
 ]
 
 GENERAL = [

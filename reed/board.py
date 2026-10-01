@@ -1,0 +1,560 @@
+"""Inside a folder: columns → groups → numbered files, all rearrangeable by drag and drop."""
+import json
+import os
+
+from PySide6.QtCore import QMimeData, QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QPainter, QPixmap
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QInputDialog, QMenu, QMessageBox, QPushButton,
+                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+
+from reed import icons, theme
+
+MIME = "application/x-reed-item"
+ROW_H = 34
+HEADER_H = 32
+
+
+def is_pdf(path: str) -> bool:
+    return path.lower().endswith(".pdf")
+
+
+def display_name(path: str) -> str:
+    name = os.path.basename(path)
+    return name[:-4] if is_pdf(name) else name
+
+
+def make_mime(payload: dict) -> QMimeData:
+    md = QMimeData()
+    md.setData(MIME, json.dumps(payload).encode())
+    if payload.get("kind") == "file":
+        md.setUrls([QUrl.fromLocalFile(payload["path"])])
+    return md
+
+
+def read_mime(md: QMimeData):
+    """Drag payload: our own items, or PDFs dropped from a file manager as {"kind": "files"}."""
+    if md.hasFormat(MIME):
+        try:
+            return json.loads(bytes(md.data(MIME)).decode())
+        except ValueError:
+            return None
+    if md.hasUrls():
+        paths = [u.toLocalFile() for u in md.urls() if u.isLocalFile() and is_pdf(u.toLocalFile())]
+        if paths:
+            return {"kind": "files", "paths": paths}
+    return None
+
+
+def drag_pixmap(widget: QWidget) -> QPixmap:
+    src = widget.grab()
+    pm = QPixmap(src.size())
+    pm.setDevicePixelRatio(src.devicePixelRatio())
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setOpacity(0.85)
+    p.drawPixmap(0, 0, src)
+    p.end()
+    return pm
+
+
+class _Draggable(QWidget):
+    """Starts a drag after the pointer moves a little; a plain click calls clicked()."""
+
+    def __init__(self, board, parent=None):
+        super().__init__(parent)
+        self.board = board
+        self._press = None
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WA_Hover)
+
+    def payload(self):
+        return None
+
+    def clicked(self):
+        pass
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._press = event.position().toPoint()
+
+    def mouseMoveEvent(self, event):
+        if self._press is not None and event.buttons() & Qt.LeftButton and \
+                (event.position().toPoint() - self._press).manhattanLength() >= QApplication.startDragDistance():
+            press, self._press = self._press, None
+            payload = self.payload()
+            if payload:
+                self.board.start_drag(self, payload, press)
+
+    def mouseReleaseEvent(self, event):
+        if self._press is not None and event.button() == Qt.LeftButton:
+            self._press = None
+            self.clicked()
+
+    def enterEvent(self, event):
+        self.update()
+
+    def leaveEvent(self, event):
+        self.update()
+
+
+class FileRow(_Draggable):
+    def __init__(self, board, path, number, ci, gi):
+        super().__init__(board)
+        self.path, self.number, self.ci, self.gi = path, number, ci, gi
+        self.missing = not os.path.exists(path)
+        self.progress = board.progress(path)
+        self.setFixedHeight(ROW_H)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(path + ("\n(file not found)" if self.missing else ""))
+
+    def payload(self):
+        return {"kind": "file", "folder": self.board.fid, "path": self.path}
+
+    def clicked(self):
+        self.board.open_file(self.path)
+
+    def contextMenuEvent(self, event):
+        self.board.file_menu(self, event.globalPos())
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        if self.underMouse():
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 18))
+            p.drawRoundedRect(r.adjusted(0, 1, 0, -1), 8, 8)
+        fm = QFontMetrics(self.font())
+        p.setPen(theme.TEXT_DIM)
+        num_w = 30
+        p.drawText(QRectF(0, 0, num_w, r.height()), Qt.AlignRight | Qt.AlignVCenter, f"{self.number}")
+        right = r.width() - 10
+        if self.progress:
+            label = "✓" if self.progress >= 0.98 else f"{round(self.progress * 100)}%"
+            lw = fm.horizontalAdvance(label) + 4
+            p.drawText(QRectF(right - lw, 0, lw, r.height()), Qt.AlignRight | Qt.AlignVCenter, label)
+            right -= lw + 10
+        x = num_w + 12
+        font = QFont(self.font())
+        font.setStrikeOut(self.missing)
+        p.setFont(font)
+        p.setPen(theme.TEXT_DIM if self.missing else theme.TEXT)
+        name = fm.elidedText(display_name(self.path), Qt.ElideRight, int(right - x))
+        p.drawText(QRectF(x, 0, right - x, r.height()), Qt.AlignLeft | Qt.AlignVCenter, name)
+
+
+class GroupHeader(_Draggable):
+    def __init__(self, board, ci, gi, title, count, color):
+        super().__init__(board)
+        self.ci, self.gi, self.title, self.count, self.color = ci, gi, title, count, color
+        self.setFixedHeight(HEADER_H)
+        self.setCursor(Qt.OpenHandCursor)
+        self.setToolTip("Drag to move this group · double-click to rename")
+
+    def payload(self):
+        return {"kind": "group", "folder": self.board.fid, "ci": self.ci, "gi": self.gi}
+
+    def mouseDoubleClickEvent(self, event):
+        self.board.rename_group(self.ci, self.gi)
+
+    def contextMenuEvent(self, event):
+        self.board.group_menu(self.ci, self.gi, event.globalPos())
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        if self.underMouse():
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 12))
+            p.drawRoundedRect(r, 8, 8)
+        font = QFont(self.font())
+        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.08)
+        p.setFont(font)
+        p.setPen(QColor(self.color).lighter(115))
+        fm = QFontMetrics(font)
+        title = fm.elidedText(self.title, Qt.ElideRight, int(r.width() - 60))
+        p.drawText(r.adjusted(10, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, title)
+        p.setFont(self.font())
+        p.setPen(theme.TEXT_DIM)
+        p.drawText(r.adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter, str(self.count))
+
+
+class ColumnHeader(_Draggable):
+    def __init__(self, board, ci, title):
+        super().__init__(board)
+        self.ci, self.title = ci, title
+        self.setFixedHeight(HEADER_H + 4)
+        self.setCursor(Qt.OpenHandCursor)
+        self.setToolTip("Drag to move this column · double-click to rename")
+
+    def payload(self):
+        return {"kind": "column", "folder": self.board.fid, "ci": self.ci}
+
+    def mouseDoubleClickEvent(self, event):
+        self.board.rename_column(self.ci)
+
+    def contextMenuEvent(self, event):
+        self.board.column_menu(self.ci, event.globalPos())
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        r = QRectF(self.rect()).adjusted(10, 0, -10, 0)
+        font = QFont(self.font())
+        font.setPointSizeF(font.pointSizeF() * 1.2)
+        font.setWeight(QFont.DemiBold)
+        p.setFont(font)
+        p.setPen(theme.TEXT if self.title else theme.TEXT_DIM)
+        p.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, self.title or f"Column {self.ci + 1}")
+        p.setPen(QColor(255, 255, 255, 30))
+        p.drawLine(int(r.left()), self.height() - 1, int(r.right()), self.height() - 1)
+
+
+class EmptyHint(QWidget):
+    def __init__(self, text):
+        super().__init__()
+        self.text = text
+        self.setFixedHeight(ROW_H + 10)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(4, 4, -4, -4)
+        pen = p.pen()
+        pen.setColor(QColor(255, 255, 255, 40))
+        pen.setStyle(Qt.DashLine)
+        p.setPen(pen)
+        p.drawRoundedRect(r, 8, 8)
+        p.setPen(theme.TEXT_DIM)
+        p.drawText(r, Qt.AlignCenter, self.text)
+
+
+class GroupWidget(QWidget):
+    def __init__(self, board, ci, gi, group, color, only_group):
+        super().__init__()
+        self.ci, self.gi = ci, gi
+        self.rows = []
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 6)
+        lay.setSpacing(0)
+        self.header = None
+        if group["title"]:
+            self.header = GroupHeader(board, ci, gi, group["title"], len(group["items"]), color)
+            lay.addWidget(self.header)
+        for n, path in enumerate(group["items"], 1):
+            row = FileRow(board, path, n, ci, gi)
+            self.rows.append(row)
+            lay.addWidget(row)
+        self.hint = None
+        if not group["items"]:
+            self.hint = EmptyHint("Drop PDFs here" if only_group else "Empty group — drop files here")
+            lay.addWidget(self.hint)
+
+
+class ColumnWidget(QFrame):
+    def __init__(self, board, ci, column, color, show_header, width):
+        super().__init__()
+        self.ci = ci
+        self.setObjectName("boardColumn")
+        self.setFixedWidth(width)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Maximum)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(2)
+        if show_header:
+            lay.addWidget(ColumnHeader(board, ci, column["title"]))
+            lay.addSpacing(4)
+        self.groups = []
+        only = len(column["groups"]) == 1
+        for gi, group in enumerate(column["groups"]):
+            g = GroupWidget(board, ci, gi, group, color, only)
+            self.groups.append(g)
+            lay.addWidget(g)
+        add = QPushButton("+  New group", objectName="ghost")
+        add.setCursor(Qt.PointingHandCursor)
+        add.setFocusPolicy(Qt.NoFocus)
+        add.clicked.connect(lambda: board.new_group(ci))
+        lay.addWidget(add, 0, Qt.AlignLeft)
+
+
+class Board(QWidget):
+    """The folder's content. Lives inside a QScrollArea (both directions)."""
+    openRequested = Signal(str)
+
+    def __init__(self, store, progress, scroll: QScrollArea):
+        super().__init__()
+        self.store, self.progress, self.scroll = store, progress, scroll
+        self.fid = None
+        self.columns = []
+        self.setAcceptDrops(True)
+        self._dragging = False
+        self._deferred = None
+        self._layout = QHBoxLayout(self)
+        self._layout.setContentsMargins(28, 6, 28, 28)
+        self._layout.setSpacing(14)
+        self._layout.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.indicator = QFrame(self)
+        self.indicator.setStyleSheet(f"background: {theme.ACCENT.name()}; border-radius: 2px;")
+        self.indicator.hide()
+        self._autoscroll = QTimer(self, interval=16)
+        self._autoscroll.timeout.connect(self._do_autoscroll)
+        self._scroll_dir = QPoint()
+
+    # ------------------------------------------------------------------ building
+
+    def set_folder(self, fid):
+        self.fid = fid
+        self.rebuild()
+
+    def rebuild(self):
+        while self._layout.count():
+            item = self._layout.takeAt(0)
+            if item.widget():
+                item.widget().hide()
+                item.widget().deleteLater()
+        self.columns = []
+        folder = self.store.folder(self.fid) if self.fid else None
+        if folder is None:
+            return
+        cols = folder["columns"]
+        multi = len(cols) > 1
+        width = 330 if multi else 560
+        for ci, col in enumerate(cols):
+            w = ColumnWidget(self, ci, col, folder["color"], multi or bool(col["title"]), width)
+            self.columns.append(w)
+            self._layout.addWidget(w, 0, Qt.AlignTop)
+        add = QPushButton("+  Column", objectName="ghost")
+        add.setToolTip("Add a column")
+        add.setCursor(Qt.PointingHandCursor)
+        add.setFocusPolicy(Qt.NoFocus)
+        add.clicked.connect(self.new_column)
+        self._layout.addWidget(add, 0, Qt.AlignTop)
+        self.indicator.raise_()
+
+    # ------------------------------------------------------------------ actions
+
+    def open_file(self, path):
+        if os.path.exists(path):
+            self.openRequested.emit(path)
+            return
+        if QMessageBox.question(self, "File not found",
+                                f"“{display_name(path)}” isn't at\n{path}\nany more.\n\nRemove it from this folder?") \
+                == QMessageBox.Yes:
+            self.store.remove_file(self.fid, path)
+
+    def _ask(self, title, label, text=""):
+        value, ok = QInputDialog.getText(self, title, label, text=text)
+        return value.strip() if ok else None
+
+    def new_group(self, ci=0):
+        title = self._ask("New group", "Group name:")
+        if title:
+            self.store.add_group(self.fid, ci, title)
+
+    def rename_group(self, ci, gi):
+        group = self.store.folder(self.fid)["columns"][ci]["groups"][gi]
+        title = self._ask("Rename group", "Group name:", group["title"])
+        if title is not None:
+            self.store.rename_group(self.fid, ci, gi, title)
+
+    def new_column(self):
+        self.store.add_column(self.fid)
+        QTimer.singleShot(50, lambda: self.scroll.horizontalScrollBar().setValue(
+            self.scroll.horizontalScrollBar().maximum()))
+
+    def rename_column(self, ci):
+        col = self.store.folder(self.fid)["columns"][ci]
+        title = self._ask("Rename column", "Column name:", col["title"])
+        if title is not None:
+            self.store.rename_column(self.fid, ci, title)
+
+    def sort_group(self, ci, gi):
+        folder = self.store.folder(self.fid)
+        items = folder["columns"][ci]["groups"][gi]["items"]
+        items.sort(key=lambda p: display_name(p).lower())
+        self.store.save()
+
+    def file_menu(self, row: FileRow, pos):
+        folder = self.store.folder(self.fid)
+        menu = QMenu(self)
+        menu.addAction("Open", lambda: self.open_file(row.path))
+        move = menu.addMenu("Move to group")
+        for ci, col in enumerate(folder["columns"]):
+            for gi, group in enumerate(col["groups"]):
+                label = group["title"] or "(untitled)"
+                if len(folder["columns"]) > 1:
+                    label = f"{col['title'] or f'Column {ci + 1}'}  ›  {label}"
+                a = move.addAction(label, lambda ci=ci, gi=gi: self.store.place_files(self.fid, [row.path], ci, gi))
+                a.setEnabled((ci, gi) != (row.ci, row.gi))
+        menu.addAction("Show in file manager", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(os.path.dirname(row.path))))
+        menu.addSeparator()
+        menu.addAction("Remove from folder", lambda: self.store.remove_file(self.fid, row.path))
+        menu.exec(pos)
+
+    def group_menu(self, ci, gi, pos):
+        menu = QMenu(self)
+        menu.addAction("Rename…", lambda: self.rename_group(ci, gi))
+        menu.addAction("Sort A → Z", lambda: self.sort_group(ci, gi))
+        menu.addSeparator()
+        menu.addAction("Delete group (keeps its files)", lambda: self.store.delete_group(self.fid, ci, gi))
+        menu.exec(pos)
+
+    def column_menu(self, ci, pos):
+        menu = QMenu(self)
+        menu.addAction("Rename…", lambda: self.rename_column(ci))
+        menu.addAction("New group", lambda: self.new_group(ci))
+        menu.addSeparator()
+        menu.addAction("Delete column (keeps its files)", lambda: self.store.delete_column(self.fid, ci))
+        menu.exec(pos)
+
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        menu.addAction("New group", lambda: self.new_group(self._column_at(self.mapFromGlobal(event.globalPos()))))
+        menu.addAction("New column", self.new_column)
+        menu.exec(event.globalPos())
+
+    # ------------------------------------------------------------------ drag & drop
+
+    def start_drag(self, widget, payload, hotspot):
+        drag = QDrag(self)
+        drag.setMimeData(make_mime(payload))
+        drag.setPixmap(drag_pixmap(widget))
+        drag.setHotSpot(hotspot)
+        self._dragging, self._deferred = True, None
+        drag.exec(Qt.MoveAction)
+        self._dragging = False
+        self._end_drag_feedback()
+        # Apply our own moves only after the drag has finished: the store update rebuilds
+        # the board, which must not happen while the dragged widget is still in use.
+        if self._deferred:
+            action, self._deferred = self._deferred, None
+            action()
+
+    def _rect_in_board(self, w: QWidget) -> QRect:
+        return QRect(w.mapTo(self, QPoint(0, 0)), w.size())
+
+    def _column_at(self, pos: QPoint) -> int:
+        if not self.columns:
+            return 0
+        best, best_d = 0, None
+        for ci, col in enumerate(self.columns):
+            r = self._rect_in_board(col)
+            d = 0 if r.left() <= pos.x() <= r.right() else min(abs(pos.x() - r.left()), abs(pos.x() - r.right()))
+            if best_d is None or d < best_d:
+                best, best_d = ci, d
+        return best
+
+    def _target(self, payload, pos: QPoint):
+        """Where a drop at pos would land, plus the indicator rectangle to show."""
+        kind = payload.get("kind")
+        if kind == "column":
+            rects = [self._rect_in_board(c) for c in self.columns]
+            index = sum(1 for r in rects if r.center().x() < pos.x())
+            x = rects[index].left() - 9 if index < len(rects) else rects[-1].right() + 6
+            top, bottom = min(r.top() for r in rects), max(r.bottom() for r in rects)
+            return ("column", index), QRect(x, top, 3, bottom - top)
+        ci = self._column_at(pos)
+        col = self.columns[ci]
+        crect = self._rect_in_board(col)
+        if kind == "group":
+            grects = [self._rect_in_board(g) for g in col.groups]
+            index = sum(1 for r in grects if r.center().y() < pos.y())
+            y = grects[index].top() - 2 if index < len(grects) else grects[-1].bottom() + 1
+            return ("group", ci, index), QRect(crect.left() + 10, y, crect.width() - 20, 3)
+        if kind in ("file", "files"):
+            groups = col.groups
+            gi = len(groups) - 1
+            for i, g in enumerate(groups):
+                if pos.y() <= self._rect_in_board(g).bottom():
+                    gi = i
+                    break
+            g = groups[gi]
+            rrects = [self._rect_in_board(r) for r in g.rows]
+            index = sum(1 for r in rrects if r.center().y() < pos.y())
+            if rrects:
+                y = rrects[index].top() - 1 if index < len(rrects) else rrects[-1].bottom()
+            else:
+                y = self._rect_in_board(g.hint).center().y() if g.hint else self._rect_in_board(g).bottom()
+            return ("file", ci, gi, index), QRect(crect.left() + 10, y - 1, crect.width() - 20, 3)
+        return None, None
+
+    def _accepts(self, payload):
+        if payload is None or self.fid is None:
+            return False
+        if payload["kind"] in ("group", "column"):
+            return payload.get("folder") == self.fid
+        return payload["kind"] in ("file", "files")
+
+    def dragEnterEvent(self, event):
+        payload = read_mime(event.mimeData())
+        if self._accepts(payload):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        payload = read_mime(event.mimeData())
+        if not self._accepts(payload):
+            event.ignore()
+            return
+        pos = event.position().toPoint()
+        target, rect = self._target(payload, pos)
+        if target is None:
+            event.ignore()
+            return
+        self.indicator.setGeometry(rect)
+        self.indicator.show()
+        self.indicator.raise_()
+        internal = payload.get("folder") == self.fid
+        event.setDropAction(Qt.MoveAction if internal else Qt.CopyAction)
+        event.accept()
+        # scroll when dragging near the edges of the visible area
+        vp = self.scroll.viewport()
+        p = vp.mapFrom(self, pos)
+        edge = 48
+        dx = -1 if p.x() < edge else (1 if p.x() > vp.width() - edge else 0)
+        dy = -1 if p.y() < edge else (1 if p.y() > vp.height() - edge else 0)
+        self._scroll_dir = QPoint(dx, dy)
+        if (dx or dy) and not self._autoscroll.isActive():
+            self._autoscroll.start()
+
+    def _do_autoscroll(self):
+        if self._scroll_dir.isNull():
+            self._autoscroll.stop()
+            return
+        h, v = self.scroll.horizontalScrollBar(), self.scroll.verticalScrollBar()
+        h.setValue(h.value() + self._scroll_dir.x() * 14)
+        v.setValue(v.value() + self._scroll_dir.y() * 14)
+
+    def _end_drag_feedback(self):
+        self.indicator.hide()
+        self._autoscroll.stop()
+        self._scroll_dir = QPoint()
+
+    def dragLeaveEvent(self, event):
+        self._end_drag_feedback()
+
+    def dropEvent(self, event):
+        payload = read_mime(event.mimeData())
+        target, _ = self._target(payload, event.position().toPoint()) if self._accepts(payload) else (None, None)
+        self._end_drag_feedback()
+        if target is None:
+            event.ignore()
+            return
+        internal = payload.get("folder") == self.fid
+        event.setDropAction(Qt.MoveAction if internal else Qt.CopyAction)
+        event.accept()
+        fid = self.fid
+        if target[0] == "column":
+            action = lambda: self.store.move_column(fid, payload["ci"], target[1])
+        elif target[0] == "group":
+            action = lambda: self.store.move_group(fid, payload["ci"], payload["gi"], target[1], target[2])
+        else:
+            paths = payload["paths"] if payload["kind"] == "files" else [payload["path"]]
+            action = lambda: self.store.place_files(fid, paths, target[1], target[2], target[3])
+        if self._dragging:
+            self._deferred = action
+        else:
+            QTimer.singleShot(0, action)

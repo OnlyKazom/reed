@@ -91,7 +91,7 @@ class MainWindow(QMainWindow):
 
     def _transition_done(self):
         self.stack.setCurrentWidget(self._target)
-        (self.reader.canvas if self._target is self.reader else self.library.grid).setFocus()
+        self.reader.canvas.setFocus() if self._target is self.reader else self.library.focus_main()
 
     def _snapshot_reader(self):
         # a hidden widget only gets its real size when grabbed/shown, so grab once to
@@ -103,7 +103,7 @@ class MainWindow(QMainWindow):
 
     def _snapshot_library(self):
         self.library.setGeometry(self.stack.rect())   # the window may have been resized while reading
-        self.library.grid.doItemsLayout()             # the grid lays itself out lazily
+        self.library.prepare_snapshot()               # lay out freshly rebuilt widgets before grabbing
         return self.library.grab()
 
     def open_pdf(self, path: str):
@@ -140,7 +140,7 @@ class MainWindow(QMainWindow):
             self._animate_to(self.library, old, self._snapshot_library(), forward=False)
         else:
             self.stack.setCurrentWidget(self.library)
-            self.library.grid.setFocus()
+            self.library.focus_main()
 
     def go_back(self):
         self.transition.finish_now()
@@ -205,7 +205,7 @@ def main() -> int:
     theme.apply(app)
     win = MainWindow()
     win.show()
-    win.library.grid.setFocus()
+    win.library.focus_main()
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     if args and os.path.isfile(args[0]):
         win.open_pdf(os.path.abspath(args[0]))

@@ -102,6 +102,19 @@ QPushButton {{
 QPushButton:hover {{ background: rgba(255, 255, 255, 0.12); }}
 QPushButton:default {{ background: {accent_rgba(0.35)}; border-color: {accent_rgba(0.6)}; }}
 
+QFrame#boardColumn {{
+    background: rgba(255, 255, 255, 0.035); border: 1px solid {BORDER}; border-radius: 14px;
+}}
+QFrame#sidePanel {{
+    background: rgba(255, 255, 255, 0.04); border: 1px solid {BORDER}; border-radius: 16px;
+}}
+QPushButton#ghost {{
+    background: transparent; border: none; border-radius: 8px; padding: 6px 10px; color: {TEXT_DIM.name()};
+}}
+QPushButton#ghost:hover {{ background: {HOVER}; color: {TEXT.name()}; }}
+QScrollArea {{ background: transparent; border: none; }}
+QScrollArea > QWidget > QWidget {{ background: transparent; }}
+
 QListView, QTreeWidget {{ background: transparent; border: none; outline: none; }}
 QTreeWidget::item {{ padding: 5px 4px; border-radius: 6px; }}
 QTreeWidget::item:hover {{ background: {HOVER}; }}
