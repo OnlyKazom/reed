@@ -794,6 +794,10 @@ class LibraryView(QWidget):
     def _settings_menu(self):
         menu = QMenu(self)
         menu.addAction("Change library folder…", self.choose_root)
+        anim = menu.addAction("Animate opening and closing files")
+        anim.setCheckable(True)
+        anim.setChecked(self.settings.value("animations", True, type=bool))
+        anim.toggled.connect(lambda on: self.settings.setValue("animations", on))
         menu.addSeparator()
         box = QWidget()
         lay = QVBoxLayout(box)

@@ -11,6 +11,7 @@ from reed import blur, icons, theme
 from reed.help import HelpOverlay
 from reed.library import LibraryView
 from reed.reader import ReaderView, reading_progress
+from reed.transition import Transition
 
 
 class Backdrop(QWidget):
@@ -55,6 +56,10 @@ class MainWindow(QMainWindow):
         self.reader = ReaderView(self.settings)
         self.stack.addWidget(self.library)
         self.stack.addWidget(self.reader)
+        self.transition = Transition()
+        self.transition.finished.connect(self._transition_done)
+        self.stack.addWidget(self.transition)
+        self._target = self.library
 
         self.library.openRequested.connect(self.open_pdf)
         self.library.opacityChanged.connect(self._set_opacity)
@@ -76,11 +81,33 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ views
 
-    def _switch_to(self, widget):
-        # instant switch: the incoming view is fully painted before it's shown, so no fade is needed
-        self.stack.setCurrentWidget(widget)
+    def _animations_on(self) -> bool:
+        return self.settings.value("animations", True, type=bool) and self.isVisible()
+
+    def _animate_to(self, target, old, new, forward):
+        self._target = target
+        self.stack.setCurrentWidget(self.transition)
+        self.transition.run(old, new, forward)
+
+    def _transition_done(self):
+        self.stack.setCurrentWidget(self._target)
+        (self.reader.canvas if self._target is self.reader else self.library.grid).setFocus()
+
+    def _snapshot_reader(self):
+        # a hidden widget only gets its real size when grabbed/shown, so grab once to
+        # lay it out, render the visible pages sharp, then take the real snapshot
+        self.reader.setGeometry(self.stack.rect())
+        self.reader.grab()
+        self.reader.canvas.render_visible_now()
+        return self.reader.grab()
+
+    def _snapshot_library(self):
+        self.library.setGeometry(self.stack.rect())   # the window may have been resized while reading
+        self.library.grid.doItemsLayout()             # the grid lays itself out lazily
+        return self.library.grab()
 
     def open_pdf(self, path: str):
+        self.transition.finish_now()
         try:
             if not self.reader.open(path):
                 return
@@ -90,23 +117,33 @@ class MainWindow(QMainWindow):
         recent = [p for p in (self.settings.value("recent", []) or []) if p != path]
         self.settings.setValue("recent", [path] + recent[:29])
         self.setWindowTitle(f"{os.path.basename(path)[:-4]} — reed")
-        # Switching sizes the reader; rendering right after (before Qt gets to paint)
-        # means the first frame you see already has sharp pages.
-        self._switch_to(self.reader)
-        self.reader.canvas.render_visible_now()
+        if self._animations_on() and self.stack.currentWidget() is self.library:
+            self._animate_to(self.reader, self.library.grab(), self._snapshot_reader(), forward=True)
+        else:
+            # Switching sizes the reader; rendering right after (before Qt gets to paint)
+            # means the first frame you see already has sharp pages.
+            self.stack.setCurrentWidget(self.reader)
+            self.reader.canvas.render_visible_now()
+            self.reader.canvas.setFocus()
 
     def show_library(self):
-        if self.stack.currentWidget() is self.library:
+        self.transition.finish_now()
+        if self.stack.currentWidget() is not self.reader:
             return
+        old = self.reader.grab() if self._animations_on() else None
         path = self.reader.path
         self.reader.close_document()
         self.setWindowTitle("reed")
-        self._switch_to(self.library)
         if path:
             self.library.reveal(path)
-        self.library.grid.setFocus()
+        if old is not None:
+            self._animate_to(self.library, old, self._snapshot_library(), forward=False)
+        else:
+            self.stack.setCurrentWidget(self.library)
+            self.library.grid.setFocus()
 
     def go_back(self):
+        self.transition.finish_now()
         if self.stack.currentWidget() is self.reader:
             self.show_library()
         else:
