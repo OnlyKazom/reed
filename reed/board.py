@@ -285,6 +285,7 @@ class Board(QWidget):
     """The folder's content. Lives inside a QScrollArea (both directions)."""
     openRequested = Signal(str)
     renameRequested = Signal(str)
+    deleted = Signal()           # something was moved to the trash (lets the view report failures)
 
     def __init__(self, store, progress, scroll: QScrollArea, thumbs):
         super().__init__()
@@ -420,6 +421,35 @@ class Board(QWidget):
         items.sort(key=lambda p: display_name(p).lower())
         self.store.save()
 
+    # ------------------------------------------------------------------ deleting (files go to the trash)
+
+    def _confirm_delete(self, title, what, paths):
+        n = len(paths)
+        if n == 0:
+            return True
+        files = f"“{display_name(paths[0])}”" if n == 1 else f"its {n} PDFs"
+        msg = f"{what}\n\nThis moves {files} to the trash." if what else f"Move {files} to the trash?"
+        return QMessageBox.question(self, title, msg) == QMessageBox.Yes
+
+    def delete_file(self, path):
+        if self._confirm_delete("Delete file", "", [path]):
+            self.store.delete_file(self.fid, path)
+            self.deleted.emit()
+
+    def delete_group(self, ci, gi):
+        group = self.store.folder(self.fid)["columns"][ci]["groups"][gi]
+        if self._confirm_delete("Delete group", f"Delete the group “{group['title']}”?", group["items"]):
+            self.store.delete_group(self.fid, ci, gi)
+            self.deleted.emit()
+
+    def delete_column(self, ci):
+        col = self.store.folder(self.fid)["columns"][ci]
+        items = [p for g in col["groups"] for p in g["items"]]
+        name = col["title"] or f"Column {ci + 1}"
+        if self._confirm_delete("Delete column", f"Delete the column “{name}”?", items):
+            self.store.delete_column(self.fid, ci)
+            self.deleted.emit()
+
     def file_menu(self, row: FileRow, pos):
         folder = self.store.folder(self.fid)
         menu = QMenu(self)
@@ -437,7 +467,7 @@ class Board(QWidget):
         menu.addAction("Show in file manager", lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(os.path.dirname(row.path))))
         menu.addSeparator()
-        menu.addAction("Remove from folder", lambda: self.store.remove_file(self.fid, row.path))
+        menu.addAction("Delete file…", lambda: self.delete_file(row.path))
         menu.exec(pos)
 
     def group_menu(self, ci, gi, pos):
@@ -445,7 +475,8 @@ class Board(QWidget):
         menu.addAction("Rename…", lambda: self.rename_group(ci, gi))
         menu.addAction("Sort A → Z", lambda: self.sort_group(ci, gi))
         menu.addSeparator()
-        menu.addAction("Delete group (keeps its files)", lambda: self.store.delete_group(self.fid, ci, gi))
+        menu.addAction("Ungroup (keep its files)", lambda: self.store.delete_group(self.fid, ci, gi, keep_files=True))
+        menu.addAction("Delete group and its files…", lambda: self.delete_group(ci, gi))
         menu.exec(pos)
 
     def column_menu(self, ci, pos):
@@ -453,7 +484,9 @@ class Board(QWidget):
         menu.addAction("Rename…", lambda: self.rename_column(ci))
         menu.addAction("New group", lambda: self.new_group(ci))
         menu.addSeparator()
-        menu.addAction("Delete column (keeps its files)", lambda: self.store.delete_column(self.fid, ci))
+        menu.addAction("Remove column (keep its files)",
+                       lambda: self.store.delete_column(self.fid, ci, keep_files=True))
+        menu.addAction("Delete column and its files…", lambda: self.delete_column(ci))
         menu.exec(pos)
 
     def contextMenuEvent(self, event):

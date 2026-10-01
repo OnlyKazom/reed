@@ -18,5 +18,14 @@ Press **F1** in the app for all keyboard shortcuts.
 ./run.sh [file.pdf]
 ```
 
-The library folder defaults to `~/Documents`; change it from the settings
-button (sliders icon), which also has the window transparency slider.
+## Where your files live
+
+- Each reed folder is a real folder in `~/Documents/reed/`. Adding a PDF to a
+  folder copies it there; the original stays where it was.
+- Deleting a file, group, column or folder in reed moves its PDFs to the trash.
+  reed never deletes anything outside `~/Documents/reed/`.
+- Columns and groups are reed-only organization, stored with your folders in
+  `~/.local/share/reed/library.json` (plus a `.bak` of the previous version).
+- "Recently opened" is just a list of links; nothing is copied.
+- PDFs or folders you add to `~/Documents/reed/` with a file manager show up in reed.
+- Reading positions and settings: `~/.config/reed/reed.conf`.

@@ -1,14 +1,22 @@
-"""reed's own library: folders → columns → groups → ordered PDF links.
+"""reed's library: folders → columns → groups → ordered PDFs.
 
-Folders only *reference* PDFs by path; organizing never touches files on disk.
-Everything lives in one JSON file (~/.local/share/reed/library.json), saved
+Each reed folder owns a real directory, ~/Documents/reed/<folder>/, and the PDFs
+in it. Adding a PDF to a folder copies it there (the original is left alone);
+deleting a file, group, column or folder moves its PDFs to the trash. Columns
+and groups are reed-only organization and never move files around on disk.
+
+The structure lives in one JSON file (~/.local/share/reed/library.json), saved
 atomically after every change, with the previous version kept as a .bak.
+
+Safety rule: reed only ever deletes files inside the library root.
 """
+import filecmp
 import json
 import os
+import shutil
 import uuid
 
-from PySide6.QtCore import QObject, QStandardPaths, Signal
+from PySide6.QtCore import QFile, QObject, QStandardPaths, Signal
 
 FOLDER_COLORS = ["#8ab4ff", "#7ad7c4", "#9ee493", "#f6d365", "#ffb37a", "#ff8fa3",
                  "#d29bff", "#a3a8b8", "#5fb3ff", "#ff7a7a", "#c7a27a", "#6be0ff"]
@@ -26,16 +34,29 @@ def new_column(title: str = "") -> dict:
     return {"id": _id(), "title": title, "groups": [new_group()]}
 
 
+def is_pdf(name: str) -> bool:
+    return name.lower().endswith(".pdf")
+
+
+def default_root() -> str:
+    docs = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or os.path.expanduser("~/Documents")
+    return os.path.join(docs, "reed")
+
+
 class Store(QObject):
     changed = Signal()
+    # [(old_path, new_path or None, copied)] — lets the UI carry reading positions / recents along
+    pathsChanged = Signal(list)
 
-    def __init__(self, path: str = None, parent=None):
+    def __init__(self, path: str = None, root: str = None, parent=None):
         super().__init__(parent)
         if path is None:
             base = QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)
             path = os.path.join(base, "reed", "library.json")
         self.path = path
-        self.data = {"version": 1, "folders": []}
+        self.root = os.path.abspath(root or default_root())
+        self.data = {"version": 2, "folders": []}
+        self.trash_failures = []
         self._load()
 
     # ------------------------------------------------------------------ persistence
@@ -60,6 +81,7 @@ class Store(QObject):
 
     def save(self):
         self._tidy()
+        self.data["version"] = 2
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -68,6 +90,102 @@ class Store(QObject):
             os.replace(self.path, self.path + ".bak")
         os.replace(tmp, self.path)
         self.changed.emit()
+
+    # ------------------------------------------------------------------ disk helpers
+
+    def folder_dir(self, folder: dict) -> str:
+        return os.path.join(self.root, folder["dir"])
+
+    def inside_root(self, path: str) -> bool:
+        root = os.path.realpath(self.root)
+        return os.path.realpath(path).startswith(root + os.sep)
+
+    def _trash(self, path: str):
+        """Move a file/directory inside the library to the trash. Never touches anything outside it.
+        Failures are collected in trash_failures; the file stays put and sync() picks it up again."""
+        if not path or not os.path.exists(path) or not self.inside_root(path):
+            return
+        result = QFile.moveToTrash(path)          # PySide6 returns (ok, path_in_trash)
+        ok = result[0] if isinstance(result, tuple) else result
+        if not ok:
+            self.trash_failures.append(path)
+
+    def _dir_name(self, name: str, folder: dict = None) -> str:
+        """A directory name for a folder that no other folder (or stray directory) uses."""
+        base = name.replace(os.sep, "-").strip().strip(".") or "Folder"
+        taken = {f.get("dir") for f in self.folders if f is not folder}
+        candidate, n = base, 2
+        while candidate in taken or (os.path.exists(os.path.join(self.root, candidate))
+                                     and (folder is None or folder.get("dir") != candidate)):
+            candidate = f"{base} ({n})"
+            n += 1
+        return candidate
+
+    def _import(self, folder: dict, src: str, changes: list) -> str:
+        """Make sure src lives in the folder's directory; returns the path to use."""
+        fdir = self.folder_dir(folder)
+        if os.path.normpath(os.path.dirname(os.path.abspath(src))) == os.path.normpath(fdir):
+            return src
+        if not os.path.exists(src):
+            return src           # missing link: keep it so the folder shows it as missing
+        os.makedirs(fdir, exist_ok=True)
+        name = os.path.basename(src)
+        dst = os.path.join(fdir, name)
+        stem, ext = os.path.splitext(name)
+        n = 2
+        while os.path.exists(dst):
+            if os.path.getsize(dst) == os.path.getsize(src) and filecmp.cmp(src, dst, shallow=False):
+                return dst       # the same PDF is already in this folder
+            dst = os.path.join(fdir, f"{stem} ({n}){ext}")
+            n += 1
+        shutil.copy2(src, dst)
+        changes.append((src, dst, True))
+        return dst
+
+    # ------------------------------------------------------------------ syncing with the disk
+
+    def sync(self):
+        """Migrate old link-only folders, and pick up PDFs/folders added to the library root by hand."""
+        changes, dirty = [], False
+        os.makedirs(self.root, exist_ok=True)
+        for folder in self.folders:
+            if not folder.get("dir"):
+                folder["dir"] = self._dir_name(folder["name"], folder)
+                dirty = True
+            fdir = self.folder_dir(folder)
+            if not os.path.isdir(fdir) and any(os.path.exists(p) for p in self.files(folder)):
+                os.makedirs(fdir, exist_ok=True)
+            for col in folder["columns"]:
+                for group in col["groups"]:
+                    for i, p in enumerate(group["items"]):
+                        new = self._import(folder, p, changes)
+                        if new != p:
+                            group["items"][i] = new
+                            dirty = True
+            # PDFs dropped into the folder's directory from outside reed
+            if os.path.isdir(fdir):
+                known = {os.path.normpath(p) for p in self.files(folder)}
+                extra = sorted(e.path for e in os.scandir(fdir)
+                               if e.is_file() and is_pdf(e.name) and os.path.normpath(e.path) not in known)
+                if extra:
+                    self._ensure_group(folder, 0)
+                    folder["columns"][0]["groups"][-1]["items"].extend(extra)
+                    dirty = True
+        # directories created in the library root from outside reed become folders
+        owned = {f["dir"] for f in self.folders}
+        for e in sorted(os.scandir(self.root), key=lambda e: e.name.lower()):
+            if e.is_dir() and not e.name.startswith(".") and e.name not in owned:
+                pdfs = sorted(x.path for x in os.scandir(e.path) if x.is_file() and is_pdf(x.name))
+                folder = {"id": _id(), "name": e.name, "dir": e.name, "emoji": "",
+                          "color": FOLDER_COLORS[len(self.folders) % len(FOLDER_COLORS)],
+                          "columns": [new_column()]}
+                folder["columns"][0]["groups"][0]["items"] = pdfs
+                self.folders.append(folder)
+                dirty = True
+        if dirty:
+            self.save()
+        if changes:
+            self.pathsChanged.emit(changes)
 
     # ------------------------------------------------------------------ folders
 
@@ -80,6 +198,8 @@ class Store(QObject):
 
     def add_folder(self, name: str, color: str = FOLDER_COLORS[0], emoji: str = "") -> dict:
         folder = {"id": _id(), "name": name, "color": color, "emoji": emoji, "columns": [new_column()]}
+        folder["dir"] = self._dir_name(name, folder)
+        os.makedirs(self.folder_dir(folder), exist_ok=True)
         self.folders.append(folder)
         self.save()
         return folder
@@ -87,11 +207,32 @@ class Store(QObject):
     def update_folder(self, fid: str, **fields):
         folder = self.folder(fid)
         folder.update({k: v for k, v in fields.items() if k in ("name", "color", "emoji")})
+        changes = []
+        new_dir = self._dir_name(folder["name"], folder)
+        if new_dir != folder.get("dir"):
+            old_path, new_path = self.folder_dir(folder), os.path.join(self.root, new_dir)
+            if os.path.isdir(old_path):
+                os.rename(old_path, new_path)
+            folder["dir"] = new_dir
+            for col in folder["columns"]:
+                for group in col["groups"]:
+                    for i, p in enumerate(group["items"]):
+                        if os.path.dirname(p) == old_path:
+                            group["items"][i] = os.path.join(new_path, os.path.basename(p))
+                            changes.append((p, group["items"][i], False))
         self.save()
+        if changes:
+            self.pathsChanged.emit(changes)
 
     def delete_folder(self, fid: str):
+        """Delete the folder and move its directory (with all its PDFs) to the trash."""
+        folder = self.folder(fid)
+        if folder is None:
+            return
+        self._trash(self.folder_dir(folder))
         self.data["folders"] = [f for f in self.folders if f["id"] != fid]
         self.save()
+        self.pathsChanged.emit([(p, None, False) for p in self.files(folder)])
 
     def move_folder(self, fid: str, index: int):
         folder = self.folder(fid)
@@ -128,10 +269,13 @@ class Store(QObject):
 
     def place_files(self, fid: str, paths, ci: int = None, gi: int = None, index: int = None):
         """Put files at a position (default: end of the first column's last group).
-        A file already in this folder is moved there, so each file appears once per folder."""
+        Files from elsewhere are copied into the folder's directory first; a file
+        already in this folder is just moved, so each file appears once per folder."""
         folder = self.folder(fid)
         if folder is None:
             return
+        changes = []
+        paths = [self._import(folder, p, changes) for p in paths]
         if ci is None:
             ci = 0
         ci = self._ensure_group(folder, ci)
@@ -150,8 +294,11 @@ class Store(QObject):
             target.insert(index, path)
             index += 1
         self.save()
+        if changes:
+            self.pathsChanged.emit(changes)
 
     def remove_file(self, fid: str, path: str):
+        """Forget a file without touching the disk (used for files that no longer exist)."""
         folder = self.folder(fid)
         where = self._locate(folder, path)
         if where is not None:
@@ -159,8 +306,14 @@ class Store(QObject):
             folder["columns"][ci]["groups"][gi]["items"].pop(i)
             self.save()
 
+    def delete_file(self, fid: str, path: str):
+        """Remove the file from the folder and move it to the trash."""
+        self._trash(path)
+        self.remove_file(fid, path)
+        self.pathsChanged.emit([(path, None, False)])
+
     def rename_path(self, old: str, new: str):
-        """A file was renamed/moved on disk: update every folder that links to it."""
+        """A file was renamed on disk: update every folder that has it."""
         changed = False
         for folder in self.folders:
             for col in folder["columns"]:
@@ -172,14 +325,6 @@ class Store(QObject):
                             changed = True
         if changed:
             self.save()
-
-    def forget_everywhere(self, path: str):
-        for folder in self.folders:
-            where = self._locate(folder, path)
-            if where is not None:
-                ci, gi, i = where
-                folder["columns"][ci]["groups"][gi]["items"].pop(i)
-        self.save()
 
     # ------------------------------------------------------------------ groups
 
@@ -195,21 +340,27 @@ class Store(QObject):
         self.folder(fid)["columns"][ci]["groups"][gi]["title"] = title
         self.save()
 
-    def delete_group(self, fid: str, ci: int, gi: int):
-        """Remove a group; its files join the group above (or below, if it was first)."""
+    def delete_group(self, fid: str, ci: int, gi: int, keep_files: bool = False):
+        """Delete a group and trash its files — or, with keep_files, just dissolve it:
+        its files join the group above (or below, if it was first)."""
         groups = self.folder(fid)["columns"][ci]["groups"]
         items = groups.pop(gi)["items"]
-        if items:
-            if groups:
-                target = groups[gi - 1] if gi > 0 else groups[0]
-                if gi > 0:
-                    target["items"].extend(items)
+        if keep_files:
+            if items:
+                if groups:
+                    if gi > 0:
+                        groups[gi - 1]["items"].extend(items)
+                    else:
+                        groups[0]["items"][:0] = items
                 else:
-                    target["items"][:0] = items
-            else:
-                groups.append(new_group())
-                groups[0]["items"] = items
+                    groups.append(new_group())
+                    groups[0]["items"] = items
+        else:
+            for p in items:
+                self._trash(p)
         self.save()
+        if not keep_files and items:
+            self.pathsChanged.emit([(p, None, False) for p in items])
 
     def move_group(self, fid: str, ci: int, gi: int, to_ci: int, index: int):
         cols = self.folder(fid)["columns"]
@@ -232,18 +383,27 @@ class Store(QObject):
         self.folder(fid)["columns"][ci]["title"] = title
         self.save()
 
-    def delete_column(self, fid: str, ci: int):
-        """Remove a column; its groups move to the end of the neighbouring column."""
+    def delete_column(self, fid: str, ci: int, keep_files: bool = False):
+        """Delete a column and trash its files — or, with keep_files, move its groups
+        to the end of the neighbouring column."""
         cols = self.folder(fid)["columns"]
         groups = cols.pop(ci)["groups"]
-        has_files = any(g["items"] for g in groups)
-        if not cols:
-            cols.append(new_column())
-            if has_files:
-                cols[0]["groups"] = groups
-        elif has_files:
-            cols[ci - 1 if ci > 0 else 0]["groups"].extend(g for g in groups if g["items"] or g["title"])
+        items = [p for g in groups for p in g["items"]]
+        if keep_files:
+            if not cols:
+                cols.append(new_column())
+                if items:
+                    cols[0]["groups"] = groups
+            elif items:
+                cols[ci - 1 if ci > 0 else 0]["groups"].extend(g for g in groups if g["items"] or g["title"])
+        else:
+            for p in items:
+                self._trash(p)
+            if not cols:
+                cols.append(new_column())
         self.save()
+        if not keep_files and items:
+            self.pathsChanged.emit([(p, None, False) for p in items])
 
     def move_column(self, fid: str, ci: int, index: int):
         cols = self.folder(fid)["columns"]

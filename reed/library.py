@@ -127,6 +127,8 @@ class FolderCard(_Draggable):
         menu = QMenu(self)
         menu.addAction("Open", lambda: view.open_folder(fid))
         menu.addAction("Customize…", lambda: view.customize_folder(fid))
+        menu.addAction("Show in file manager", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(view.store.folder_dir(self.folder))))
         menu.addSeparator()
         menu.addAction("Delete folder", lambda: view.delete_folder(fid))
         menu.exec(event.globalPos())
@@ -600,6 +602,7 @@ class LibraryView(QWidget):
         self._refresh_timer = QTimer(self, singleShot=True, interval=0)
         self._refresh_timer.timeout.connect(self.refresh)
         self.store.changed.connect(self._refresh_timer.start)
+        self.store.pathsChanged.connect(self._carry_over)
 
         # header
         self.back_btn = tool_button("back", "All folders  (Backspace / mouse back)", self.go_home)
@@ -652,6 +655,7 @@ class LibraryView(QWidget):
         self.board = Board(self.store, progress, self.board_scroll, self.thumbs)
         self.board.openRequested.connect(self.openRequested)
         self.board.renameRequested.connect(self.rename_file)
+        self.board.deleted.connect(self._report_trash_failures)
         self.board_scroll.setWidget(self.board)
         self.board_scroll.setWidgetResizable(True)
         self.board_scroll.viewport().setAutoFillBackground(False)
@@ -680,6 +684,7 @@ class LibraryView(QWidget):
         outer.addWidget(self.recent_panel)
 
         self._make_shortcuts()
+        self.store.sync()            # migrate old link-only folders, pick up files added by hand
         last = settings.value("open_folder", "")
         if last and self.store.folder(last):
             self.open_folder(last)
@@ -736,6 +741,7 @@ class LibraryView(QWidget):
     # ------------------------------------------------------------------ navigation
 
     def open_folder(self, fid):
+        self.store.sync()
         if self.store.folder(fid) is None:
             return
         self.search.blockSignals(True)
@@ -752,6 +758,7 @@ class LibraryView(QWidget):
         self.setFocus()
 
     def go_home(self):
+        self.store.sync()
         self.fid = None
         self.settings.setValue("open_folder", "")
         self.home.rebuild()
@@ -779,6 +786,7 @@ class LibraryView(QWidget):
         self.title_emoji.setVisible(bool(folder and folder.get("emoji")))
 
     def refresh(self):
+        self.store.sync()
         if self.fid is not None and self.store.folder(self.fid) is None:
             self.fid = None
         if self.fid is None:
@@ -838,18 +846,34 @@ class LibraryView(QWidget):
         except OSError as exc:
             QMessageBox.warning(self, "Rename file", f"Couldn't rename the file:\n{exc}")
             return
-        # reading position, recent list and folders all follow the file
-        old_key, new_key = f"docs/{doc_key(path)}", f"docs/{doc_key(new)}"
-        self.settings.beginGroup(old_key)
-        state = {k: self.settings.value(k) for k in self.settings.childKeys()}
-        self.settings.endGroup()
-        for k, v in state.items():
-            self.settings.setValue(f"{new_key}/{k}", v)
-        self.settings.remove(old_key)
-        self.settings.setValue("recent", [new if p == path else p for p in (self.settings.value("recent", []) or [])])
-        self.thumbs.forget(path)
+        self._carry_over([(path, new, False)])
         self.store.rename_path(path, new)
         self.refresh()
+
+    def _carry_over(self, changes):
+        """Files were copied / renamed / deleted: move reading positions and recents along."""
+        recent = list(self.settings.value("recent", []) or [])
+        for old, new, copied in changes:
+            old_key = f"docs/{doc_key(old)}"
+            self.settings.beginGroup(old_key)
+            state = {k: self.settings.value(k) for k in self.settings.childKeys()}
+            self.settings.endGroup()
+            if new is not None:
+                for k, v in state.items():
+                    self.settings.setValue(f"docs/{doc_key(new)}/{k}", v)
+            if not copied:
+                self.settings.remove(old_key)      # renamed or deleted: the old entry is gone
+                self.thumbs.forget(old)
+                recent = [new if p == old else p for p in recent if new is not None or p != old]
+        self.settings.setValue("recent", recent)
+
+    def _report_trash_failures(self):
+        failed, self.store.trash_failures = self.store.trash_failures, []
+        if failed:
+            names = "\n".join(os.path.basename(p) for p in failed[:10])
+            QMessageBox.warning(self, "Couldn't delete everything",
+                                f"These couldn't be moved to the trash and were kept:\n\n{names}")
+            self.refresh()
 
     # ------------------------------------------------------------------ folders
 
@@ -874,11 +898,12 @@ class LibraryView(QWidget):
         if folder is None:
             return
         n = len(self.store.files(folder))
-        msg = f"Delete the folder “{folder['name']}”?"
-        if n:
-            msg += f"\n\nIts {n} PDF{'s' * (n != 1)} stay on your computer — only reed's folder is removed."
+        msg = f"Delete the folder “{folder['name']}”"
+        msg += f" and its {n} PDF{'s' * (n != 1)}?" if n else "?"
+        msg += f"\n\nThis moves {self.store.folder_dir(folder)} to the trash."
         if QMessageBox.question(self, "Delete folder", msg) == QMessageBox.Yes:
             self.store.delete_folder(fid)
+            self._report_trash_failures()
 
     def add_pdfs(self):
         if self.fid is None:
@@ -910,13 +935,17 @@ class LibraryView(QWidget):
             QMessageBox.information(self, "Import folder", "No PDFs found in that folder.")
             return
         color = FOLDER_COLORS[len(self.store.folders) % len(FOLDER_COLORS)]
-        fid = self.store.add_folder(os.path.basename(root.rstrip(os.sep)) or root, color, "")["id"]
-        for title, paths in groups:
-            if title:
-                gi = self.store.add_group(fid, 0, title)
-                self.store.place_files(fid, paths, 0, gi)
-            else:
-                self.store.place_files(fid, paths, 0, 0, 0)
+        QApplication.setOverrideCursor(Qt.WaitCursor)      # copying can take a moment
+        try:
+            fid = self.store.add_folder(os.path.basename(root.rstrip(os.sep)) or root, color, "")["id"]
+            for title, paths in groups:
+                if title:
+                    gi = self.store.add_group(fid, 0, title)
+                    self.store.place_files(fid, paths, 0, gi)
+                else:
+                    self.store.place_files(fid, paths, 0, 0, 0)
+        finally:
+            QApplication.restoreOverrideCursor()
         self.open_folder(fid)
 
     # ------------------------------------------------------------------ settings

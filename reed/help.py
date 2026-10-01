@@ -35,6 +35,7 @@ LIBRARY = [
     ("File a recent PDF", "Drag it onto a folder or into a group"),
     ("Rename a group / column", "Double-click its title"),
     ("Rename a PDF", "Right-click it → Rename file…"),
+    ("Delete a file / group / column", "Right-click → Delete… (goes to the trash)"),
     ("Search your library", "Ctrl+F  ·  /"),
     ("Pan around a folder", "Drag on blank space"),
 ]
