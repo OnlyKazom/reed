@@ -34,6 +34,9 @@ LIBRARY = [
     ("Rearrange files, groups, columns", "Drag and drop"),
     ("File a recent PDF", "Drag it onto a folder or into a group"),
     ("Rename a group / column", "Double-click its title"),
+    ("Rename a PDF", "Right-click it → Rename file…"),
+    ("Search your library", "Ctrl+F  ·  /"),
+    ("Pan around a folder", "Drag on blank space"),
 ]
 
 GENERAL = [

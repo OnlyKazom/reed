@@ -2,15 +2,17 @@
 import json
 import os
 
-from PySide6.QtCore import QMimeData, QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QInputDialog, QMenu, QMessageBox, QPushButton,
-                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+                               QScrollArea, QVBoxLayout, QWidget)
 
-from reed import icons, theme
+from reed import theme
+from reed.thumbs import paint_thumb
 
 MIME = "application/x-reed-item"
-ROW_H = 34
+ROW_H = 46
+MIN_COL_W = 300
 HEADER_H = 32
 
 
@@ -126,15 +128,16 @@ class FileRow(_Draggable):
             p.drawRoundedRect(r.adjusted(0, 1, 0, -1), 8, 8)
         fm = QFontMetrics(self.font())
         p.setPen(theme.TEXT_DIM)
-        num_w = 30
+        num_w = 26
         p.drawText(QRectF(0, 0, num_w, r.height()), Qt.AlignRight | Qt.AlignVCenter, f"{self.number}")
+        paint_thumb(p, QRectF(num_w + 10, 4, 28, r.height() - 8), self.board.thumbs.get(self.path))
         right = r.width() - 10
         if self.progress:
             label = "✓" if self.progress >= 0.98 else f"{round(self.progress * 100)}%"
             lw = fm.horizontalAdvance(label) + 4
             p.drawText(QRectF(right - lw, 0, lw, r.height()), Qt.AlignRight | Qt.AlignVCenter, label)
             right -= lw + 10
-        x = num_w + 12
+        x = num_w + 10 + 28 + 12
         font = QFont(self.font())
         font.setStrikeOut(self.missing)
         p.setFont(font)
@@ -258,7 +261,6 @@ class ColumnWidget(QFrame):
         self.ci = ci
         self.setObjectName("boardColumn")
         self.setFixedWidth(width)
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Maximum)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(2)
@@ -276,15 +278,21 @@ class ColumnWidget(QFrame):
         add.setFocusPolicy(Qt.NoFocus)
         add.clicked.connect(lambda: board.new_group(ci))
         lay.addWidget(add, 0, Qt.AlignLeft)
+        lay.addStretch(1)      # the column runs full height; the empty part is still a drop zone
 
 
 class Board(QWidget):
     """The folder's content. Lives inside a QScrollArea (both directions)."""
     openRequested = Signal(str)
+    renameRequested = Signal(str)
 
-    def __init__(self, store, progress, scroll: QScrollArea):
+    def __init__(self, store, progress, scroll: QScrollArea, thumbs):
         super().__init__()
-        self.store, self.progress, self.scroll = store, progress, scroll
+        self.store, self.progress, self.scroll, self.thumbs = store, progress, scroll, thumbs
+        thumbs.ready.connect(self._thumb_ready)
+        scroll.viewport().installEventFilter(self)
+        self.setCursor(Qt.OpenHandCursor)      # blank space can be grabbed to pan
+        self._pan = None
         self.fid = None
         self.columns = []
         self.setAcceptDrops(True)
@@ -293,7 +301,6 @@ class Board(QWidget):
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(28, 6, 28, 28)
         self._layout.setSpacing(14)
-        self._layout.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.indicator = QFrame(self)
         self.indicator.setStyleSheet(f"background: {theme.ACCENT.name()}; border-radius: 2px;")
         self.indicator.hide()
@@ -319,18 +326,56 @@ class Board(QWidget):
             return
         cols = folder["columns"]
         multi = len(cols) > 1
-        width = 330 if multi else 560
+        width = self._column_width(len(cols))
         for ci, col in enumerate(cols):
             w = ColumnWidget(self, ci, col, folder["color"], multi or bool(col["title"]), width)
             self.columns.append(w)
-            self._layout.addWidget(w, 0, Qt.AlignTop)
-        add = QPushButton("+  Column", objectName="ghost")
-        add.setToolTip("Add a column")
-        add.setCursor(Qt.PointingHandCursor)
-        add.setFocusPolicy(Qt.NoFocus)
-        add.clicked.connect(self.new_column)
-        self._layout.addWidget(add, 0, Qt.AlignTop)
+            self._layout.addWidget(w)
+        self._layout.addStretch(1)
         self.indicator.raise_()
+        self.thumbs.request(self.store.files(folder))
+
+    def _column_width(self, n):
+        """Share the visible width between the columns; scroll sideways only when they get too narrow."""
+        m = self._layout.contentsMargins()
+        avail = self.scroll.viewport().width() - m.left() - m.right() - self._layout.spacing() * (n - 1)
+        return max(MIN_COL_W, avail // max(n, 1))
+
+    def eventFilter(self, obj, event):
+        if obj is self.scroll.viewport() and event.type() == QEvent.Resize and self.columns:
+            width = self._column_width(len(self.columns))
+            for col in self.columns:
+                col.setFixedWidth(width)
+        return super().eventFilter(obj, event)
+
+    def _thumb_ready(self, path):
+        for col in self.columns:
+            for g in col.groups:
+                for row in g.rows:
+                    if row.path == path:
+                        row.update()
+
+    # ------------------------------------------------------------------ panning on blank space
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._pan = (event.globalPosition(), self.scroll.horizontalScrollBar().value(),
+                         self.scroll.verticalScrollBar().value())
+            self.setCursor(Qt.ClosedHandCursor)
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._pan is not None:
+            start, h, v = self._pan
+            d = event.globalPosition() - start
+            self.scroll.horizontalScrollBar().setValue(round(h - d.x()))
+            self.scroll.verticalScrollBar().setValue(round(v - d.y()))
+
+    def mouseReleaseEvent(self, event):
+        if self._pan is not None and event.button() == Qt.LeftButton:
+            self._pan = None
+            self.setCursor(Qt.OpenHandCursor)
 
     # ------------------------------------------------------------------ actions
 
@@ -379,6 +424,8 @@ class Board(QWidget):
         folder = self.store.folder(self.fid)
         menu = QMenu(self)
         menu.addAction("Open", lambda: self.open_file(row.path))
+        rename = menu.addAction("Rename file…", lambda: self.renameRequested.emit(row.path))
+        rename.setEnabled(not row.missing)
         move = menu.addMenu("Move to group")
         for ci, col in enumerate(folder["columns"]):
             for gi, group in enumerate(col["groups"]):

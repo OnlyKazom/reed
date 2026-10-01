@@ -159,6 +159,20 @@ class Store(QObject):
             folder["columns"][ci]["groups"][gi]["items"].pop(i)
             self.save()
 
+    def rename_path(self, old: str, new: str):
+        """A file was renamed/moved on disk: update every folder that links to it."""
+        changed = False
+        for folder in self.folders:
+            for col in folder["columns"]:
+                for group in col["groups"]:
+                    items = group["items"]
+                    for i, p in enumerate(items):
+                        if p == old:
+                            items[i] = new
+                            changed = True
+        if changed:
+            self.save()
+
     def forget_everywhere(self, path: str):
         for folder in self.folders:
             where = self._locate(folder, path)

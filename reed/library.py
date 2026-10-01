@@ -1,20 +1,21 @@
 """The library: reed's own folders (independent of the file system) plus recently opened PDFs."""
-import hashlib
 import os
 import re
 
-import pymupdf
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, QStandardPaths, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QImage, QKeySequence, \
-    QPainter, QPixmap
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLayout, QMenu, QMessageBox,
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QKeySequence, \
+    QPainter
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLayout,
+                               QLineEdit, QMenu, QMessageBox,
                                QPushButton, QScrollArea, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
                                QWidgetAction)
 
 from reed import icons, theme
 from reed.board import Board, _Draggable, display_name, drag_pixmap, is_pdf, make_mime, read_mime
 from reed.folderstyle import FolderDialog, emoji_font, paint_folder
+from reed.reader import doc_key
 from reed.store import FOLDER_COLORS, Store
+from reed.thumbs import Thumbnails, paint_thumb
 
 CARD_W, CARD_H = 172, 196
 THUMB_W = 34
@@ -22,54 +23,6 @@ THUMB_W = 34
 
 def natural_key(name: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
-
-
-class Thumbnails:
-    """First-page thumbnails cached on disk, keyed by path + mtime + size."""
-
-    def __init__(self):
-        base = QStandardPaths.writableLocation(QStandardPaths.GenericCacheLocation)
-        self.dir = os.path.join(base, "reed", "thumbs")
-        os.makedirs(self.dir, exist_ok=True)
-        self.memory = {}
-
-    def _file(self, path: str):
-        try:
-            st = os.stat(path)
-        except OSError:
-            return None
-        key = f"{path}|{st.st_mtime_ns}|{st.st_size}".encode()
-        return os.path.join(self.dir, hashlib.sha1(key).hexdigest() + ".png")
-
-    def cached(self, path: str):
-        if path in self.memory:
-            return self.memory[path]
-        f = self._file(path)
-        if f and os.path.exists(f):
-            pm = QPixmap(f)
-            if not pm.isNull():
-                self.memory[path] = pm
-                return pm
-        return None
-
-    def generate(self, path: str):
-        f = self._file(path)
-        pm = QPixmap()
-        try:
-            with pymupdf.open(path) as doc:
-                if doc.needs_pass or doc.page_count == 0:
-                    raise ValueError
-                page = doc[0]
-                scale = 180 / page.rect.width
-                pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-                img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-                pm = QPixmap.fromImage(img)
-                if f:
-                    pm.save(f, "PNG")
-        except Exception:
-            pm = QPixmap()       # unreadable / encrypted: remembered as null so we don't retry
-        self.memory[path] = pm
-        return pm
 
 
 class FlowLayout(QLayout):
@@ -382,14 +335,7 @@ class RecentRow(_Draggable):
             p.setBrush(QColor(255, 255, 255, 18))
             p.drawRoundedRect(r, 10, 10)
         thumb = QRectF(8, (r.height() - 44) / 2, THUMB_W, 44)
-        pm = self.board.thumbs.memory.get(self.path)
-        if pm is not None and not pm.isNull():
-            size = pm.size().scaled(thumb.size().toSize(), Qt.KeepAspectRatio)
-            target = QRectF(thumb.center().x() - size.width() / 2, thumb.center().y() - size.height() / 2,
-                            size.width(), size.height())
-            p.drawPixmap(target, pm, QRectF(pm.rect()))
-        else:
-            p.fillRect(thumb.adjusted(2, 2, -2, -2), QColor(58, 62, 78))
+        paint_thumb(p, thumb, self.board.view.thumbs.get(self.path))
         x = thumb.right() + 10
         w = r.width() - x - 8
         fm = QFontMetrics(self.font())
@@ -412,10 +358,7 @@ class RecentPanel(DragHost, QFrame):
         self.view = view
         self.setObjectName("sidePanel")
         self.setFixedWidth(300)
-        self.thumbs = Thumbnails()
-        self._queue = []
-        self._timer = QTimer(self, interval=0)
-        self._timer.timeout.connect(self._thumb_next)
+        view.thumbs.ready.connect(self._thumb_ready)
 
         title = QLabel("Recently opened")
         title.setStyleSheet("font-weight: 600; font-size: 11pt;")
@@ -464,16 +407,9 @@ class RecentPanel(DragHost, QFrame):
             self.rows.insertWidget(i, RecentRow(self, path, where.get(path, [])))
         self.empty.setVisible(not recent)
         self.scroll.setVisible(bool(recent))
-        self._queue = [p for p in recent if self.thumbs.cached(p) is None]
-        if self._queue:
-            self._timer.start()
+        self.view.thumbs.request(recent)
 
-    def _thumb_next(self):
-        if not self._queue:
-            self._timer.stop()
-            return
-        path = self._queue.pop(0)
-        self.thumbs.generate(path)
+    def _thumb_ready(self, path):
         for i in range(self.rows.count() - 1):
             w = self.rows.itemAt(i).widget()
             if w is not None and w.path == path:
@@ -483,6 +419,7 @@ class RecentPanel(DragHost, QFrame):
         view = self.view
         menu = QMenu(self)
         menu.addAction("Open", lambda: view.openRequested.emit(row.path))
+        menu.addAction("Rename file…", lambda: view.rename_file(row.path))
         add = menu.addMenu("Add to folder")
         for folder in view.store.folders:
             label = f"{folder.get('emoji', '')}  {folder['name']}".strip()
@@ -497,6 +434,140 @@ class RecentPanel(DragHost, QFrame):
 
     def start_drag(self, widget, payload, hotspot, actions=Qt.CopyAction):
         super().start_drag(widget, payload, hotspot, actions)
+
+
+# ---------------------------------------------------------------------- search
+
+class SearchRow(_Draggable):
+    """A search hit: a folder (opens it) or a file (opens it; draggable like a recent file)."""
+
+    def __init__(self, results, kind, title, subtitle, path=None, folder=None):
+        super().__init__(results)
+        self.kind, self.title, self.subtitle, self.path, self.folder = kind, title, subtitle, path, folder
+        self.setFixedHeight(54)
+        self.setCursor(Qt.PointingHandCursor)
+        if path:
+            self.setToolTip(path)
+
+    def payload(self):
+        return {"kind": "file", "folder": None, "path": self.path} if self.path else None
+
+    def clicked(self):
+        view = self.board.view
+        if self.kind == "folder":
+            view.search.clear()
+            view.open_folder(self.folder["id"])
+        else:
+            view.openRequested.emit(self.path)
+
+    def contextMenuEvent(self, event):
+        if self.path:
+            menu = QMenu(self)
+            menu.addAction("Open", self.clicked)
+            menu.addAction("Rename file…", lambda: self.board.view.rename_file(self.path))
+            menu.addAction("Show in file manager", lambda: QDesktopServices.openUrl(
+                QUrl.fromLocalFile(os.path.dirname(self.path))))
+            menu.exec(event.globalPos())
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        if self.underMouse():
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 18))
+            p.drawRoundedRect(r, 10, 10)
+        icon = QRectF(10, 6, 42, r.height() - 12)
+        if self.kind == "folder":
+            paint_folder(p, icon, self.folder["color"], self.folder.get("emoji", ""))
+        else:
+            paint_thumb(p, icon.adjusted(4, 0, -4, 0), self.board.view.thumbs.get(self.path))
+        x = icon.right() + 14
+        w = r.width() - x - 10
+        fm = QFontMetrics(self.font())
+        p.setPen(theme.TEXT)
+        p.drawText(QRectF(x, 8, w, 20), Qt.AlignLeft | Qt.AlignVCenter, fm.elidedText(self.title, Qt.ElideRight, int(w)))
+        p.setPen(theme.TEXT_DIM)
+        p.drawText(QRectF(x, 27, w, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                   fm.elidedText(self.subtitle, Qt.ElideRight, int(w)))
+
+
+class SearchResults(DragHost, QWidget):
+    def __init__(self, view):
+        super().__init__()
+        self.view = view
+        self.rows = []
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(24, 0, 24, 24)
+        self.lay.setSpacing(2)
+        view.thumbs.ready.connect(self._thumb_ready)
+
+    def start_drag(self, widget, payload, hotspot, actions=Qt.CopyAction):
+        super().start_drag(widget, payload, hotspot, actions)
+
+    def _thumb_ready(self, path):
+        for row in self.rows:
+            if row.path == path:
+                row.update()
+
+    def show_results(self, query):
+        while self.lay.count():
+            w = self.lay.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        self.rows = []
+        words = query.lower().split()
+        match = lambda text: all(w in text.lower() for w in words)
+        store = self.view.store
+        folders = [f for f in store.folders if match(f["name"])]
+        files, seen = [], set()
+        for folder in store.folders:
+            multi = len(folder["columns"]) > 1
+            for ci, col in enumerate(folder["columns"]):
+                for group in col["groups"]:
+                    for path in group["items"]:
+                        if match(display_name(path)):
+                            where = [folder["name"]]
+                            if multi and col["title"]:
+                                where.append(col["title"])
+                            if group["title"]:
+                                where.append(group["title"])
+                            files.append((path, " › ".join(where)))
+                            seen.add(path)
+        for path in self.view.recent():
+            if path not in seen and match(display_name(path)):
+                files.append((path, "Recently opened"))
+                seen.add(path)
+
+        def heading(text):
+            label = QLabel(text, objectName="dim")
+            label.setContentsMargins(10, 10, 0, 4)
+            self.lay.addWidget(label)
+
+        if folders:
+            heading("Folders")
+            for folder in folders:
+                n = len(store.files(folder))
+                row = SearchRow(self, "folder", folder["name"], f"{n} file{'s' * (n != 1)}", folder=folder)
+                self.rows.append(row)
+                self.lay.addWidget(row)
+        if files:
+            heading("Files")
+            for path, where in files[:200]:
+                row = SearchRow(self, "file", display_name(path), where, path=path)
+                self.rows.append(row)
+                self.lay.addWidget(row)
+            self.view.thumbs.request([p for p, _ in files[:200]])
+        if not self.rows:
+            empty = QLabel(f"Nothing in your library matches “{query}”.", objectName="emptyHint",
+                           alignment=Qt.AlignCenter)
+            empty.setContentsMargins(0, 60, 0, 0)
+            self.lay.addWidget(empty)
+        self.lay.addStretch(1)
+
+    def first(self):
+        return self.rows[0] if self.rows else None
 
 
 # ---------------------------------------------------------------------- the view
@@ -523,6 +594,7 @@ class LibraryView(QWidget):
         self.settings = settings
         self.progress = progress
         self.store = Store()
+        self.thumbs = Thumbnails(self)
         self.fid = None
         self.setFocusPolicy(Qt.StrongFocus)
         self._refresh_timer = QTimer(self, singleShot=True, interval=0)
@@ -555,6 +627,15 @@ class LibraryView(QWidget):
         header.addWidget(self.title_emoji)
         header.addWidget(self.title)
         header.addStretch(1)
+        self.search = QLineEdit(placeholderText="Search your library…", clearButtonEnabled=True)
+        self.search.setFixedWidth(260)
+        self.search.addAction(icons.icon("search", theme.TEXT_DIM.name()), QLineEdit.LeadingPosition)
+        self.search.textChanged.connect(lambda _: self._search_timer.start())
+        self.search.installEventFilter(self)
+        self._search_timer = QTimer(self, singleShot=True, interval=120)
+        self._search_timer.timeout.connect(self._run_search)
+        header.addWidget(self.search)
+        header.addSpacing(6)
         for b in self.home_actions + self.folder_actions:
             header.addWidget(b)
         header.addWidget(settings_btn)
@@ -568,14 +649,22 @@ class LibraryView(QWidget):
         self.home_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.home_scroll.viewport().setAutoFillBackground(False)
         self.board_scroll = QScrollArea()
-        self.board = Board(self.store, progress, self.board_scroll)
+        self.board = Board(self.store, progress, self.board_scroll, self.thumbs)
         self.board.openRequested.connect(self.openRequested)
+        self.board.renameRequested.connect(self.rename_file)
         self.board_scroll.setWidget(self.board)
         self.board_scroll.setWidgetResizable(True)
         self.board_scroll.viewport().setAutoFillBackground(False)
+        self.results = SearchResults(self)
+        self.results_scroll = QScrollArea()
+        self.results_scroll.setWidget(self.results)
+        self.results_scroll.setWidgetResizable(True)
+        self.results_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.results_scroll.viewport().setAutoFillBackground(False)
         self.pages = QStackedWidget()
         self.pages.addWidget(self.home_scroll)
         self.pages.addWidget(self.board_scroll)
+        self.pages.addWidget(self.results_scroll)
 
         main = QVBoxLayout()
         main.setContentsMargins(0, 0, 0, 0)
@@ -612,12 +701,46 @@ class LibraryView(QWidget):
         add(["Ctrl+Shift+G"], lambda: self.board.new_group(0) if self.fid else None)
         add(["F2"], lambda: self.customize_folder(self.fid) if self.fid else None)
         add(["F5"], self.refresh)
+        add(["Ctrl+F", "/"], self.focus_search)
+
+    def focus_search(self):
+        if self.fid is not None:
+            self.go_home()
+        self.search.setFocus()
+        self.search.selectAll()
+
+    def eventFilter(self, obj, event):
+        if obj is self.search and event.type() == QEvent.KeyPress:
+            if event.key() == Qt.Key_Escape:
+                self.search.clear()
+                self.setFocus()
+                return True
+            if event.key() in (Qt.Key_Return, Qt.Key_Enter) and self.search.text().strip():
+                first = self.results.first()
+                if first is not None:
+                    first.clicked()
+                return True
+        return super().eventFilter(obj, event)
+
+    def _run_search(self):
+        query = self.search.text().strip()
+        if self.fid is not None:
+            return
+        if query:
+            self.results.show_results(query)
+            self.results_scroll.verticalScrollBar().setValue(0)
+            self.pages.setCurrentWidget(self.results_scroll)
+        else:
+            self.pages.setCurrentWidget(self.home_scroll)
 
     # ------------------------------------------------------------------ navigation
 
     def open_folder(self, fid):
         if self.store.folder(fid) is None:
             return
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
         self.fid = fid
         self.settings.setValue("open_folder", fid)
         self.board.set_folder(fid)
@@ -632,7 +755,7 @@ class LibraryView(QWidget):
         self.fid = None
         self.settings.setValue("open_folder", "")
         self.home.rebuild()
-        self.pages.setCurrentWidget(self.home_scroll)
+        self._run_search()
         self._update_header()
         self.recent_panel.refresh()
         self.setFocus()
@@ -646,6 +769,7 @@ class LibraryView(QWidget):
     def _update_header(self):
         folder = self.store.folder(self.fid) if self.fid else None
         self.back_btn.setVisible(folder is not None)
+        self.search.setVisible(folder is None)
         for b in self.home_actions:
             b.setVisible(folder is None)
         for b in self.folder_actions:
@@ -659,7 +783,7 @@ class LibraryView(QWidget):
             self.fid = None
         if self.fid is None:
             self.home.rebuild()
-            self.pages.setCurrentWidget(self.home_scroll)
+            self._run_search()
         else:
             self.board.rebuild()
         self._update_header()
@@ -690,6 +814,42 @@ class LibraryView(QWidget):
         if path:
             self.settings.setValue("import_dir", os.path.dirname(path))
             self.openRequested.emit(path)
+
+    # ------------------------------------------------------------------ files
+
+    def rename_file(self, path):
+        """Rename the PDF on disk and carry everything that refers to it over to the new name."""
+        if not os.path.exists(path):
+            QMessageBox.warning(self, "Rename file", f"Couldn't find\n{path}")
+            return
+        name, ok = QInputDialog.getText(self, "Rename file", "New name:", text=display_name(path))
+        name = name.strip().removesuffix(".pdf").removesuffix(".PDF").strip() if ok else ""
+        if not name or name == display_name(path):
+            return
+        if "/" in name:
+            QMessageBox.warning(self, "Rename file", "A file name can't contain “/”.")
+            return
+        new = os.path.join(os.path.dirname(path), name + ".pdf")
+        if os.path.exists(new):
+            QMessageBox.warning(self, "Rename file", f"There's already a file called “{name}.pdf” there.")
+            return
+        try:
+            os.rename(path, new)
+        except OSError as exc:
+            QMessageBox.warning(self, "Rename file", f"Couldn't rename the file:\n{exc}")
+            return
+        # reading position, recent list and folders all follow the file
+        old_key, new_key = f"docs/{doc_key(path)}", f"docs/{doc_key(new)}"
+        self.settings.beginGroup(old_key)
+        state = {k: self.settings.value(k) for k in self.settings.childKeys()}
+        self.settings.endGroup()
+        for k, v in state.items():
+            self.settings.setValue(f"{new_key}/{k}", v)
+        self.settings.remove(old_key)
+        self.settings.setValue("recent", [new if p == path else p for p in (self.settings.value("recent", []) or [])])
+        self.thumbs.forget(path)
+        self.store.rename_path(path, new)
+        self.refresh()
 
     # ------------------------------------------------------------------ folders
 
