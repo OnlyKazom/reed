@@ -2,14 +2,14 @@
 import hashlib
 import os
 
-import pymupdf
 from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QIntValidator, QKeySequence, QPainter
-from PySide6.QtWidgets import (QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from reed import icons, theme
 from reed.pdfcanvas import PdfCanvas
+from reed.renderclient import RenderClient
 
 PAD = 12          # distance of floating panels from the window edge
 BAR_H = 50
@@ -91,7 +91,10 @@ class ReaderView(QWidget):
         self.path = None
         self.ui_visible = False
 
-        self.canvas = PdfCanvas(self)
+        self.client = RenderClient(self)          # the background process that does the PDF work
+        self.canvas = PdfCanvas(self.client, self)
+        self.canvas.searchFinished.connect(self._search_done)
+        self.canvas.searchProgress.connect(self._search_progress)
         self.canvas.pageChanged.connect(self._on_page)
         self.canvas.zoomChanged.connect(self._on_zoom)
         self.canvas.set_night(settings.value("night", False, type=bool))
@@ -277,10 +280,10 @@ class ReaderView(QWidget):
             self.canvas.go_to_page(page, animate=False)
             self.canvas.setFocus()
 
-    def _fill_toc(self, doc):
+    def _fill_toc(self, toc):
         self.toc.clear()
         stack = [(0, self.toc.invisibleRootItem())]
-        for level, title, page, *_ in doc.get_toc(simple=False):
+        for level, title, page, *_ in toc:
             while stack and stack[-1][0] >= level:
                 stack.pop()
             parent = stack[-1][1] if stack else self.toc.invisibleRootItem()
@@ -356,8 +359,19 @@ class ReaderView(QWidget):
             return
         if not self.find_panel.isVisible():
             self.show_find()
-        found = self.canvas.find(query, forward)
+        self.find_status.setText("Searching…")
+        self._relayout_find()
+        self.canvas.find(query, forward)
+
+    def _search_progress(self, checked, total):
+        self.find_status.setText(f"Searching… {round(100 * checked / max(total, 1))}%")
+        self._relayout_find()
+
+    def _search_done(self, found):
         self.find_status.setText("" if found else "No matches")
+        self._relayout_find()
+
+    def _relayout_find(self):
         self.find_panel.adjustSize()
         self._place_find()
 
@@ -407,23 +421,29 @@ class ReaderView(QWidget):
     # ------------------------------------------------------------------ document
 
     def open(self, path: str) -> bool:
-        try:
-            doc = pymupdf.open(path)
-        except Exception as exc:
-            raise OSError(f"Couldn't open {os.path.basename(path)}:\n{exc}")
-        while doc.needs_pass:
-            pw, ok = QInputDialog.getText(self, "Password required",
-                                          f"“{os.path.basename(path)}” is protected.\nPassword:",
-                                          QLineEdit.Password)
+        password = None
+        while True:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                info = self.client.request({"op": "open", "path": path, "password": password}, "opened")
+            finally:
+                QApplication.restoreOverrideCursor()
+            if info is None:
+                raise OSError(f"Opening {os.path.basename(path)} took too long.")
+            if info["ok"]:
+                break
+            if not info["needs_pass"]:
+                raise OSError(f"Couldn't open {os.path.basename(path)}:\n{info['error']}")
+            password, ok = QInputDialog.getText(self, "Password required",
+                                                f"“{os.path.basename(path)}” is protected.\nPassword:",
+                                                QLineEdit.Password)
             if not ok:
-                doc.close()
                 return False
-            doc.authenticate(pw)
         self.save_state()
         self.path = path
-        self._fill_toc(doc)
-        self.title.setText((doc.metadata or {}).get("title") or os.path.basename(path)[:-4])
-        self.canvas.open(doc)
+        self._fill_toc(info["toc"])
+        self.title.setText(info["title"] or os.path.basename(path)[:-4])
+        self.canvas.open(path, info, password)
         self.page_total.setText(f"/ {self.canvas.page_count}")
         self._restore_state()
         self._on_page(self.canvas.current_page())

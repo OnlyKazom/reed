@@ -1,9 +1,14 @@
-"""Continuous-scroll PDF view with text selection and drag-to-pan."""
+"""Continuous-scroll PDF view with text selection and drag-to-pan.
+
+All PDF work (rendering, text, search) happens in the render worker process; this
+widget asks for what's on screen and paints whatever has arrived, so scrolling and
+zooming never wait on MuPDF. While a sharp page is on its way, the previous
+rendering is shown stretched (or a blank sheet on first view).
+"""
 import bisect
 import math
 from collections import OrderedDict
 
-import pymupdf
 from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QImage, QPainter, QPixmap, QClipboard
 from PySide6.QtWidgets import QAbstractScrollArea, QFrame
@@ -11,9 +16,13 @@ from PySide6.QtWidgets import QAbstractScrollArea, QFrame
 GAP = 18            # vertical space between pages (px)
 MARGIN = 32         # horizontal space around pages (px)
 MIN_ZOOM, MAX_ZOOM = 0.2, 6.0
-MAX_PAGE_PIXELS = 24_000_000     # cap on a single rendered page
 CACHE_PIXELS = 60_000_000        # total rendered pixels kept in memory
+BASE_PIXELS = 8_000_000          # whole-page images stay below this; deeper zoom gets a sharp
+                                 # "detail" image of just the visible region on top
+DETAIL_MARGIN = 0.5              # detail covers the view plus this fraction of it around, so small pans stay sharp
 WHEEL_STEP = 110                 # px per mouse-wheel notch
+ZOOM_SETTLE_MS = 120             # while zooming, wait this long before asking for sharp pages
+LINK_URI = 2                     # MuPDF link kind for web links
 
 SELECTION = QColor(138, 180, 255, 95)
 SEARCH_HIT = QColor(255, 210, 80, 110)
@@ -23,25 +32,8 @@ SEARCH_CURRENT = QColor(255, 150, 40, 150)
 class PageText:
     """Characters of one page in reading order, in display (rotated) PDF coordinates."""
 
-    def __init__(self, page: pymupdf.Page):
-        self.chars = []     # (x0, y0, x1, y1, char, line_no)
-        mat = page.rotation_matrix if page.rotation else None
-        raw = page.get_text(
-            "rawdict",
-            flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_PRESERVE_LIGATURES | pymupdf.TEXT_MEDIABOX_CLIP,
-        )
-        line_no = 0
-        for block in raw["blocks"]:
-            if block.get("type") != 0:
-                continue
-            for line in block["lines"]:
-                for span in line["spans"]:
-                    for ch in span["chars"]:
-                        r = pymupdf.Rect(ch["bbox"])
-                        if mat is not None:
-                            r = r * mat
-                        self.chars.append((r.x0, r.y0, r.x1, r.y1, ch["c"], line_no))
-                line_no += 1
+    def __init__(self, chars):
+        self.chars = chars      # (x0, y0, x1, y1, char, line_no) — extracted by the render worker
 
     def char_at(self, x: float, y: float, tol: float = 1.5):
         for i, (x0, y0, x1, y1, _, _) in enumerate(self.chars):
@@ -105,9 +97,14 @@ class PdfCanvas(QAbstractScrollArea):
     pageChanged = Signal(int)        # 0-based page nearest the top of the view
     zoomChanged = Signal(float)
     layoutChanged = Signal()
+    searchFinished = Signal(bool)    # found / not found
+    searchProgress = Signal(int, int)  # pages checked, total
 
-    def __init__(self, parent=None):
+    def __init__(self, client, parent=None):
         super().__init__(parent)
+        self.client = client
+        client.message.connect(self._on_message)
+        client.restarted.connect(self._on_worker_restart)
         self.setFrameShape(QFrame.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -116,18 +113,20 @@ class PdfCanvas(QAbstractScrollArea):
         self.viewport().setAutoFillBackground(False)     # let the window backdrop (or black mode) show through
         self.viewport().setCursor(Qt.OpenHandCursor)
 
-        self.doc = None
+        self.path = None
+        self.password = None
         self.night = False
         self._sizes = []         # page sizes in points
         self._rects = []         # page rects in canvas pixels
         self._tops = []
         self._zoom = 1.0
         self._fit = "width"      # "width", "page" or None (free zoom)
-        self._cache = OrderedDict()   # page -> (key, QPixmap)
+        self._cache = OrderedDict()   # page -> (key, QPixmap)            whole page
         self._cache_pixels = 0
-        self._pending = []
-        self._text = {}
-        self._links = {}
+        self._detail = {}             # page -> (key, QRectF clip in points, QPixmap)   visible region, deep zoom
+        self._text = {}               # page -> PageText (arrives from the worker)
+        self._links = {}              # page -> [link dict]
+        self._last_want = self._last_text = None
         self._current_page = -1
 
         self._sel = None         # ((page, idx), (page, idx)) anchor/cursor
@@ -138,9 +137,12 @@ class PdfCanvas(QAbstractScrollArea):
         self._query = ""
         self._hits = {}          # page -> list of rects
         self._cur_hit = None     # (page, index)
+        self._sid = 0            # id of the newest search request
+        self._search_forward = True
 
-        self._render_timer = QTimer(self, singleShot=True, interval=0)
-        self._render_timer.timeout.connect(self._render_next)
+        self._want_timer = QTimer(self, singleShot=True)
+        self._want_timer.timeout.connect(self._send_wants)
+        self._want_delay = 0
         self._scroll_anim = QPropertyAnimation(self.verticalScrollBar(), b"value", self)
         self._scroll_anim.setDuration(170)
         self._scroll_anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -154,28 +156,30 @@ class PdfCanvas(QAbstractScrollArea):
 
     # ------------------------------------------------------------------ document
 
-    def open(self, doc: pymupdf.Document):
+    def open(self, path: str, info: dict, password: str = None):
+        """Show a document the worker has opened (info = its "opened" reply)."""
         self.close()
-        self.doc = doc
-        self._sizes = [(r.width, r.height) for r in (doc[i].rect for i in range(doc.page_count))]
+        self.path, self.password = path, password
+        self._sizes = [tuple(s) for s in info["sizes"]]
         self._fit = "width"
         self._relayout()
         self.verticalScrollBar().setValue(0)
         self._on_scroll()
 
     def close(self):
-        self._render_timer.stop()
+        self._want_timer.stop()
         self._kinetic.stop()
         self._scroll_anim.stop()
-        if self.doc is not None:
-            self.doc.close()
-        self.doc = None
+        if self.path is not None:
+            self.client.send({"op": "close", "path": self.path})
+        self.path = None
         self._sizes, self._rects, self._tops = [], [], []
         self._cache.clear()
         self._cache_pixels = 0
-        self._pending = []
+        self._detail.clear()
         self._text.clear()
         self._links.clear()
+        self._last_want = self._last_text = None
         self._sel = None
         self._drag = None
         self.clear_search()
@@ -199,6 +203,7 @@ class PdfCanvas(QAbstractScrollArea):
 
     def set_night(self, on: bool):
         self.night = on
+        self._schedule_wants()
         self.viewport().update()
 
     # ------------------------------------------------------------------ layout
@@ -285,6 +290,7 @@ class PdfCanvas(QAbstractScrollArea):
         px, py = (cx - r.left()) / self._zoom, (cy - r.top()) / self._zoom
         self._fit = None
         self._zoom = zoom
+        self._want_delay = ZOOM_SETTLE_MS     # don't render every intermediate zoom level
         self._relayout()
         r = self._rects[i]
         hsb.setValue(round(r.left() + px * self._zoom - anchor.x()))
@@ -344,8 +350,37 @@ class PdfCanvas(QAbstractScrollArea):
 
     # ------------------------------------------------------------------ rendering
 
+    def _scale(self):
+        return round(self._zoom * self.devicePixelRatioF(), 4)
+
     def _cache_key(self):
-        return round(self._zoom, 4), self.devicePixelRatioF(), self.night
+        return self._scale(), self.night
+
+    def _base_scale(self, i):
+        """Scale for the whole-page image: the view's scale, capped so one page stays a sane size."""
+        w, h = self._sizes[i]
+        return round(min(self._scale(), math.sqrt(BASE_PIXELS / (w * h))), 4)
+
+    def _needs_detail(self, i):
+        return self._scale() > self._base_scale(i) + 1e-6
+
+    def _fresh(self, i):
+        c = self._cache.get(i)
+        return c is not None and c[0] == (self._base_scale(i), self.night)
+
+    def _visible_clip(self, i, margin=0.0):
+        """The part of page i that's on screen (plus a margin), in page points."""
+        r = self._rects[i]
+        vw, vh = self.viewport().width(), self.viewport().height()
+        ox, oy = self.horizontalScrollBar().value(), self.verticalScrollBar().value()
+        view = QRectF(ox - vw * margin, oy - vh * margin, vw * (1 + 2 * margin), vh * (1 + 2 * margin))
+        vis = view.intersected(r)
+        z = self._zoom
+        return QRectF((vis.left() - r.left()) / z, (vis.top() - r.top()) / z, vis.width() / z, vis.height() / z)
+
+    def _detail_ok(self, i):
+        d = self._detail.get(i)
+        return d is not None and d[0] == self._cache_key() and d[1].contains(self._visible_clip(i))
 
     def _visible_pages(self):
         if not self._rects:
@@ -367,11 +402,8 @@ class PdfCanvas(QAbstractScrollArea):
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.setRenderHint(QPainter.Antialiasing)
         ox, oy = self.horizontalScrollBar().value(), self.verticalScrollBar().value()
-        key = self._cache_key()
-        visible = self._visible_pages()
-        wanted = []
         paper = QColor(36, 38, 46) if self.night else QColor(250, 250, 248)
-        for i in visible:
+        for i in self._visible_pages():
             r = self._rects[i].translated(-ox, -oy)
             for k, a in ((6, 18), (3, 30), (1, 50)):     # soft shadow
                 p.setPen(Qt.NoPen)
@@ -383,20 +415,15 @@ class PdfCanvas(QAbstractScrollArea):
                 p.drawPixmap(r, cached[1], QRectF(cached[1].rect()))
             else:
                 p.fillRect(r, paper)
-            if cached is None or cached[0] != key:
-                wanted.append(i)
+                p.setPen(QColor(150, 152, 160) if self.night else QColor(150, 150, 150))
+                p.drawText(r, Qt.AlignCenter, "Loading…")
+            detail = self._detail.get(i)
+            if detail is not None and detail[0][1] == self.night:
+                z, clip, pm = self._zoom, detail[1], detail[2]
+                target = QRectF(r.left() + clip.left() * z, r.top() + clip.top() * z, clip.width() * z, clip.height() * z)
+                p.drawPixmap(target, pm, QRectF(pm.rect()))
             self._paint_overlays(p, i, r)
-        # prefetch neighbours once the visible pages are sharp
-        if not wanted and visible:
-            for i in (visible[-1] + 1, visible[0] - 1):
-                if 0 <= i < len(self._rects):
-                    c = self._cache.get(i)
-                    if c is None or c[0] != key:
-                        wanted.append(i)
-                        break
-        self._pending = wanted
-        if wanted and not self._render_timer.isActive():
-            self._render_timer.start()
+        self._schedule_wants()
 
     def _paint_overlays(self, p: QPainter, i: int, r: QRectF):
         z = self._zoom
@@ -412,31 +439,88 @@ class PdfCanvas(QAbstractScrollArea):
             for rect in self._text[i].rects(*rng):
                 p.fillRect(to_view(*rect).adjusted(-1, 0, 1, 0), SELECTION)
 
-    def _render_next(self):
-        if not self._pending or self.doc is None:
-            return
-        self._render_page(self._pending.pop(0))
+    # ------------------------------------------------------------------ talking to the worker
 
-    def render_visible_now(self):
-        """Render the pages in view synchronously, so the first frame shown is already sharp."""
-        if self.doc is None:
+    def _schedule_wants(self):
+        if self.path is not None:
+            self._want_timer.start(self._want_delay)
+
+    def _send_wants(self):
+        """Tell the worker which pages to render (and extract text for), replacing earlier requests."""
+        self._want_delay = 0
+        if self.path is None:
             return
-        key = self._cache_key()
-        for i in self._visible_pages():
+        visible = self._visible_pages()
+        items = [(i, self._base_scale(i), None) for i in visible if not self._fresh(i)]
+        for i in visible:       # deep zoom: a sharp image of just the visible region
+            if self._needs_detail(i) and not self._detail_ok(i):
+                c = self._visible_clip(i, DETAIL_MARGIN)
+                if c.width() > 0 and c.height() > 0:
+                    items.append((i, self._scale(), (round(c.left(), 2), round(c.top(), 2),
+                                                     round(c.right(), 2), round(c.bottom(), 2))))
+        if visible:             # prefetch the neighbours too, after what's on screen
+            for i in (visible[-1] + 1, visible[-1] + 2, visible[0] - 1):
+                if 0 <= i < len(self._rects) and not self._fresh(i):
+                    items.append((i, self._base_scale(i), None))
+        for i in [j for j in self._detail if j not in visible]:
+            del self._detail[i]           # details are only kept for what's on screen
+        want = tuple(items)
+        if want != self._last_want:
+            self._last_want = want
+            self.client.send({"op": "want", "path": self.path, "items": [list(it) for it in items]})
+        texts = tuple(i for i in visible if i not in self._text)
+        if texts != self._last_text:
+            self._last_text = texts
+            self.client.send({"op": "text", "path": self.path, "pages": list(texts)})
+
+    def render_visible_now(self, timeout: float = 0.5):
+        """Wait (briefly) for the pages in view, so the first frame shown is already sharp."""
+        if self.path is None:
+            return
+        self._send_wants()
+        self.client.wait(lambda: all(self._fresh(i) for i in self._visible_pages()), timeout)    # whole pages are enough
+
+    def _ensure_text(self, pages, timeout=3.0):
+        missing = [i for i in pages if i not in self._text]
+        if missing and self.path is not None:
+            self._last_text = None
+            self.client.send({"op": "text", "path": self.path, "pages": missing})
+            self.client.wait(lambda: all(i in self._text for i in missing), timeout)
+
+    def _on_worker_restart(self):
+        if self.path is not None:
+            self.client.send({"op": "open", "path": self.path, "password": self.password})
+            self._last_want = self._last_text = None
+            self._schedule_wants()
+
+    def _on_message(self, msg):
+        op = msg["op"]
+        if op in ("found", "notfound", "searching"):
+            if msg["sid"] == self._sid:
+                self._on_search_reply(msg)
+            return
+        if msg.get("path") != self.path or self.path is None:
+            return
+        if op == "rendered":
+            self._store_render(msg)
+        elif op == "text":
+            self._text[msg["page"]] = PageText(msg["chars"])
+            self._links[msg["page"]] = msg["links"]
+            self.viewport().update()
+
+    def _store_render(self, msg):
+        i, key = msg["page"], (msg["scale"], self.night)
+        if i >= len(self._rects):
+            return
+        clip = msg.get("clip")
+        if clip is None:
             cached = self._cache.get(i)
-            if cached is None or cached[0] != key:
-                self._render_page(i)
-
-    def _render_page(self, i: int):
-        key = self._cache_key()
-        zoom, dpr, night = key
-        w, h = self._sizes[i]
-        scale = zoom * dpr
-        if w * h * scale * scale > MAX_PAGE_PIXELS:
-            scale = math.sqrt(MAX_PAGE_PIXELS / (w * h))
-        pix = self.doc[i].get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-        img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-        if night:
+            if cached is not None and cached[0] == (self._base_scale(i), self.night) and key != cached[0]:
+                return       # we already have this page at the current zoom
+        elif key != self._cache_key():
+            return           # a detail for a zoom level we've already left
+        img = QImage(msg["samples"], msg["w"], msg["h"], msg["stride"], QImage.Format_RGB888).copy()
+        if self.night:
             img.invertPixels()
             painter = QPainter(img)
             painter.setCompositionMode(QPainter.CompositionMode_Lighten)
@@ -445,40 +529,36 @@ class PdfCanvas(QAbstractScrollArea):
             painter.fillRect(img.rect(), QColor(222, 224, 230))
             painter.end()
         pm = QPixmap.fromImage(img)
+        if clip is not None:
+            x0, y0, x1, y1 = clip
+            self._detail[i] = (key, QRectF(x0, y0, x1 - x0, y1 - y0), pm)
+            self.viewport().update()
+            return
         old = self._cache.pop(i, None)
         if old is not None:
             self._cache_pixels -= old[1].width() * old[1].height()
         self._cache[i] = (key, pm)
         self._cache_pixels += pm.width() * pm.height()
-        visible = set(self._visible_pages())
+        keep = set(self._visible_pages())
         for j in list(self._cache):
             if self._cache_pixels <= CACHE_PIXELS:
                 break
-            if j in visible:
+            if j in keep:
                 continue
             _, old_pm = self._cache.pop(j)
             self._cache_pixels -= old_pm.width() * old_pm.height()
-        self.viewport().update()
+        if self._rects and i < len(self._rects):
+            r = self._rects[i].translated(-self.horizontalScrollBar().value(), -self.verticalScrollBar().value())
+            self.viewport().update(r.toAlignedRect().adjusted(-8, -8, 8, 8))
 
     # ------------------------------------------------------------------ text & hit testing
 
-    def page_text(self, i: int) -> PageText:
-        t = self._text.get(i)
-        if t is None:
-            t = self._text[i] = PageText(self.doc[i])
-        return t
+    def page_text(self, i: int):
+        """Text of page i if it has arrived from the worker (None until then)."""
+        return self._text.get(i)
 
     def page_links(self, i: int):
-        links = self._links.get(i)
-        if links is None:
-            page = self.doc[i]
-            mat = page.rotation_matrix if page.rotation else None
-            links = []
-            for link in page.get_links():
-                r = link["from"] * mat if mat is not None else link["from"]
-                links.append((r, link))
-            self._links[i] = links
-        return links
+        return self._links.get(i, ())
 
     def _locate(self, pos: QPointF):
         """Map a viewport point to (page, x_pt, y_pt, inside_page)."""
@@ -499,17 +579,20 @@ class PdfCanvas(QAbstractScrollArea):
         i, x, y, inside = self._locate(pos)
         if not inside:
             return None
-        for r, link in self.page_links(i):
-            if r.contains(x, y):
+        for link in self.page_links(i):
+            x0, y0, x1, y1 = link["rect"]
+            if x0 <= x <= x1 and y0 <= y <= y1:
                 return "link", link
-        idx = self.page_text(i).char_at(x, y)
+        text = self.page_text(i)
+        idx = text.char_at(x, y) if text is not None else None
         if idx is not None:
             return "text", i, idx
         return None
 
     def _nearest_char(self, pos: QPointF):
         i, x, y, _ = self._locate(pos)
-        idx = self.page_text(i).nearest(x, y)
+        text = self.page_text(i)
+        idx = text.nearest(x, y) if text is not None else None
         return None if idx is None else (i, idx)
 
     # ------------------------------------------------------------------ selection
@@ -539,8 +622,8 @@ class PdfCanvas(QAbstractScrollArea):
         if sel is None:
             return ""
         parts = []
+        self._ensure_text(range(sel[0][0], sel[1][0] + 1))      # pages scrolled past while selecting
         for page in range(sel[0][0], sel[1][0] + 1):
-            self.page_text(page)
             rng = self._selection_range(page)
             if rng is not None:
                 parts.append(self._text[page].text(*rng))
@@ -555,7 +638,8 @@ class PdfCanvas(QAbstractScrollArea):
         if not self._rects:
             return
         i = self.current_page()
-        n = len(self.page_text(i).chars)
+        self._ensure_text([i])
+        n = len(self._text[i].chars) if i in self._text else 0
         if n:
             self._sel = ((i, 0), (i, n - 1))
             self.viewport().update()
@@ -571,51 +655,54 @@ class PdfCanvas(QAbstractScrollArea):
     # ------------------------------------------------------------------ search
 
     def clear_search(self):
+        if self._query and self.path is not None:
+            self.client.send({"op": "cancel_search"})
+        self._sid += 1
         self._query = ""
         self._hits = {}
         self._cur_hit = None
         self.viewport().update()
 
-    def find(self, query: str, forward: bool = True) -> bool:
-        """Jump to the next/previous occurrence of query. Returns False if none exists."""
+    def find(self, query: str, forward: bool = True):
+        """Go to the next/previous match. The answer comes back as searchFinished(found)."""
         if not self._rects or not query:
             self.clear_search()
-            return False
+            self.searchFinished.emit(False)
+            return
         if query != self._query:
-            self._query, self._hits, self._cur_hit = query, {}, None
-        n = len(self._rects)
+            self.clear_search()
+            self._query = query
         if self._cur_hit is not None:
             page, k = self._cur_hit
+            hits = self._hits.get(page, [])
             k = k + 1 if forward else k - 1
-        else:
-            page = self.current_page()
-            k = 0 if forward else None
-        for step in range(n + 1):
-            hits = self._page_hits(page)
-            if k is None:
-                k = len(hits) - 1
-            if 0 <= k < len(hits):
+            if 0 <= k < len(hits):              # next match on the same page: no need to ask
                 self._cur_hit = (page, k)
                 self._reveal_hit()
-                return True
-            page = (page + (1 if forward else -1)) % n
-            k = 0 if forward else None
-        self._cur_hit = None
-        self.viewport().update()
-        return False
+                self.searchFinished.emit(True)
+                return
+            start = page + (1 if forward else -1)
+        else:
+            start = self.current_page()
+        self._sid += 1
+        self._search_forward = forward
+        self.client.send({"op": "search", "path": self.path, "sid": self._sid, "query": query,
+                          "page": start % len(self._rects), "forward": forward})
 
-    def _page_hits(self, i: int):
-        hits = self._hits.get(i)
-        if hits is None:
-            page = self.doc[i]
-            mat = page.rotation_matrix if page.rotation else None
-            hits = []
-            for r in page.search_for(self._query):
-                if mat is not None:
-                    r = r * mat
-                hits.append((r.x0, r.y0, r.x1, r.y1))
-            self._hits[i] = hits
-        return hits
+    def _on_search_reply(self, msg):
+        op = msg["op"]
+        if op == "searching":
+            self.searchProgress.emit(msg["checked"], msg["total"])
+        elif op == "found":
+            page, rects = msg["page"], [tuple(r) for r in msg["rects"]]
+            self._hits[page] = rects
+            self._cur_hit = (page, 0 if self._search_forward else len(rects) - 1)
+            self._reveal_hit()
+            self.searchFinished.emit(True)
+        else:
+            self._cur_hit = None
+            self.viewport().update()
+            self.searchFinished.emit(False)
 
     def _reveal_hit(self):
         page, k = self._cur_hit
@@ -658,7 +745,7 @@ class PdfCanvas(QAbstractScrollArea):
         if hit and hit[0] == "text":
             _, page, idx = hit
             if self._click_count >= 2:
-                text = self.page_text(page)
+                text = self._text[page]
                 lo, hi = text.word_bounds(idx) if self._click_count == 2 else text.line_bounds(idx)
                 self._sel = ((page, lo), (page, hi))
                 self._drag = None
@@ -768,12 +855,10 @@ class PdfCanvas(QAbstractScrollArea):
         vsb.setValue(round(vsb.value() - self._velocity.y()))
 
     def _follow_link(self, link):
-        kind = link.get("kind")
-        if kind == pymupdf.LINK_URI and link.get("uri"):
+        if link.get("kind") == LINK_URI and link.get("uri"):
             QDesktopServices.openUrl(QUrl(link["uri"]))
-        elif link.get("page", -1) >= 0:
-            to = link.get("to")
-            self.go_to_page(link["page"], animate=False, y_pt=to.y if to is not None else None)
+        elif link.get("page") is not None and link["page"] >= 0:
+            self.go_to_page(link["page"], animate=False, y_pt=link.get("to_y"))
 
     def wheelEvent(self, event):
         if not self._rects:

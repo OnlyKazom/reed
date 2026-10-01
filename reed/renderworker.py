@@ -1,0 +1,247 @@
+"""Background process that does all the PDF work (MuPDF), so the window never waits on it.
+
+PyMuPDF can't be used from several threads, so the heavy lifting runs in its own
+process. The window sends small request dicts over a pipe and gets results back:
+
+  open    {path, password}            → opened {path, ok, needs_pass, error, sizes, toc, title}
+  want    {path, items: [[page, scale, clip]]}
+                                      → rendered {path, page, scale, clip, w, h, stride, samples}  (one per item)
+                                        clip is None for a whole page, or (x0, y0, x1, y1) in page points
+  text    {path, pages}               → text {path, page, chars, links}                      (one per page)
+  search  {path, sid, query, page, forward}
+                                      → searching {sid, page} … then found {sid, page, rects} / notfound {sid}
+  thumb   {path, width}               → thumb {path, ok, w, h, stride, samples}
+  close   {path}
+
+"want" and "text" *replace* the previous request, so when you zoom or scroll on,
+pages that are no longer needed are simply never rendered. Renders go first,
+then text, then search (in small steps), then thumbnails.
+
+This module must not import Qt: it's started with multiprocessing's "spawn".
+"""
+from collections import OrderedDict
+
+import pymupdf
+
+MAX_PAGE_PIXELS = 24_000_000
+SEARCH_STEP = 8          # pages searched before checking for more urgent work
+MAX_OPEN_DOCS = 3
+
+
+def open_fast(path: str, password: str = None) -> pymupdf.Document:
+    """Open a document, minus the parts that only slow rendering down.
+
+    Tagged PDFs carry an accessibility "structure tree"; MuPDF consults it for every
+    marked-content run while drawing, which can take seconds per page in big books.
+    We never use it, so detach it from this in-memory copy (the file isn't changed).
+    """
+    doc = pymupdf.open(path)
+    if doc.needs_pass and password:
+        doc.authenticate(password)
+    if doc.is_pdf and not doc.needs_pass:
+        try:
+            cat = doc.pdf_catalog()
+            if doc.xref_get_key(cat, "StructTreeRoot")[0] != "null":
+                doc.xref_set_key(cat, "StructTreeRoot", "null")
+        except Exception:
+            pass
+    return doc
+
+
+def page_chars(page: pymupdf.Page):
+    """Characters in reading order as (x0, y0, x1, y1, char, line_no), in displayed page coordinates."""
+    chars = []
+    mat = page.rotation_matrix if page.rotation else None
+    raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_PRESERVE_LIGATURES
+                        | pymupdf.TEXT_MEDIABOX_CLIP)
+    line_no = 0
+    for block in raw["blocks"]:
+        if block.get("type") != 0:
+            continue
+        for line in block["lines"]:
+            for span in line["spans"]:
+                for ch in span["chars"]:
+                    r = pymupdf.Rect(ch["bbox"])
+                    if mat is not None:
+                        r = r * mat
+                    chars.append((r.x0, r.y0, r.x1, r.y1, ch["c"], line_no))
+            line_no += 1
+    return chars
+
+
+def page_links(page: pymupdf.Page):
+    mat = page.rotation_matrix if page.rotation else None
+    links = []
+    for link in page.get_links():
+        r = link["from"] * mat if mat is not None else link["from"]
+        to = link.get("to")
+        links.append({"rect": (r.x0, r.y0, r.x1, r.y1), "kind": link.get("kind"), "page": link.get("page", -1),
+                      "uri": link.get("uri"), "to_y": to.y if to is not None else None})
+    return links
+
+
+class Worker:
+    def __init__(self, conn):
+        self.conn = conn
+        self.docs = OrderedDict()
+        self.renders = []        # [(path, page, scale, clip)]
+        self.texts = []          # [(path, page)]
+        self.search = None
+        self.thumbs = []
+
+    def doc(self, path):
+        doc = self.docs.get(path)
+        if doc is not None:
+            self.docs.move_to_end(path)
+        return doc
+
+    # ------------------------------------------------------------------ requests
+
+    def handle(self, msg):
+        op = msg["op"]
+        if op == "open":
+            self.open(msg)
+        elif op == "want":
+            self.renders = [(msg["path"], p, scale, clip) for p, scale, clip in msg["items"]]
+        elif op == "text":
+            self.texts = [(msg["path"], p) for p in msg["pages"]]
+        elif op == "search":
+            self.search = dict(msg, checked=0)
+        elif op == "cancel_search":
+            self.search = None
+        elif op == "thumb":
+            self.thumbs.append(msg)
+        elif op == "close":
+            path = msg["path"]
+            self.renders = [r for r in self.renders if r[0] != path]
+            self.texts = [t for t in self.texts if t[0] != path]
+            if self.search and self.search["path"] == path:
+                self.search = None
+        elif op == "quit":
+            raise SystemExit
+
+    def open(self, msg):
+        path = msg["path"]
+        reply = {"op": "opened", "path": path, "ok": False, "needs_pass": False, "error": ""}
+        try:
+            doc = self.doc(path)
+            if doc is None or msg.get("password"):
+                doc = open_fast(path, msg.get("password"))
+            if doc.needs_pass:
+                reply["needs_pass"] = True
+                self.conn.send(reply)
+                return
+            self.docs[path] = doc
+            self.docs.move_to_end(path)
+            while len(self.docs) > MAX_OPEN_DOCS:
+                self.docs.popitem(last=False)[1].close()
+            sizes = []
+            for i in range(doc.page_count):
+                r = doc[i].rect
+                sizes.append((r.width, r.height))
+            reply.update(ok=True, sizes=sizes, toc=doc.get_toc(simple=True),
+                         title=(doc.metadata or {}).get("title") or "")
+        except Exception as exc:
+            reply["error"] = str(exc)
+        self.conn.send(reply)
+
+    # ------------------------------------------------------------------ work
+
+    def render_one(self):
+        path, pno, scale, clip = self.renders.pop(0)
+        doc = self.doc(path)
+        if doc is None or not 0 <= pno < doc.page_count:
+            return
+        page = doc[pno]
+        area = pymupdf.Rect(clip) if clip else page.rect
+        s = scale
+        if area.width * area.height * s * s > MAX_PAGE_PIXELS:
+            s = (MAX_PAGE_PIXELS / (area.width * area.height)) ** 0.5
+        try:
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(s, s), clip=area if clip else None, alpha=False)
+        except Exception:
+            return
+        self.conn.send({"op": "rendered", "path": path, "page": pno, "scale": scale, "clip": clip, "w": pix.width,
+                        "h": pix.height, "stride": pix.stride, "samples": bytes(pix.samples)})
+
+    def text_one(self):
+        path, pno = self.texts.pop(0)
+        doc = self.doc(path)
+        if doc is None or not 0 <= pno < doc.page_count:
+            return
+        page = doc[pno]
+        try:
+            chars, links = page_chars(page), page_links(page)
+        except Exception:
+            chars, links = [], []
+        self.conn.send({"op": "text", "path": path, "page": pno, "chars": chars, "links": links})
+
+    def search_step(self):
+        s = self.search
+        doc = self.doc(s["path"])
+        if doc is None:
+            self.search = None
+            return
+        n = doc.page_count
+        for _ in range(SEARCH_STEP):
+            if s["checked"] >= n:
+                self.conn.send({"op": "notfound", "sid": s["sid"]})
+                self.search = None
+                return
+            pno = s["page"] % n
+            page = doc[pno]
+            mat = page.rotation_matrix if page.rotation else None
+            try:
+                hits = page.search_for(s["query"])
+            except Exception:
+                hits = []
+            if hits:
+                rects = []
+                for r in hits:
+                    if mat is not None:
+                        r = r * mat
+                    rects.append((r.x0, r.y0, r.x1, r.y1))
+                self.conn.send({"op": "found", "sid": s["sid"], "page": pno, "rects": rects})
+                self.search = None
+                return
+            s["checked"] += 1
+            s["page"] = pno + (1 if s["forward"] else -1)
+        self.conn.send({"op": "searching", "sid": s["sid"], "page": s["page"] % n, "checked": s["checked"],
+                        "total": n})
+
+    def thumb_one(self):
+        msg = self.thumbs.pop(0)
+        reply = {"op": "thumb", "path": msg["path"], "ok": False}
+        try:
+            with open_fast(msg["path"]) as doc:
+                if not doc.needs_pass and doc.page_count:
+                    page = doc[0]
+                    s = msg.get("width", 180) / page.rect.width
+                    pix = page.get_pixmap(matrix=pymupdf.Matrix(s, s), alpha=False)
+                    reply.update(ok=True, w=pix.width, h=pix.height, stride=pix.stride, samples=bytes(pix.samples))
+        except Exception:
+            pass
+        self.conn.send(reply)
+
+    def run(self):
+        while True:
+            idle = not (self.renders or self.texts or self.search or self.thumbs)
+            if idle:
+                self.handle(self.conn.recv())          # sleep until there's something to do
+            while self.conn.poll():
+                self.handle(self.conn.recv())
+            if self.renders:
+                self.render_one()
+            elif self.texts:
+                self.text_one()
+            elif self.search:
+                self.search_step()
+            elif self.thumbs:
+                self.thumb_one()
+
+
+def main(conn):
+    try:
+        Worker(conn).run()
+    except (EOFError, BrokenPipeError, KeyboardInterrupt, SystemExit):
+        pass

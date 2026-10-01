@@ -1,9 +1,8 @@
-"""First-page thumbnails, cached on disk and generated lazily in the background."""
+"""First-page thumbnails, cached on disk and generated in a background worker process."""
 import hashlib
 import os
 
-import pymupdf
-from PySide6.QtCore import QObject, QRectF, QStandardPaths, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QRectF, QStandardPaths, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 
 
@@ -17,9 +16,16 @@ class Thumbnails(QObject):
         self.dir = os.path.join(base, "reed", "thumbs")
         os.makedirs(self.dir, exist_ok=True)
         self.memory = {}
-        self._queue = []
-        self._timer = QTimer(self, interval=0)
-        self._timer.timeout.connect(self._next)
+        self._asked = set()
+        self._client = None          # started on first use
+
+    def _worker(self):
+        if self._client is None:
+            from reed.renderclient import RenderClient
+            self._client = RenderClient(self)
+            self._client.message.connect(self._on_message)
+            self._client.restarted.connect(self._asked.clear)
+        return self._client
 
     def _file(self, path: str):
         try:
@@ -42,37 +48,28 @@ class Thumbnails(QObject):
         return None
 
     def request(self, paths):
-        """Generate missing thumbnails one at a time without blocking the UI."""
+        """Generate missing thumbnails in the background; ready(path) fires for each."""
         for p in paths:
-            if p not in self._queue and self.get(p) is None and os.path.exists(p):
-                self._queue.append(p)
-        if self._queue and not self._timer.isActive():
-            self._timer.start()
+            if p not in self._asked and self.get(p) is None and os.path.exists(p):
+                self._asked.add(p)
+                self._worker().send({"op": "thumb", "path": p, "width": 180})
 
     def forget(self, path: str):
         self.memory.pop(path, None)
+        self._asked.discard(path)
 
-    def _next(self):
-        if not self._queue:
-            self._timer.stop()
+    def _on_message(self, msg):
+        if msg.get("op") != "thumb":
             return
-        path = self._queue.pop(0)
-        f = self._file(path)
+        path = msg["path"]
         pm = QPixmap()
-        try:
-            with pymupdf.open(path) as doc:
-                if doc.needs_pass or doc.page_count == 0:
-                    raise ValueError
-                page = doc[0]
-                scale = 180 / page.rect.width
-                pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-                img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-                pm = QPixmap.fromImage(img)
-                if f:
-                    pm.save(f, "PNG")
-        except Exception:
-            pm = QPixmap()       # unreadable / encrypted: remembered as null so we don't retry
-        self.memory[path] = pm
+        if msg["ok"]:
+            img = QImage(msg["samples"], msg["w"], msg["h"], msg["stride"], QImage.Format_RGB888).copy()
+            pm = QPixmap.fromImage(img)
+            f = self._file(path)
+            if f:
+                pm.save(f, "PNG")
+        self.memory[path] = pm       # a null pixmap means "unreadable", so we don't keep retrying
         self.ready.emit(path)
 
 
