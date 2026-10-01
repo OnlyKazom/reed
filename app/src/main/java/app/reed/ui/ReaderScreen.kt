@@ -1,0 +1,421 @@
+package app.reed.ui
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.RectF
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.reed.data.AppData
+import app.reed.data.Formats
+import app.reed.ink.Tool
+import app.reed.pdf.DocEngine
+import app.reed.pdf.DocInfo
+import app.reed.pdf.TocEntry
+import app.reed.reader.PageView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+@Composable
+fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val view = remember { PageView(context, data.engine) }
+    var info by remember { mutableStateOf<DocInfo?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var needPassword by remember { mutableStateOf(false) }
+    var opening by remember { mutableStateOf(false) }
+
+    var ui by remember { mutableStateOf(false) }
+    var tocOpen by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var searchStatus by remember { mutableStateOf("") }
+    var selection by remember { mutableStateOf<Pair<String, RectF>?>(null) }
+    var page by remember { mutableIntStateOf(0) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var fit by remember { mutableStateOf<String?>("width") }
+    var canUndo by remember { mutableStateOf(false) }
+    var canRedo by remember { mutableStateOf(false) }
+    var night by remember { mutableStateOf(data.bool("night", false)) }
+    var black by remember { mutableStateOf(data.bool("black_bg", false)) }
+    var tool by remember { mutableStateOf(runCatching { Tool.valueOf(data.prefs.getString("tool", "PEN")!!) }.getOrDefault(Tool.PEN)) }
+    var penColor by remember { mutableIntStateOf(data.int("pen_color", Reed.penColors[0])) }
+    var penWidth by remember { mutableFloatStateOf(data.float("pen_width", Reed.penWidths[1])) }
+    var markerColor by remember { mutableIntStateOf(data.int("marker_color", Reed.markerColors[0])) }
+    var markerWidth by remember { mutableFloatStateOf(data.float("marker_width", Reed.markerWidths[1])) }
+    val popups = remember { HashMap<String, Rect>() }
+
+    fun save() {
+        val p = view.path ?: return
+        val (pg, frac) = view.position()
+        data.savePosition(path, AppData.Position(pg, frac, view.zoom, view.fit), view.pageCount)
+        runCatching { view.ink.save() }
+    }
+
+    // ---- open the document
+    fun open(password: String?) {
+        opening = true
+        data.engine.open(path, password) { result ->
+            opening = false
+            result.onSuccess { doc ->
+                info = doc
+                view.open(doc)
+                val pos = data.position(path)
+                when {
+                    pos == null -> view.setFit(Formats.defaultFit(path))
+                    pos.fit != null -> view.setFit(pos.fit)
+                    else -> view.zoomTo(pos.zoom)
+                }
+                pos?.let { view.setPosition(it.page, it.frac) }
+                data.addRecent(path)
+            }.onFailure { e ->
+                if (e is DocEngine.PasswordRequired) needPassword = true else error = "Couldn't open ${Formats.displayName(path)}:\n${e.message}"
+            }
+        }
+    }
+    LaunchedEffect(path) {
+        view.ink = withContext(Dispatchers.IO) { data.loadInk(path) }
+        open(null)
+    }
+
+    // ---- wire the page view to this screen
+    LaunchedEffect(Unit) {
+        view.callbacks = object : PageView.Callbacks {
+            override fun onPage(page_: Int) { page = page_ }
+            override fun onZoom(zoom_: Float, fit_: String?) { zoom = zoom_; fit = fit_ }
+            override fun onSelection(text: String?, anchor: RectF?) { selection = if (text != null && anchor != null) text to anchor else null }
+            override fun onTap() { tocOpen = false; searchOpen = false }
+            override fun onSearch(found: Boolean?, checked: Int, total: Int) {
+                searchStatus = when (found) { null -> "Searching… ${100 * checked / maxOf(total, 1)}%"; true -> ""; false -> "No matches" }
+            }
+            override fun onInkChanged(canUndo_: Boolean, canRedo_: Boolean) { canUndo = canUndo_; canRedo = canRedo_ }
+        }
+    }
+    LaunchedEffect(night, black) { view.night = night; view.blackBackground = black }
+    LaunchedEffect(tool, penColor, penWidth, markerColor, markerWidth) {
+        view.tool = tool; view.penColor = penColor; view.penWidth = penWidth; view.markerColor = markerColor; view.markerWidth = markerWidth
+        data.prefs.edit().putString("tool", tool.name).putInt("pen_color", penColor).putFloat("pen_width", penWidth)
+            .putInt("marker_color", markerColor).putFloat("marker_width", markerWidth).apply()
+    }
+
+    // ---- full screen while reading; save when the app goes to the background or the screen closes
+    val hostView = LocalView.current
+    DisposableEffect(Unit) {
+        val window = (hostView.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, hostView) }
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            save()
+            view.close()
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    val lifecycle = LocalLifecycleOwner.current
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) save() }
+        lifecycle.lifecycle.addObserver(obs)
+        onDispose { lifecycle.lifecycle.removeObserver(obs) }
+    }
+
+    // ---- back peels one layer at a time
+    BackHandler {
+        when {
+            searchOpen -> { searchOpen = false; view.clearSearch() }
+            tocOpen -> tocOpen = false
+            selection != null -> view.clearSelection()
+            view.hasSearch() -> view.clearSearch()
+            ui -> ui = false
+            else -> onBack()
+        }
+    }
+
+    Box(Modifier.fillMaxSize()
+        // a press anywhere outside the contents or search panel closes it (the press still goes through)
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    val down = e.changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
+                    val p = down.position
+                    if (tocOpen && popups.filterKeys { it.startsWith("toc") }.values.none { it.contains(p) }) tocOpen = false
+                    if (searchOpen && popups.filterKeys { it.startsWith("search") }.values.none { it.contains(p) }) searchOpen = false
+                }
+            }
+        }) {
+        AndroidView({ view }, Modifier.fillMaxSize())
+
+        // the only thing visible while reading
+        Box(Modifier.padding(start = 14.dp, top = 14.dp).size(44.dp).clip(CircleShape)
+            .background(if (ui) Reed.accent.copy(alpha = 0.35f) else Color(0x8C1E212D))
+            .border(1.dp, Reed.border, CircleShape)
+            .alpha(if (ui) 1f else 0.75f)
+            .clickable { ui = !ui }, contentAlignment = Alignment.Center) {
+            Icon(ReedIcons.get("menu"), "Controls", Modifier.size(20.dp), tint = Reed.text)
+        }
+
+        AnimatedVisibility(ui, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.padding(start = 70.dp, end = 14.dp, top = 12.dp)) {
+            Toolbar(
+                title = info?.title?.ifEmpty { null } ?: Formats.displayName(path), page = page, pages = info?.sizes?.size ?: 0,
+                fit = fit, night = night, black = black, hasToc = !info?.toc.isNullOrEmpty(), tocOpen = tocOpen,
+                onBack = onBack, onPage = { view.goToPage(it) },
+                onZoomOut = { view.zoomBy(1 / 1.2f) }, onZoomIn = { view.zoomBy(1.2f) },
+                onFitWidth = { view.setFit("width") }, onFitPage = { view.setFit("page") },
+                onToc = { tocOpen = !tocOpen }, onSearch = { searchOpen = true },
+                onNight = { night = !night; data.setBool("night", night) }, onBlack = { black = !black; data.setBool("black_bg", black) },
+                popups = popups,
+            )
+        }
+
+        AnimatedVisibility(ui, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp)) {
+            InkPalette(tool, { tool = it }, penColor, { penColor = it }, penWidth, { penWidth = it }, markerColor, { markerColor = it },
+                markerWidth, { markerWidth = it }, canUndo, canRedo, { view.undo() }, { view.redo() })
+        }
+
+        if (ui && (info?.sizes?.size ?: 0) > 1) Scrubber(page, info!!.sizes.size, { view.goToPage(it) }, Modifier.align(Alignment.CenterEnd))
+
+        AnimatedVisibility(tocOpen, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.padding(start = 14.dp, top = 74.dp, bottom = 14.dp)) {
+            Contents(info?.toc.orEmpty(), page, Modifier.onGloballyPositioned { popups["toc-panel"] = it.boundsInRoot() }) { entry ->
+                if (entry.page >= 0) view.goToPage(entry.page)
+                tocOpen = false
+            }
+        }
+
+        if (searchOpen) SearchBar(query, { query = it; searchStatus = "" }, searchStatus,
+            onFind = { fwd -> if (query.isNotBlank()) { searchStatus = "Searching…"; view.find(query.trim(), fwd) } },
+            onClose = { searchOpen = false; view.clearSearch() },
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = if (ui) 76.dp else 14.dp, end = 14.dp)
+                .onGloballyPositioned { popups["search-bar"] = it.boundsInRoot() })
+
+        selection?.let { (text, rect) ->
+            SelectionBar(rect, onCopy = {
+                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("reed", text))
+                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                view.clearSelection()
+            }, onHighlight = { c -> view.highlightSelection(c) }, onSearch = {
+                query = text.lines().first().take(60); searchOpen = true; view.clearSelection(); view.find(query)
+            })
+        }
+
+        if (opening) Box(Modifier.align(Alignment.Center).panel().padding(horizontal = 22.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(20.dp), color = Reed.accent, strokeWidth = 2.dp)
+                Spacer(Modifier.width(12.dp)); Text("Opening…", style = Reed.body)
+            }
+        }
+        error?.let { msg ->
+            Confirm("Can't open file", msg, "Back", danger = false) { onBack() }
+        }
+        if (needPassword) TextPrompt("Password required", "", "Open") { pw -> needPassword = false; if (pw == null) onBack() else open(pw) }
+    }
+}
+
+// ====================================================================== pieces
+
+@Composable
+private fun Toolbar(
+    title: String, page: Int, pages: Int, fit: String?, night: Boolean, black: Boolean, hasToc: Boolean, tocOpen: Boolean,
+    onBack: () -> Unit, onPage: (Int) -> Unit, onZoomOut: () -> Unit, onZoomIn: () -> Unit, onFitWidth: () -> Unit, onFitPage: () -> Unit,
+    onToc: () -> Unit, onSearch: () -> Unit, onNight: () -> Unit, onBlack: () -> Unit, popups: HashMap<String, Rect>,
+) {
+    var pageText by remember(page) { mutableStateOf("${page + 1}") }
+    Row(Modifier.fillMaxWidth().height(56.dp).panel().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconBtn("back", "Back to library", onBack)
+        Text(title, style = Reed.body.copy(color = Reed.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+        BasicTextField(pageText, { pageText = it.filter(Char::isDigit).take(5) }, singleLine = true,
+            textStyle = TextStyle(color = Reed.text, textAlign = TextAlign.Center), cursorBrush = SolidColor(Reed.accent),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { pageText.toIntOrNull()?.let { onPage(it - 1) } }),
+            modifier = Modifier.width(56.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x14FFFFFF)).padding(vertical = 8.dp))
+        Text(" / $pages", style = Reed.small, modifier = Modifier.padding(end = 8.dp))
+        IconBtn("zoom-out", "Zoom out", onZoomOut)
+        IconBtn("fit-width", "Fit width", onFitWidth, selected = fit == "width")
+        IconBtn("fit-page", "Fit page", onFitPage, selected = fit == "page")
+        IconBtn("zoom-in", "Zoom in", onZoomIn)
+        Spacer(Modifier.width(6.dp))
+        IconBtn("toc", "Contents", onToc, selected = tocOpen, enabled = hasToc, modifier = Modifier.onGloballyPositioned { popups["toc-button"] = it.boundsInRoot() })
+        IconBtn("search", "Find", onSearch, modifier = Modifier.onGloballyPositioned { popups["search-button"] = it.boundsInRoot() })
+        IconBtn("moon", "Night pages", onNight, selected = night)
+        IconBtn("contrast", "Black background", onBlack, selected = black)
+    }
+}
+
+@Composable
+private fun InkPalette(
+    tool: Tool, onTool: (Tool) -> Unit, penColor: Int, onPenColor: (Int) -> Unit, penWidth: Float, onPenWidth: (Float) -> Unit,
+    markerColor: Int, onMarkerColor: (Int) -> Unit, markerWidth: Float, onMarkerWidth: (Float) -> Unit,
+    canUndo: Boolean, canRedo: Boolean, onUndo: () -> Unit, onRedo: () -> Unit,
+) {
+    Row(Modifier.height(60.dp).panel(RoundedCornerShape(30.dp)).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconBtn("hand", "Hand: the pen scrolls", { onTool(Tool.NONE) }, selected = tool == Tool.NONE)
+        IconBtn("pen", "Pen", { onTool(Tool.PEN) }, selected = tool == Tool.PEN)
+        IconBtn("highlighter", "Highlighter", { onTool(Tool.HIGHLIGHTER) }, selected = tool == Tool.HIGHLIGHTER)
+        IconBtn("eraser", "Eraser", { onTool(Tool.ERASER) }, selected = tool == Tool.ERASER)
+        if (tool == Tool.PEN || tool == Tool.HIGHLIGHTER) {
+            Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(28.dp).background(Reed.border))
+            val colors = if (tool == Tool.PEN) Reed.penColors else Reed.markerColors
+            val current = if (tool == Tool.PEN) penColor else markerColor
+            colors.forEach { c ->
+                Box(Modifier.size(34.dp).clip(CircleShape).border(if (c == current) 2.dp else 0.dp, Reed.text, CircleShape).padding(5.dp)
+                    .clip(CircleShape).background(Color(c)).clickable { if (tool == Tool.PEN) onPenColor(c) else onMarkerColor(c) })
+            }
+            Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(28.dp).background(Reed.border))
+            val widths = if (tool == Tool.PEN) Reed.penWidths else Reed.markerWidths
+            val w = if (tool == Tool.PEN) penWidth else markerWidth
+            widths.forEachIndexed { i, wv ->
+                Box(Modifier.size(36.dp).clip(CircleShape).background(if (wv == w) Reed.accent.copy(alpha = 0.24f) else Color.Transparent)
+                    .clickable { if (tool == Tool.PEN) onPenWidth(wv) else onMarkerWidth(wv) }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.size((4 + i * 4).dp).clip(CircleShape).background(Reed.text))
+                }
+            }
+        }
+        Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(28.dp).background(Reed.border))
+        IconBtn("undo", "Undo", onUndo, enabled = canUndo)
+        IconBtn("redo", "Redo", onRedo, enabled = canRedo)
+    }
+}
+
+@Composable
+private fun Contents(toc: List<TocEntry>, page: Int, modifier: Modifier, onPick: (TocEntry) -> Unit) {
+    val current = toc.indexOfLast { it.page in 0..page }
+    Column(modifier.width(340.dp).fillMaxHeight().panel().padding(vertical = 12.dp)) {
+        Text("Contents", style = Reed.small, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        LazyColumn {
+            itemsIndexed(toc) { i, e ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .background(if (i == current) Reed.accent.copy(alpha = 0.18f) else Color.Transparent)
+                    .clickable { onPick(e) }.padding(start = (12 + 14 * (e.level - 1)).dp, end = 12.dp, top = 10.dp, bottom = 10.dp)) {
+                    Text(e.title.ifBlank { "—" }, style = Reed.body, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (e.page >= 0) Text("${e.page + 1}", style = Reed.small)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchBar(query: String, onQuery: (String) -> Unit, status: String, onFind: (Boolean) -> Unit, onClose: () -> Unit, modifier: Modifier) {
+    val focus = remember { FocusRequester() }
+    Row(modifier.height(56.dp).panel().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        BasicTextField(query, onQuery, singleLine = true, textStyle = Reed.body, cursorBrush = SolidColor(Reed.accent),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onFind(true) }),
+            decorationBox = { inner -> Box(Modifier.width(240.dp).padding(horizontal = 8.dp)) { if (query.isEmpty()) Text("Find in document", style = Reed.body.copy(color = Reed.dim)); inner() } },
+            modifier = Modifier.focusRequester(focus))
+        if (status.isNotEmpty()) Text(status, style = Reed.small, modifier = Modifier.padding(horizontal = 6.dp))
+        IconBtn("up", "Previous", { onFind(false) })
+        IconBtn("down", "Next", { onFind(true) })
+        IconBtn("close", "Close", onClose)
+    }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+@Composable
+private fun SelectionBar(anchor: RectF, onCopy: () -> Unit, onHighlight: (Int) -> Unit, onSearch: () -> Unit) {
+    val d = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val barW = with(d) { 360.dp.toPx() }
+        val barH = with(d) { 56.dp.toPx() }
+        val x = (anchor.centerX() - barW / 2).coerceIn(8f, constraints.maxWidth - barW - 8f)
+        val y = if (anchor.top > barH + 24) anchor.top - barH - 14 else anchor.bottom + 14
+        Row(Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }.height(56.dp).panel(RoundedCornerShape(28.dp)).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            IconBtn("copy", "Copy", onCopy)
+            Reed.markerColors.take(4).forEach { c ->
+                Box(Modifier.size(36.dp).clip(CircleShape).clickable { onHighlight(c) }.padding(6.dp).clip(CircleShape).background(Color(c)))
+            }
+            IconBtn("search", "Find this", onSearch)
+        }
+    }
+}
+
+/** A thin page scrubber along the right edge (only while the controls are shown). */
+@Composable
+private fun Scrubber(page: Int, pages: Int, onPage: (Int) -> Unit, modifier: Modifier) {
+    var h by remember { mutableFloatStateOf(1f) }
+    Box(modifier.padding(end = 6.dp, top = 90.dp, bottom = 100.dp).width(28.dp).fillMaxHeight()
+        .onGloballyPositioned { h = it.size.height.toFloat() }
+        .pointerInput(pages) {
+            detectTapGestures { o -> onPage(((o.y / h) * (pages - 1)).roundToInt().coerceIn(0, pages - 1)) }
+        }
+        .pointerInput(pages) {
+            detectDragGestures { change, _ -> onPage(((change.position.y / h) * (pages - 1)).roundToInt().coerceIn(0, pages - 1)) }
+        }) {
+        Box(Modifier.align(Alignment.Center).width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(Color(0x33FFFFFF)))
+        val frac = page / (pages - 1f).coerceAtLeast(1f)
+        Box(Modifier.align(Alignment.TopCenter).offset { IntOffset(0, (frac * (h - 46.dp.toPx())).roundToInt()) }
+            .size(10.dp, 46.dp).clip(RoundedCornerShape(5.dp)).background(Reed.accent))
+    }
+}

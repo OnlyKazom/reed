@@ -1,0 +1,132 @@
+package app.reed
+
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import app.reed.data.AppData
+import app.reed.pdf.DocEngine
+import app.reed.reader.PageView
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import kotlin.math.sin
+
+/**
+ * The real app on a tablet-sized screen (Honor Pad 10: 2560×1600), screenshotted at each step.
+ * Run with: ./gradlew recordRoborazziDebug --tests app.reed.AppScreenshotsTest
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class AppScreenshotsTest {
+    init {
+        DocEngine.testRenderer = DocEngine::pixmapRender
+        AppData.resetForTests()
+        seedLibrary()
+    }
+
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    private fun shot(name: String) = compose.onRoot().captureRoboImage(File(TestSupport.shots, "$name.png").path)
+
+    private fun seedLibrary() {
+        val data = AppData.get(ApplicationProvider.getApplicationContext())
+        if (data.store.folders.isNotEmpty()) return
+        val dir = TestSupport.createTempDir()
+        val sample = TestSupport.sample("sample.pdf", dir)
+        val lectures = (1..11).map { n -> File(dir, "Lecture $n.pdf").also { sample.copyTo(it) }.path }
+        val med = data.store.addFolder("Internal medicine", "#ff8fa3", "🫀")
+        data.store.placeFiles(med.id, lectures)
+        data.store.renameGroup(med.id, 0, 0, "anatomy")
+        val g = data.store.addGroup(med.id, 0, "physiology")
+        data.store.placeFiles(med.id, data.store.files(data.store.folder(med.id)!!).drop(4), 0, g, 0)
+        val c = data.store.addColumn(med.id, "Exam revision")
+        data.store.placeFiles(med.id, listOf(TestSupport.sample("book.epub", dir).path), c)
+        data.store.addFolder("Physiology", "#7ad7c4", "🧠")
+        data.store.addFolder("Pharmacology", "#f6d365", "💊")
+        data.store.addFolder("Novels", "#d29bff", "📖")
+        val comic = TestSupport.sample("comic.cbz", dir).path
+        val book = TestSupport.sample("book.mobi", dir).path
+        data.addRecent(book); data.addRecent(comic); data.addRecent(data.store.files(data.store.folder(med.id)!!)[0])
+        data.savePosition(data.store.files(data.store.folder(med.id)!!)[0], AppData.Position(4, 0f, 1f, "width"), 12)
+        data.prefs.edit().putString("open_folder", null).apply()
+    }
+
+    private fun waitFor(ms: Long = 20000, cond: () -> Boolean) {
+        compose.waitUntil(ms) { compose.mainClock.advanceTimeBy(16); cond() }
+    }
+
+    private fun pageView(): PageView {
+        fun find(v: View): PageView? = if (v is PageView) v else (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        return find(compose.activity.window.decorView)!!
+    }
+
+    private fun pen(view: PageView, x0: Float, y0: Float, len: Float, wave: Float) {
+        val down = SystemClock.uptimeMillis()
+        fun ev(action: Int, x: Float, y: Float, p: Float): MotionEvent {
+            val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS })
+            val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = p; size = 0.01f })
+            return MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, 0x4002, 0)
+        }
+        view.dispatchTouchEvent(ev(MotionEvent.ACTION_DOWN, x0, y0, 0.15f))
+        for (i in 1..100) {
+            val t = i / 100f
+            view.dispatchTouchEvent(ev(MotionEvent.ACTION_MOVE, x0 + len * t, y0 + wave * sin(t * 9), 0.15f + 0.85f * sin(Math.PI * t).toFloat()))
+        }
+        view.dispatchTouchEvent(ev(MotionEvent.ACTION_UP, x0 + len, y0 + wave * sin(9f), 0.15f))
+    }
+
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    @Test fun tablet() {
+        compose.waitForIdle()
+        shot("01-library-home")
+        compose.onNodeWithText("Internal medicine").performClick()
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(500)
+        shot("02-folder-board")
+        compose.onAllNodesWithText("Lecture 1")[0].performClick()      // the board row (it's also in Recently opened)
+        try {
+            waitFor { runCatching { pageView().hasVisiblePages() && pageView().pageCount > 0 }.getOrDefault(false) }
+        } catch (t: Throwable) {
+            val v = runCatching { pageView() }.getOrNull()
+            println("DEBUG reader: view=${v != null} path=${v?.path} pages=${v?.pageCount} size=${v?.width}x${v?.height} attached=${v?.isAttachedToWindow}")
+            throw t
+        }
+        compose.mainClock.advanceTimeBy(400)
+        shot("03-reader-clean")
+        val view = pageView()
+        pen(view, 700f, 520f, 900f, 36f)
+        view.tool = app.reed.ink.Tool.HIGHLIGHTER
+        pen(view, 640f, 760f, 980f, 6f)
+        view.tool = app.reed.ink.Tool.PEN
+        compose.onNodeWithContentDescription("Controls").performClick()
+        compose.mainClock.advanceTimeBy(400)
+        shot("04-reader-controls-and-ink")
+        compose.onNodeWithContentDescription("Contents").performClick()
+        compose.mainClock.advanceTimeBy(400)
+        shot("05-reader-contents")
+        assertTrue(view.ink.pages[view.currentPage()]?.strokes?.size == 2)
+    }
+
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun phone() {
+        compose.waitForIdle()
+        shot("06-phone-home")
+        compose.onNodeWithText("Internal medicine").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        shot("07-phone-board")
+    }
+}

@@ -221,6 +221,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         contentH = y
         clampOffsets()
         callbacks.onZoom(zoom, fit)
+        scheduleWants()
         invalidate()
     }
 
@@ -257,6 +258,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             val p = pageAtY(offY + height * 0.3f)
             if (p != currentPage) { currentPage = p; callbacks.onPage(p) }
         }
+        scheduleWants()       // ask for newly visible pages now, not only when the next frame is drawn
         invalidate()
     }
 
@@ -395,6 +397,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             }
         }
         lastWant = ""
+        scheduleWants()       // a stale-zoom result still needs replacing
         invalidate()
     }
 

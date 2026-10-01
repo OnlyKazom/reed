@@ -43,7 +43,7 @@ class PageText(val boxes: FloatArray, val chars: String, val lines: IntArray) {
  */
 class DocEngine(
     private val post: (Runnable) -> Unit = Handler(Looper.getMainLooper())::post,
-    private val renderer: (Page, Float, RectF?, Rect) -> Bitmap = ::androidRender,
+    private val renderer: (Page, Float, RectF?, Rect) -> Bitmap = testRenderer ?: ::androidRender,
 ) {
     class RenderItem(val page: Int, val scale: Float, val clip: RectF?)
 
@@ -260,6 +260,9 @@ class DocEngine(
         const val MAX_PAGE_PIXELS = 24_000_000
         const val MAX_OPEN_DOCS = 3
         const val SEARCH_STEP = 8
+
+        /** Tests on a PC set this: Android's drawing device isn't available there. */
+        @Volatile var testRenderer: ((Page, Float, RectF?, Rect) -> Bitmap)? = null
 
         /**
          * Open any supported file as a paged document, minus what only slows rendering down:

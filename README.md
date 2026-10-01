@@ -1,0 +1,41 @@
+# reed for Android
+
+The Android / tablet port of reed — a calm library and reader for PDFs, e-books,
+comics and images, with pressure-sensitive pen ink. Built tablet-first (Honor Pad 10),
+works on phones too.
+
+## Install
+
+1. Copy **`reed.apk`** (in this folder) to the tablet — USB, Telegram to yourself, Drive, …
+2. Open it on the tablet. Android asks to allow installing from that app ("unknown apps"): allow it once.
+3. Open **reed** from the app drawer.
+
+## What's in it
+
+- **Library** — reed's own folders (colour + emoji), each with columns → groups → numbered files.
+  Long-press and drag files, groups, columns and folders to rearrange. Recently opened on the right
+  (a pop-up panel on phones). Search, rename, delete, import a whole folder, add files.
+  "Open with reed" / "Share to reed" from other apps.
+- **Reader** — clean screen: one small button top-left shows the controls (contents, find, zoom, night
+  pages, black background, page scrubber) and the ink palette. Back closes one layer at a time.
+  Reading position is remembered for every file.
+- **Pen** — draws with pressure (smooth, tapered strokes), highlighter blends like a real marker,
+  eraser. The pen's eraser end or side button always erases. While the pen is drawing, a resting palm is
+  ignored. Two-finger tap = undo. Long-press text → copy / highlight / find.
+- **Formats** — PDF, XPS, EPUB, MOBI, FB2, CBZ, SVG, PNG/JPG/GIF/BMP/TIFF/WebP (same engine as desktop
+  reed: MuPDF). PowerPoint isn't supported here (desktop reed uses LibreOffice for that).
+
+## Where things are kept
+
+Folders and their files live in the app's storage (`Android/data/app.reed/files/library`). Ink is
+kept by reed alongside (your PDFs aren't modified). Uninstalling the app removes them.
+
+## Build
+
+```sh
+./gradlew assembleRelease          # → app/build/outputs/apk/release/app-release.apk
+./gradlew testDebugUnitTest        # unit + screenshot tests on the PC (Robolectric)
+```
+
+Needs JDK 17+ and the Android SDK (platform 36). The PC tests use a desktop build of MuPDF's Java
+bindings in `testlibs/` (built from the MuPDF 1.28.5 sources with `make java`).
