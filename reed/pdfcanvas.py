@@ -113,6 +113,7 @@ class PdfCanvas(QAbstractScrollArea):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setFocusPolicy(Qt.StrongFocus)
         self.viewport().setMouseTracking(True)
+        self.viewport().setAutoFillBackground(False)     # let the window backdrop (or black mode) show through
         self.viewport().setCursor(Qt.OpenHandCursor)
 
         self.doc = None

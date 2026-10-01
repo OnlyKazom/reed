@@ -18,6 +18,7 @@ READER = [
     ("Fit width  ·  fit page  ·  100%", "Ctrl+0  ·  Ctrl+2  ·  Ctrl+1"),
     ("Contents", "Ctrl+T"),
     ("Night pages", "Ctrl+I  ·  N"),
+    ("Black background", "Ctrl+B  ·  B"),
     ("Copy selection  ·  select page", "Ctrl+C  ·  Ctrl+A"),
     ("Select word / line", "Double / triple click"),
 ]

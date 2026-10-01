@@ -14,6 +14,7 @@ _PATHS = {
     "fit-width": '<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/>',
     "fit-page": '<rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 8h4M10 12h4M10 16h2"/>',
     "search": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+    "contrast": '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>',
     "moon": '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
     "fullscreen": '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3'
                   'M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
@@ -39,7 +40,7 @@ _TEMPLATE = (
 
 @lru_cache(maxsize=None)
 def icon(name: str, color: str = "#e6e8f0", width: float = 1.8) -> QIcon:
-    svg = _TEMPLATE.format(color=color, width=width, body=_PATHS[name])
+    svg = _TEMPLATE.format(color=color, width=width, body=_PATHS[name].replace("currentColor", color))
     renderer = QSvgRenderer(QByteArray(svg.encode()))
     result = QIcon()
     for size in (16, 24, 32, 48, 64):
