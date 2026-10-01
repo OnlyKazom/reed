@@ -4,11 +4,11 @@ import sys
 
 from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter
-from PySide6.QtWidgets import (QApplication, QMainWindow, QMessageBox, QStackedWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+                               QProgressBar, QStackedWidget, QVBoxLayout, QWidget)
 
-from reed import blur, icons, theme
-from reed.formats import display_name
+from reed import blur, convert, icons, theme
+from reed.formats import display_name, needs_conversion
 from reed.help import HelpOverlay
 from reed.library import LibraryView
 from reed.reader import ReaderView, reading_progress
@@ -31,6 +31,36 @@ class Backdrop(QWidget):
         c = QColor(theme.BACKDROP)
         c.setAlphaF(self.opacity)
         p.fillRect(self.rect(), c)
+
+
+class BusyPill(QFrame):
+    """A small floating note shown while a slide deck is being prepared."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("overlayPanel")
+        self.label = QLabel()
+        bar = QProgressBar()
+        bar.setRange(0, 0)               # busy: no known end
+        bar.setTextVisible(False)
+        bar.setFixedWidth(140)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(18, 12, 18, 12)
+        lay.setSpacing(14)
+        lay.addWidget(self.label)
+        lay.addWidget(bar)
+        self.hide()
+
+    def show_message(self, text):
+        self.label.setText(text)
+        self.adjustSize()
+        self.place()
+        self.show()
+        self.raise_()
+
+    def place(self):
+        p = self.parentWidget()
+        self.move((p.width() - self.width()) // 2, p.height() - self.height() - 36)
 
 
 class MainWindow(QMainWindow):
@@ -65,6 +95,14 @@ class MainWindow(QMainWindow):
         self.library.openRequested.connect(self.open_pdf)
         self.library.opacityChanged.connect(self._set_opacity)
         self.reader.backRequested.connect(self.show_library)
+        self.busy = BusyPill(self.backdrop)
+        self._conversion = None
+        self.cancel_action = QAction(self)          # Esc cancels a conversion; only active while one runs
+        self.cancel_action.setShortcut(QKeySequence("Esc"))
+        self.cancel_action.setShortcutContext(Qt.ApplicationShortcut)
+        self.cancel_action.setEnabled(False)
+        self.cancel_action.triggered.connect(self._cancel_conversion)
+        self.addAction(self.cancel_action)
         self.help = HelpOverlay(self.backdrop)
         self.library.helpRequested.connect(self.help.toggle)
         self.reader.helpRequested.connect(self.help.toggle)
@@ -108,9 +146,48 @@ class MainWindow(QMainWindow):
         return self.library.grab()
 
     def open_pdf(self, path: str):
+        """Open any supported file. (Slides are converted to PDF first, in the background.)"""
         self.transition.finish_now()
+        self._cancel_conversion()
+        if not needs_conversion(path):
+            return self._open_now(path)
+        converted = convert.cached(path)
+        if converted is not None:
+            return self._open_now(path, converted)
+        if not convert.available():
+            QMessageBox.warning(self, "reed", convert.INSTALL_HINT)
+            return
+        job = self._conversion = convert.Conversion(path, self)
+        job.finished.connect(lambda ok, result: self._conversion_done(job, path, ok, result))
+        self.busy.show_message(f"Preparing “{display_name(path)}”…    Esc to cancel")
+        self.cancel_action.setEnabled(True)
+        job.start()
+
+    def _cancel_conversion(self):
+        job, self._conversion = self._conversion, None
+        self.busy.hide()
+        self.cancel_action.setEnabled(False)
+        if job is not None:
+            job.cancel()
+            job.deleteLater()
+
+    def _conversion_done(self, job, path, ok, result):
+        if job is not self._conversion:
+            return                                   # it was cancelled meanwhile
+        self._conversion = None
+        self.busy.hide()
+        self.cancel_action.setEnabled(False)
+        job.deleteLater()
+        if not ok:
+            QMessageBox.warning(self, "reed", result)
+            return
+        self.library.thumbs.forget(path)             # the placeholder can now become a real preview
+        self.library.thumbs.request([path])
+        self._open_now(path, result)
+
+    def _open_now(self, path: str, render_path: str = None):
         try:
-            if not self.reader.open(path):
+            if not self.reader.open(path, render_path):
                 return
         except OSError as exc:
             QMessageBox.warning(self, "reed", str(exc))
@@ -145,6 +222,8 @@ class MainWindow(QMainWindow):
 
     def go_back(self):
         self.transition.finish_now()
+        if self._conversion is not None:
+            return self._cancel_conversion()
         if self.stack.currentWidget() is self.reader:
             self.show_library()
         else:
@@ -183,6 +262,8 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         if self.help.isVisible():
             self.help.setGeometry(self.backdrop.rect())
+        if self.busy.isVisible():
+            self.busy.place()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -194,6 +275,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(50, lambda: self._request_blur(attempts - 1))
 
     def closeEvent(self, event):
+        self._cancel_conversion()
         self.reader.save_state()
         self.settings.setValue("geometry", self.saveGeometry())
         super().closeEvent(event)

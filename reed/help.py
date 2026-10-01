@@ -27,6 +27,7 @@ LIBRARY = [
     ("Open a file / folder", "Click"),
     ("All folders", "Backspace  ·  Alt+↑  ·  Mouse back"),
     ("Reopen last file", "Mouse forward"),
+    ("Cancel preparing a slide deck", "Esc  ·  Mouse back"),
     ("Open a file from disk", "Ctrl+O"),
     ("New folder", "Ctrl+Shift+N"),
     ("In a folder: add files  ·  new group", "Ctrl+Shift+O  ·  Ctrl+Shift+G"),

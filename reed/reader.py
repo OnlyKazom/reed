@@ -483,12 +483,15 @@ class ReaderView(QWidget):
 
     # ------------------------------------------------------------------ document
 
-    def open(self, path: str) -> bool:
+    def open(self, path: str, render_path: str = None) -> bool:
+        """Open path. For files that had to be converted first (slides), render_path is the PDF
+        to draw; the title, reading position and everything else stay with the original path."""
+        rp = render_path or path
         password = None
         while True:
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                info = self.client.request({"op": "open", "path": path, "password": password}, "opened")
+                info = self.client.request({"op": "open", "path": rp, "password": password}, "opened")
             finally:
                 QApplication.restoreOverrideCursor()
             if info is None:
@@ -505,8 +508,8 @@ class ReaderView(QWidget):
         self.save_state()
         self.path = path
         self._fill_toc(info["toc"])
-        self.title.setText(info["title"] or display_name(path))
-        self.canvas.open(path, info, password)
+        self.title.setText(display_name(path) if render_path else (info["title"] or display_name(path)))
+        self.canvas.open(rp, info, password)
         self.page_total.setText(f"/ {self.canvas.page_count}")
         self._restore_state()
         self._on_page(self.canvas.current_page())

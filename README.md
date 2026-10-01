@@ -23,11 +23,14 @@ Press **F1** in the app for all keyboard shortcuts.
 | Kind | Formats |
 |---|---|
 | Documents | PDF, XPS, OXPS |
+| Presentations | PPTX, PPT, PPSX, PPS, ODP — converted to PDF by LibreOffice the first time you open one (a few seconds, `Esc` cancels), then cached |
 | E-books | EPUB, MOBI, FB2 (laid out into pages; their reading position is remembered like any other) |
 | Comics | CBZ (pages in natural order: 1, 2, 10) |
 | Images | PNG, JPG, GIF, BMP, TIFF, SVG, WebP (WebP needs Pillow, which `install.sh` sets up) |
 
-Not supported: CBR (RAR comics), DjVu, and plain text/HTML/Office files.
+Presentations need LibreOffice (`sudo pacman -S libreoffice-fresh`); everything else works without it.
+
+Not supported: CBR (RAR comics), DjVu, plain text/HTML, and Word/Excel documents.
 
 ## Where your files live
 

@@ -115,6 +115,9 @@ QPushButton#ghost:hover {{ background: {HOVER}; color: {TEXT.name()}; }}
 QScrollArea {{ background: transparent; border: none; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 
+QProgressBar {{ background: rgba(255, 255, 255, 0.12); border: none; border-radius: 2px; min-height: 4px; max-height: 4px; }}
+QProgressBar::chunk {{ background: {ACCENT.name()}; border-radius: 2px; }}
+
 QListView, QTreeWidget {{ background: transparent; border: none; outline: none; }}
 QTreeWidget::item {{ padding: 5px 4px; border-radius: 6px; }}
 QTreeWidget::item:hover {{ background: {HOVER}; }}

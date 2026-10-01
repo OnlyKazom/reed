@@ -3,7 +3,10 @@ import hashlib
 import os
 
 from PySide6.QtCore import QObject, QRectF, QStandardPaths, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPixmap
+
+from reed import convert
+from reed.formats import extension, needs_conversion
 
 
 class Thumbnails(QObject):
@@ -17,6 +20,8 @@ class Thumbnails(QObject):
         os.makedirs(self.dir, exist_ok=True)
         self.memory = {}
         self._asked = set()
+        self._src = {}               # worker path -> library path (they differ for converted slides)
+        self._placeholders = {}
         self._client = None          # started on first use
 
     def _worker(self):
@@ -36,7 +41,35 @@ class Thumbnails(QObject):
         return os.path.join(self.dir, hashlib.sha1(key).hexdigest() + ".png")
 
     def get(self, path: str):
-        """The thumbnail if it's ready (memory or disk cache), else None."""
+        """A thumbnail to draw now: the real one if ready, a labelled sheet for slides not converted yet, else None."""
+        return self._real(path) or self._placeholder(path)
+
+    def _placeholder(self, path: str):
+        """Slides are only converted when opened (it takes LibreOffice a few seconds), so until then
+        the library shows a stand-in marked with the file type."""
+        if not needs_conversion(path):
+            return None
+        label = extension(path).lstrip(".").upper()
+        pm = self._placeholders.get(label)
+        if pm is None:
+            pm = QPixmap(180, 101)
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.Antialiasing)
+            grad = QLinearGradient(0, 0, 180, 101)
+            grad.setColorAt(0, QColor("#e2704a"))
+            grad.setColorAt(1, QColor("#b8472b"))
+            p.fillRect(pm.rect(), grad)
+            font = QFont("Noto Sans", 26)
+            font.setWeight(QFont.Bold)
+            p.setFont(font)
+            p.setPen(QColor(255, 255, 255, 235))
+            p.drawText(pm.rect(), Qt.AlignCenter, label)
+            p.end()
+            self._placeholders[label] = pm
+        return pm
+
+    def _real(self, path: str):
+        """The generated thumbnail (memory or disk cache), else None."""
         if path in self.memory:
             return self.memory[path]
         f = self._file(path)
@@ -50,9 +83,16 @@ class Thumbnails(QObject):
     def request(self, paths):
         """Generate missing thumbnails in the background; ready(path) fires for each."""
         for p in paths:
-            if p not in self._asked and self.get(p) is None and os.path.exists(p):
-                self._asked.add(p)
-                self._worker().send({"op": "thumb", "path": p, "width": 180})
+            if p in self._asked or not os.path.exists(p) or self._real(p) is not None:
+                continue
+            src = p
+            if needs_conversion(p):
+                src = convert.cached(p)       # slides get a real preview once they've been opened
+                if src is None:
+                    continue
+            self._asked.add(p)
+            self._src[src] = p
+            self._worker().send({"op": "thumb", "path": src, "width": 180})
 
     def forget(self, path: str):
         self.memory.pop(path, None)
@@ -61,7 +101,7 @@ class Thumbnails(QObject):
     def _on_message(self, msg):
         if msg.get("op") != "thumb":
             return
-        path = msg["path"]
+        path = self._src.pop(msg["path"], msg["path"])
         pm = QPixmap()
         if msg["ok"]:
             img = QImage(msg["samples"], msg["w"], msg["h"], msg["stride"], QImage.Format_RGB888).copy()
