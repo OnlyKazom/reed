@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three reeds with nodding plumes and arching leaves; scaled into the adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="19.6" android:translateY="17.7" android:scaleX="1.1" android:scaleY="1.1">
+        <!-- stems -->
+        <path android:strokeColor="#FFECD7AA" android:strokeWidth="1.8" android:strokeLineCap="round" android:pathData="M22,60 C22,45 21,33 18.5,21.5" />
+        <path android:strokeColor="#FFECD7AA" android:strokeWidth="2" android:strokeLineCap="round" android:pathData="M32,60 C32,44 33,30 35,17" />
+        <path android:strokeColor="#FFECD7AA" android:strokeWidth="1.6" android:strokeLineCap="round" android:pathData="M42,60 C42,50 43.5,40 46.5,31" />
+        <!-- plumes -->
+        <path android:fillColor="#FFF6E3BC" android:pathData="M18.5,22 C15.6,18.6 15,13.4 17.4,10.4 C19.4,8 22.8,8.6 24,11.6 C22.4,10.9 20.8,11.4 20.2,13.2 C19.6,15.4 19.6,18.6 18.5,22 Z" />
+        <path android:fillColor="#FFF6E3BC" android:pathData="M35,18 C33,14 33.4,9 36.6,6.8 C39.6,4.8 43.6,6.4 44.6,10.6 C42.8,9.2 40.6,9.4 39.4,11 C38,13 36.8,15.6 35,18 Z" />
+        <path android:fillColor="#FFF6E3BC" android:pathData="M46.5,32 C44.8,28.8 44.8,25 47,23 C48.8,21.4 51.6,22 52.4,24.6 C51,24 49.6,24.4 49,25.8 C48.4,27.6 47.6,29.8 46.5,32 Z" />
+        <!-- leaves -->
+        <path android:fillColor="#FFA9D18E" android:pathData="M22,50 C17,44 12,40 6.5,39 C12,42 17,46 21.5,53 Z" />
+        <path android:fillColor="#FFA9D18E" android:pathData="M32,44 C37,37 43,33 51,31.5 C44,35 38,39 33,47 Z" />
+        <path android:fillColor="#FFA9D18E" android:pathData="M32,54 C28,48 24,45 17,43 C23,46.5 27.5,50 31,57 Z" />
+        <path android:fillColor="#FFA9D18E" android:pathData="M42,52 C46,47 50,45 56,44.5 C51,47 47.5,50 43,55 Z" />
+    </group>
+</vector>
