@@ -2,9 +2,9 @@
 import os
 import sys
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QSettings, Qt, QTimer
+from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter
-from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QMainWindow, QMessageBox, QStackedWidget,
+from PySide6.QtWidgets import (QApplication, QMainWindow, QMessageBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from reed import blur, icons, theme
@@ -62,7 +62,6 @@ class MainWindow(QMainWindow):
         self.help = HelpOverlay(self.backdrop)
         self.library.helpRequested.connect(self.help.toggle)
         self.reader.helpRequested.connect(self.help.toggle)
-        self._fade = None
 
         for keys, slot in ((["F11"], self.toggle_fullscreen),
                            (["Ctrl+Q"], self.close),
@@ -78,18 +77,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ views
 
     def _switch_to(self, widget):
-        if self.stack.currentWidget() is widget:
-            return
+        # instant switch: the incoming view is fully painted before it's shown, so no fade is needed
         self.stack.setCurrentWidget(widget)
-        effect = QGraphicsOpacityEffect(widget)
-        widget.setGraphicsEffect(effect)
-        self._fade = QPropertyAnimation(effect, b"opacity", self)
-        self._fade.setDuration(200)
-        self._fade.setStartValue(0.0)
-        self._fade.setEndValue(1.0)
-        self._fade.setEasingCurve(QEasingCurve.OutCubic)
-        self._fade.finished.connect(lambda: widget.setGraphicsEffect(None))
-        self._fade.start()
 
     def open_pdf(self, path: str):
         try:
@@ -101,7 +90,10 @@ class MainWindow(QMainWindow):
         recent = [p for p in (self.settings.value("recent", []) or []) if p != path]
         self.settings.setValue("recent", [path] + recent[:29])
         self.setWindowTitle(f"{os.path.basename(path)[:-4]} — reed")
+        # Switching sizes the reader; rendering right after (before Qt gets to paint)
+        # means the first frame you see already has sharp pages.
         self._switch_to(self.reader)
+        self.reader.canvas.render_visible_now()
 
     def show_library(self):
         if self.stack.currentWidget() is self.library:

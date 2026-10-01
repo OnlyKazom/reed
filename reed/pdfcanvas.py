@@ -414,7 +414,19 @@ class PdfCanvas(QAbstractScrollArea):
     def _render_next(self):
         if not self._pending or self.doc is None:
             return
-        i = self._pending.pop(0)
+        self._render_page(self._pending.pop(0))
+
+    def render_visible_now(self):
+        """Render the pages in view synchronously, so the first frame shown is already sharp."""
+        if self.doc is None:
+            return
+        key = self._cache_key()
+        for i in self._visible_pages():
+            cached = self._cache.get(i)
+            if cached is None or cached[0] != key:
+                self._render_page(i)
+
+    def _render_page(self, i: int):
         key = self._cache_key()
         zoom, dpr, night = key
         w, h = self._sizes[i]
