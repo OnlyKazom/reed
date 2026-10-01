@@ -1,13 +1,13 @@
 # reed
 
-A calm PDF library and reader for Linux (Python · PySide6 · PyMuPDF).
+A calm library and reader for PDFs, e-books, comics and images on Linux (Python · PySide6 · PyMuPDF).
 
-- **Library** — your folders and PDFs as cards with thumbnails and reading progress.
-  Drag PDFs onto a folder (or a path segment at the top) to move them; drop files
+- **Library** — your folders and files as cards with thumbnails and reading progress.
+  Drag files onto a folder (or a path segment at the top) to move them; drop files
   from Dolphin to add them. Right-click for rename / move / trash.
 - **Reader** — only the pages. Everything else hides behind the small button in the
   top-left corner (or `Ctrl+M`). Drag on text to select it; drag on empty space to
-  scroll. Mouse back button returns to the library. Your place in each PDF is remembered.
+  scroll. Mouse back button returns to the library. Your place in each file is remembered.
 
 Press **F1** in the app for all keyboard shortcuts.
 
@@ -15,17 +15,28 @@ Press **F1** in the app for all keyboard shortcuts.
 
 ```sh
 ./install.sh      # creates .venv if needed and adds reed to the app launcher
-./run.sh [file.pdf]
+./run.sh [file]
 ```
+
+## What it opens
+
+| Kind | Formats |
+|---|---|
+| Documents | PDF, XPS, OXPS |
+| E-books | EPUB, MOBI, FB2 (laid out into pages; their reading position is remembered like any other) |
+| Comics | CBZ (pages in natural order: 1, 2, 10) |
+| Images | PNG, JPG, GIF, BMP, TIFF, SVG, WebP (WebP needs Pillow, which `install.sh` sets up) |
+
+Not supported: CBR (RAR comics), DjVu, and plain text/HTML/Office files.
 
 ## Where your files live
 
-- Each reed folder is a real folder in `~/Documents/reed/`. Adding a PDF to a
+- Each reed folder is a real folder in `~/Documents/reed/`. Adding a file to a
   folder copies it there; the original stays where it was.
-- Deleting a file, group, column or folder in reed moves its PDFs to the trash.
+- Deleting a file, group, column or folder in reed moves its files to the trash.
   reed never deletes anything outside `~/Documents/reed/`.
 - Columns and groups are reed-only organization, stored with your folders in
   `~/.local/share/reed/library.json` (plus a `.bak` of the previous version).
 - "Recently opened" is just a list of links; nothing is copied.
-- PDFs or folders you add to `~/Documents/reed/` with a file manager show up in reed.
+- Files or folders you add to `~/Documents/reed/` with a file manager show up in reed.
 - Reading positions and settings: `~/.config/reed/reed.conf`.

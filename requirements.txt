@@ -2,3 +2,4 @@
 # and can ask KWin for background blur. install.sh sets this up.
 # (A pip-installed PySide6 also works, just without the blur.)
 PyMuPDF>=1.24
+Pillow>=10      # WebP support (MuPDF can't read WebP itself)

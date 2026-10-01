@@ -24,17 +24,18 @@ ICONS="$HOME/.local/share/icons/hicolor/scalable/apps"
 mkdir -p "$APPS" "$ICONS" "$HOME/.local/bin"
 cp "$DIR/reed/assets/reed.svg" "$ICONS/reed.svg"
 ln -sf "$DIR/run.sh" "$HOME/.local/bin/reed"
+MIMES=$(PYTHONPATH="$DIR" "$VENV/bin/python" -c "from reed.formats import MIME_TYPES; print(';'.join(MIME_TYPES) + ';')")
 cat > "$APPS/reed.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=reed
-GenericName=PDF Reader
-Comment=Organize and read your PDFs
+GenericName=Document Reader
+Comment=Organize and read your PDFs, e-books, comics and images
 Exec="$DIR/run.sh" %f
 Icon=reed
 Terminal=false
 Categories=Office;Viewer;
-MimeType=application/pdf;
+MimeType=$MIMES
 StartupWMClass=reed
 DESKTOP
 update-desktop-database "$APPS" 2>/dev/null || true
@@ -46,4 +47,4 @@ kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
 if pgrep -x krunner >/dev/null; then
     kquitapp6 krunner >/dev/null 2>&1 || true      # it starts again on demand (Alt+Space)
 fi
-echo "Installed. Find 'reed' in KRunner / the app launcher, or run: reed [file.pdf]"
+echo "Installed. Find 'reed' in KRunner / the app launcher, or run: reed [file]"
