@@ -1,0 +1,872 @@
+package app.reed.reader
+
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BlendMode
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.widget.OverScroller
+import androidx.input.motionprediction.MotionEventPredictor
+import app.reed.ink.InkDoc
+import app.reed.ink.InkGeometry
+import app.reed.ink.Stroke
+import app.reed.ink.TextMark
+import app.reed.ink.Tool
+import app.reed.pdf.DocEngine
+import app.reed.pdf.DocInfo
+import app.reed.pdf.LinkInfo
+import app.reed.pdf.PageText
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * The reading surface: pages in one continuous vertical scroll, rendered in the background by
+ * [DocEngine]. Fingers scroll, fling, pinch-zoom, double-tap-zoom and long-press to select text;
+ * the stylus draws, highlights or erases with pressure; a two-finger tap undoes.
+ */
+@SuppressLint("ViewConstructor")
+class PageView(context: Context, private val engine: DocEngine) : View(context), DocEngine.Listener {
+
+    interface Callbacks {
+        fun onPage(page: Int) {}
+        fun onZoom(zoom: Float, fit: String?) {}
+        fun onSelection(text: String?, anchor: RectF?) {}       // screen rect of the selection; null = none
+        fun onTap() {}                                           // a tap that didn't hit anything special
+        fun onSearch(found: Boolean?, checked: Int, total: Int) {}   // found = null while still looking
+        fun onInkChanged(canUndo: Boolean, canRedo: Boolean) {}
+    }
+
+    var callbacks: Callbacks = object : Callbacks {}
+
+    private val density = resources.displayMetrics.density
+    private val gap = 10 * density
+    private val margin = 14 * density
+
+    // ------------------------------------------------------------------ document & layout
+
+    var path: String? = null; private set
+    private var sizes: List<FloatArray> = emptyList()
+    private var rects: Array<RectF> = emptyArray()
+    private var tops = FloatArray(0)
+    private var contentW = 0f
+    private var contentH = 0f
+    private var maxFit = Float.MAX_VALUE
+
+    var zoom = 1f; private set
+    var fit: String? = "width"; private set
+    private var offX = 0f
+    private var offY = 0f
+    private var currentPage = -1
+
+    val pageCount get() = sizes.size
+
+    // ------------------------------------------------------------------ rendering state
+
+    private class Cached(val scale: Float, val bitmap: Bitmap)
+    private class Detail(val scale: Float, val clip: RectF, val bitmap: Bitmap)
+
+    private val cache = LinkedHashMap<Int, Cached>(16, 0.75f, true)
+    private var cacheBytes = 0L
+    private val cacheBudget = min(Runtime.getRuntime().maxMemory() / 3, 256L * 1024 * 1024)
+    private val detail = HashMap<Int, Detail>()
+    private val texts = HashMap<Int, TextIndex>()
+    private val links = HashMap<Int, List<LinkInfo>>()
+    private var lastWant = ""
+    private var lastText = ""
+    private var gestureActive = false
+    private val wantRunnable = Runnable { sendWants() }
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())   // works even before the view is attached
+
+    // ------------------------------------------------------------------ appearance
+
+    var night = false
+        set(v) { field = v; invalidate() }
+    var blackBackground = false
+        set(v) { field = v; invalidate() }
+
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val nightFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
+        -0.753f, 0f, 0f, 0f, 222f,
+        0f, -0.753f, 0f, 0f, 224f,
+        0f, 0f, -0.745f, 0f, 230f,
+        0f, 0f, 0f, 1f, 0f)))
+    private val shadowPaint = Paint().apply { color = Color.argb(40, 0, 0, 0) }
+    private val paperPaint = Paint()
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * density }
+
+    // ------------------------------------------------------------------ ink
+
+    var ink: InkDoc = InkDoc(null)
+        set(v) { field = v; invalidate(); notifyInk() }
+    var tool = Tool.PEN
+        set(v) { field = v; invalidate() }
+    var penColor = Color.rgb(20, 24, 38)
+    var penWidth = 1.6f                 // points
+    var markerColor = Color.rgb(255, 214, 0)
+    var markerWidth = 14f               // points
+
+    private var inkGesture = false
+    private var inkTool = Tool.PEN
+    private var inkPage = -1
+    private var inkPoints = FloatArrayList()
+    private var activePath: Path? = null
+    private var lastPressure = -1f
+    private var lastStylusTime = 0L
+    private var hoverX = -1f
+    private var hoverY = -1f
+    private val predictor = runCatching { MotionEventPredictor.newInstance(this) }.getOrNull()
+
+    // ------------------------------------------------------------------ selection & search
+
+    private var selAnchor: Pair<Int, Int>? = null
+    private var selFocus: Pair<Int, Int>? = null
+    private var selecting = false
+    private var query = ""
+    private val hits = HashMap<Int, List<RectF>>()
+    private var curHit: Pair<Int, Int>? = null
+    private var sid = 0
+    private var searchForward = true
+
+    init {
+        engine.listener = this
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
+
+    // ================================================================== document
+
+    fun open(info: DocInfo) {
+        close()
+        path = info.path
+        sizes = info.sizes
+        maxFit = if (info.reflowable) 1.7f * density else Float.MAX_VALUE
+        fit = "width"
+        relayout()
+        offY = 0f
+        onScrolled()
+    }
+
+    fun close() {
+        path?.let { engine.close(it) }
+        path = null
+        sizes = emptyList(); rects = emptyArray(); tops = FloatArray(0)
+        cache.values.forEach { it.bitmap.recycle() }; cache.clear(); cacheBytes = 0
+        detail.values.forEach { it.bitmap.recycle() }; detail.clear()
+        texts.clear(); links.clear()
+        lastWant = ""; lastText = ""
+        selAnchor = null; selFocus = null
+        clearSearch()
+        currentPage = -1
+        invalidate()
+    }
+
+    // ================================================================== layout
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        val (page, frac) = position()
+        relayout()
+        setPosition(page, frac)
+    }
+
+    private fun fitZoom(mode: String): Float {
+        if (sizes.isEmpty() || width == 0) return zoom
+        val maxW = sizes.maxOf { it[0] }
+        val maxH = sizes.maxOf { it[1] }
+        val byWidth = (width - 2 * margin) / maxW
+        return if (mode == "page") min(byWidth, (height - 2 * gap) / maxH) else byWidth
+    }
+
+    private fun minZoom() = fitZoom("page") * 0.5f
+    private fun maxZoom() = fitZoom("width") * 6f
+
+    private fun relayout() {
+        if (sizes.isEmpty() || width == 0) return
+        fit?.let { zoom = min(fitZoom(it), maxFit) }
+        zoom = zoom.coerceIn(minZoom(), maxZoom())
+        val maxW = sizes.maxOf { it[0] }
+        contentW = max(width.toFloat(), maxW * zoom + 2 * margin)
+        var y = gap
+        rects = Array(sizes.size) { i ->
+            val pw = sizes[i][0] * zoom; val ph = sizes[i][1] * zoom
+            RectF((contentW - pw) / 2, y, (contentW + pw) / 2, y + ph).also { y += ph + gap }
+        }
+        tops = FloatArray(rects.size) { rects[it].top }
+        contentH = y
+        clampOffsets()
+        callbacks.onZoom(zoom, fit)
+        invalidate()
+    }
+
+    private fun clampOffsets() {
+        offX = offX.coerceIn(0f, max(0f, contentW - width))
+        offY = offY.coerceIn(0f, max(0f, contentH - height))
+    }
+
+    private fun pageAtY(y: Float): Int {
+        if (tops.isEmpty()) return 0
+        var lo = 0; var hi = tops.size - 1
+        while (lo < hi) { val mid = (lo + hi + 1) / 2; if (tops[mid] <= y) lo = mid else hi = mid - 1 }
+        return lo
+    }
+
+    fun position(): Pair<Int, Float> {
+        if (rects.isEmpty()) return 0 to 0f
+        val i = pageAtY(offY)
+        return i to (offY - rects[i].top) / rects[i].height()
+    }
+
+    fun setPosition(page: Int, frac: Float) {
+        if (rects.isEmpty()) return
+        val i = page.coerceIn(0, rects.size - 1)
+        offY = rects[i].top + frac * rects[i].height()
+        onScrolled()
+    }
+
+    fun currentPage() = max(currentPage, 0)
+
+    private fun onScrolled() {
+        clampOffsets()
+        if (rects.isNotEmpty()) {
+            val p = pageAtY(offY + height * 0.3f)
+            if (p != currentPage) { currentPage = p; callbacks.onPage(p) }
+        }
+        invalidate()
+    }
+
+    // ================================================================== zoom & navigation
+
+    fun setFit(mode: String) {
+        scroller.forceFinished(true)
+        val (page, frac) = position()
+        fit = mode
+        relayout()
+        setPosition(page, frac)
+    }
+
+    /** Zoom so the content point under (fx, fy) stays put. */
+    fun zoomTo(target: Float, fx: Float = width / 2f, fy: Float = height / 2f) {
+        if (rects.isEmpty()) return
+        val z = target.coerceIn(minZoom(), maxZoom())
+        val cx = fx + offX; val cy = fy + offY
+        val i = pageAtY(cy)
+        val px = (cx - rects[i].left) / zoom; val py = (cy - rects[i].top) / zoom
+        fit = null
+        zoom = z
+        relayout()
+        offX = rects[i].left + px * zoom - fx
+        offY = rects[i].top + py * zoom - fy
+        onScrolled()
+    }
+
+    fun zoomBy(factor: Float) = zoomTo(zoom * factor)
+
+    private fun animateZoom(target: Float, fx: Float, fy: Float) {
+        ValueAnimator.ofFloat(zoom, target).apply {
+            duration = 220
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { zoomTo(it.animatedValue as Float, fx, fy) }
+            start()
+        }
+    }
+
+    fun goToPage(page: Int, yPt: Float? = null, animate: Boolean = false) {
+        if (rects.isEmpty()) return
+        val i = page.coerceIn(0, rects.size - 1)
+        val target = if (yPt == null) rects[i].top - gap / 2 else rects[i].top + yPt * zoom - 60 * density
+        scrollTo(target, animate)
+    }
+
+    private fun scrollTo(y: Float, animate: Boolean) {
+        scroller.forceFinished(true)
+        if (!animate) { offY = y; onScrolled(); return }
+        scroller.startScroll(offX.roundToInt(), offY.roundToInt(), 0, (y - offY).roundToInt(), 260)
+        postInvalidateOnAnimation()
+    }
+
+    fun nextPage() = goToPage(pageAtY(offY + gap) + 1, animate = true)
+
+    fun prevPage() {
+        val i = pageAtY(offY + gap)
+        goToPage(if (offY > rects[i].top - gap / 2 + 2) i else i - 1, animate = true)
+    }
+
+    // ================================================================== rendering
+
+    private fun visiblePages(): List<Int> {
+        if (rects.isEmpty()) return emptyList()
+        val out = ArrayList<Int>()
+        var i = pageAtY(offY)
+        while (i < rects.size && rects[i].top <= offY + height) { out += i; i++ }
+        return out
+    }
+
+    private fun baseScale(i: Int): Float {
+        val w = sizes[i][0]; val h = sizes[i][1]
+        return round3(min(zoom, sqrt(BASE_PIXELS / (w * h))))
+    }
+
+    private fun needsDetail(i: Int) = zoom > baseScale(i) + 1e-3f
+
+    private fun fresh(i: Int) = cache[i]?.scale == baseScale(i)
+
+    /** The part of page i that's on screen (plus a margin), in page points. */
+    private fun visibleClip(i: Int, marginFrac: Float): RectF {
+        val r = rects[i]
+        val view = RectF(offX - width * marginFrac, offY - height * marginFrac,
+            offX + width * (1 + marginFrac), offY + height * (1 + marginFrac))
+        if (!view.intersect(r)) return RectF()
+        return RectF((view.left - r.left) / zoom, (view.top - r.top) / zoom, (view.right - r.left) / zoom, (view.bottom - r.top) / zoom)
+    }
+
+    private fun detailOk(i: Int): Boolean {
+        val d = detail[i] ?: return false
+        return d.scale == round3(zoom) && d.clip.contains(visibleClip(i, 0f))
+    }
+
+    private fun scheduleWants() {
+        handler.removeCallbacks(wantRunnable)
+        handler.postDelayed(wantRunnable, if (gestureActive) 120 else 0)
+    }
+
+    private fun sendWants() {
+        val p = path ?: return
+        val vis = visiblePages()
+        val items = ArrayList<DocEngine.RenderItem>()
+        vis.filter { !fresh(it) }.forEach { items += DocEngine.RenderItem(it, baseScale(it), null) }
+        for (i in vis) if (needsDetail(i) && !detailOk(i)) {
+            val c = visibleClip(i, 0.5f)
+            if (c.width() > 0 && c.height() > 0) items += DocEngine.RenderItem(i, round3(zoom), c)
+        }
+        if (vis.isNotEmpty()) for (i in listOf(vis.last() + 1, vis.last() + 2, vis.first() - 1)) {
+            if (i in sizes.indices && !fresh(i)) items += DocEngine.RenderItem(i, baseScale(i), null)
+        }
+        detail.keys.filter { it !in vis }.forEach { detail.remove(it)?.bitmap?.recycle() }
+        val sig = items.joinToString { "${it.page}/${it.scale}/${it.clip}" }
+        if (sig != lastWant) { lastWant = sig; engine.want(p, items) }
+        val needText = vis.filter { it !in texts }
+        val tsig = needText.joinToString()
+        if (tsig != lastText) { lastText = tsig; engine.wantText(p, needText) }
+    }
+
+    override fun onRendered(path: String, page: Int, scale: Float, clip: RectF?, bitmap: Bitmap) {
+        if (path != this.path || page !in sizes.indices) { bitmap.recycle(); return }
+        if (clip != null) {
+            if (scale != round3(zoom)) { bitmap.recycle(); return }
+            detail.put(page, Detail(scale, clip, bitmap))?.bitmap?.recycle()
+        } else {
+            val old = cache[page]
+            if (old != null && old.scale == baseScale(page) && scale != old.scale) { bitmap.recycle(); return }
+            cache.remove(page)?.let { cacheBytes -= it.bitmap.byteCount; it.bitmap.recycle() }
+            cache[page] = Cached(scale, bitmap)
+            cacheBytes += bitmap.byteCount
+            val keep = visiblePages().toSet()
+            val it = cache.entries.iterator()
+            while (cacheBytes > cacheBudget && it.hasNext()) {
+                val e = it.next()
+                if (e.key in keep) continue
+                cacheBytes -= e.value.bitmap.byteCount; e.value.bitmap.recycle(); it.remove()
+            }
+        }
+        lastWant = ""
+        invalidate()
+    }
+
+    override fun onText(path: String, page: Int, text: PageText, links: List<LinkInfo>) {
+        if (path != this.path) return
+        texts[page] = TextIndex(text)
+        this.links[page] = links
+        lastText = ""
+        invalidate()
+    }
+
+    /** Wait briefly for the pages in view, so the first frame shown is already sharp. */
+    fun hasVisiblePages() = visiblePages().all { fresh(it) }
+
+    override fun onDraw(c: Canvas) {
+        c.drawColor(if (blackBackground) Color.BLACK else BACKDROP)
+        if (rects.isEmpty()) return
+        paperPaint.color = if (night) Color.rgb(36, 38, 46) else Color.rgb(250, 250, 248)
+        bitmapPaint.colorFilter = if (night) nightFilter else null
+        for (i in visiblePages()) {
+            val r = RectF(rects[i]).apply { offset(-offX, -offY) }
+            c.drawRect(r.left - 1, r.top + 2 * density, r.right + 1, r.bottom + 3 * density, shadowPaint)
+            val cached = cache[i]
+            if (cached != null) c.drawBitmap(cached.bitmap, null, r, bitmapPaint) else c.drawRect(r, paperPaint)
+            detail[i]?.let { d ->
+                val t = RectF(r.left + d.clip.left * zoom, r.top + d.clip.top * zoom, r.left + d.clip.right * zoom, r.top + d.clip.bottom * zoom)
+                c.drawBitmap(d.bitmap, null, t, bitmapPaint)
+            }
+            c.save()
+            c.clipRect(r)
+            c.translate(r.left, r.top)
+            c.scale(zoom, zoom)
+            drawPageOverlays(c, i)
+            c.restore()
+        }
+        if (tool == Tool.ERASER && hoverX >= 0) {
+            cursorPaint.color = if (night || blackBackground) Color.WHITE else Color.DKGRAY
+            c.drawCircle(hoverX, hoverY, ERASER_RADIUS_DP * density, cursorPaint)
+        }
+        scheduleWants()
+    }
+
+    private fun inkColor(color: Int): Int = if (!night) color else Color.argb(Color.alpha(color),
+        (222 - 0.753f * Color.red(color)).toInt(), (224 - 0.753f * Color.green(color)).toInt(), (230 - 0.745f * Color.blue(color)).toInt())
+
+    private fun setMarkerBlend(p: Paint) {
+        if (Build.VERSION.SDK_INT >= 29) p.blendMode = if (night) BlendMode.SCREEN else BlendMode.MULTIPLY
+        else p.xfermode = PorterDuffXfermode(if (night) PorterDuff.Mode.SCREEN else PorterDuff.Mode.MULTIPLY)
+    }
+
+    private fun drawPageOverlays(c: Canvas, i: Int) {
+        // search hits
+        hits[i]?.forEachIndexed { k, h ->
+            fillPaint.color = if (curHit == (i to k)) Color.argb(150, 255, 150, 40) else Color.argb(110, 255, 210, 80)
+            c.drawRect(h, fillPaint)
+        }
+        val ink = ink.pages[i]
+        // text highlights and highlighter strokes blend like a real marker, so text stays crisp
+        fillPaint.xfermode = null
+        if (ink != null) {
+            for (m in ink.marks) {
+                fillPaint.color = inkColor(withAlpha(m.color, MARKER_ALPHA)); setMarkerBlend(fillPaint)
+                m.rects.forEach { c.drawRect(it, fillPaint) }
+            }
+            for (s in ink.strokes) if (s.tool == Tool.HIGHLIGHTER) drawStroke(c, s.tool, s.color, s.width, s.path!!)
+        }
+        clearBlend(fillPaint)
+        selectionRects(i)?.forEach { fillPaint.color = Color.argb(95, 138, 180, 255); c.drawRect(it, fillPaint) }
+        ink?.strokes?.forEach { s -> if (s.tool == Tool.PEN) drawStroke(c, s.tool, s.color, s.width, s.path!!) }
+        if (inkGesture && inkPage == i) activePath?.let {
+            if (inkTool == Tool.HIGHLIGHTER) drawStroke(c, inkTool, markerColor, markerWidth, it)
+            else if (inkTool == Tool.PEN) drawStroke(c, inkTool, penColor, penWidth, it)
+        }
+    }
+
+    private fun clearBlend(p: Paint) {
+        if (Build.VERSION.SDK_INT >= 29) p.blendMode = null else p.xfermode = null
+    }
+
+    private fun drawStroke(c: Canvas, tool: Tool, color: Int, width: Float, path: Path) {
+        if (tool == Tool.HIGHLIGHTER) {
+            markerPaint.color = inkColor(withAlpha(color, MARKER_ALPHA))
+            markerPaint.strokeWidth = width
+            setMarkerBlend(markerPaint)
+            c.drawPath(path, markerPaint)
+        } else {
+            inkPaint.color = inkColor(color)
+            c.drawPath(path, inkPaint)
+        }
+    }
+
+    // ================================================================== input
+
+    private val scroller = OverScroller(context)
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            offX = scroller.currX.toFloat(); offY = scroller.currY.toFloat()
+            onScrolled()
+            postInvalidateOnAnimation()
+        }
+    }
+
+    private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent): Boolean { scroller.forceFinished(true); return true }
+
+        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+            if (selecting) return true
+            offX += dx; offY += dy
+            onScrolled()
+            return true
+        }
+
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+            if (selecting) return true
+            scroller.fling(offX.roundToInt(), offY.roundToInt(), -vx.roundToInt(), -vy.roundToInt(),
+                0, max(0f, contentW - width).roundToInt(), 0, max(0f, contentH - height).roundToInt())
+            postInvalidateOnAnimation()
+            return true
+        }
+
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            val hit = locate(e.x, e.y)
+            if (hit != null) {
+                val (i, x, y) = hit
+                links[i]?.firstOrNull { it.rect.contains(x, y) }?.let { followLink(it); return true }
+            }
+            if (selAnchor != null) { clearSelection(); return true }
+            callbacks.onTap()
+            return true
+        }
+
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            val wide = fitZoom("width")
+            animateZoom(if (zoom < wide * 1.5f) wide * 2.2f else wide, e.x, e.y)
+            return true
+        }
+
+        override fun onLongPress(e: MotionEvent) {
+            val (i, x, y) = locate(e.x, e.y) ?: return
+            val t = texts[i] ?: return
+            val idx = t.charAt(x, y, 3f) ?: return
+            val (lo, hi) = t.wordBounds(idx)
+            selAnchor = i to lo; selFocus = i to hi
+            selecting = true
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            invalidate()
+        }
+    })
+
+    private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(d: ScaleGestureDetector): Boolean { gestureActive = true; twoFingerTap = false; return !selecting }
+        override fun onScale(d: ScaleGestureDetector): Boolean { zoomTo(zoom * d.scaleFactor, d.focusX, d.focusY); return true }
+        override fun onScaleEnd(d: ScaleGestureDetector) { gestureActive = false; scheduleWants() }
+    }).apply { isQuickScaleEnabled = false }
+
+    private var ignoreGesture = false
+    private var twoFingerTap = false
+    private var twoFingerStart = 0L
+    private var twoFingerX = 0f
+    private var twoFingerY = 0f
+
+    private fun isPen(e: MotionEvent, index: Int = e.actionIndex): Boolean {
+        val t = e.getToolType(index)
+        return t == MotionEvent.TOOL_TYPE_STYLUS || t == MotionEvent.TOOL_TYPE_ERASER
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (rects.isEmpty()) return true
+        val action = e.actionMasked
+        if (isPen(e, 0)) lastStylusTime = SystemClock.uptimeMillis()
+
+        // --- the pen draws (unless the hand tool is chosen: then it behaves like a finger)
+        if (action == MotionEvent.ACTION_DOWN && isPen(e) && penTool(e) != Tool.NONE) {
+            startInk(e)
+            return true
+        }
+        if (inkGesture) {
+            when (action) {
+                MotionEvent.ACTION_MOVE -> continueInk(e)
+                MotionEvent.ACTION_UP -> finishInk(e)
+                MotionEvent.ACTION_CANCEL -> cancelInk()
+            }
+            return true         // fingers touching meanwhile (a resting palm) are ignored
+        }
+
+        // --- palm rejection: a finger landing right after the pen was used is a palm
+        if (action == MotionEvent.ACTION_DOWN) {
+            ignoreGesture = !isPen(e) && SystemClock.uptimeMillis() - lastStylusTime < PALM_GUARD_MS
+        }
+        if (ignoreGesture) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) ignoreGesture = false
+            return true
+        }
+
+        // --- two-finger tap = undo
+        when (action) {
+            MotionEvent.ACTION_POINTER_DOWN -> if (e.pointerCount == 2) {
+                twoFingerTap = true; twoFingerStart = SystemClock.uptimeMillis()
+                twoFingerX = (e.getX(0) + e.getX(1)) / 2; twoFingerY = (e.getY(0) + e.getY(1)) / 2
+            } else twoFingerTap = false
+            MotionEvent.ACTION_MOVE -> if (twoFingerTap && e.pointerCount >= 2 &&
+                hypot((e.getX(0) + e.getX(1)) / 2 - twoFingerX, (e.getY(0) + e.getY(1)) / 2 - twoFingerY) > 12 * density) twoFingerTap = false
+            MotionEvent.ACTION_POINTER_UP -> if (twoFingerTap && e.pointerCount == 2) {
+                if (SystemClock.uptimeMillis() - twoFingerStart < 300) undo()
+                twoFingerTap = false
+            }
+        }
+
+        // --- selection drag after a long-press
+        if (selecting) {
+            when (action) {
+                MotionEvent.ACTION_MOVE -> extendSelection(e.x, e.y)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { selecting = false; reportSelection() }
+            }
+            gestures.onTouchEvent(e)
+            return true
+        }
+
+        scaleDetector.onTouchEvent(e)
+        if (!scaleDetector.isInProgress) gestures.onTouchEvent(e)
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) scheduleWants()
+        return true
+    }
+
+    override fun onHoverEvent(e: MotionEvent): Boolean {
+        if (isPen(e, 0)) {
+            lastStylusTime = SystemClock.uptimeMillis()
+            if (tool == Tool.ERASER || e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) {
+                if (e.actionMasked == MotionEvent.ACTION_HOVER_EXIT) { hoverX = -1f } else { hoverX = e.x; hoverY = e.y }
+                invalidate()
+            }
+            return true
+        }
+        return super.onHoverEvent(e)
+    }
+
+    /** Which tool the pen uses for this touch: the eraser end or the side button always erase. */
+    private fun penTool(e: MotionEvent): Tool = when {
+        e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER -> Tool.ERASER
+        e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0 -> Tool.ERASER
+        else -> tool
+    }
+
+    private fun startInk(e: MotionEvent) {
+        val (i, _, _) = locate(e.x, e.y) ?: return
+        requestUnbufferedDispatch(e)            // every pen sample as it happens, not once per frame
+        scroller.forceFinished(true)
+        clearSelection()
+        inkGesture = true
+        inkTool = penTool(e)
+        inkPage = i
+        inkPoints = FloatArrayList()
+        lastPressure = -1f
+        predictor?.record(e)
+        addSample(e.x, e.y, e.pressure)
+        updateActive()
+    }
+
+    private fun continueInk(e: MotionEvent) {
+        predictor?.record(e)
+        for (h in 0 until e.historySize) addSample(e.getHistoricalX(0, h), e.getHistoricalY(0, h), e.getHistoricalPressure(0, h))
+        addSample(e.x, e.y, e.pressure)
+        updateActive(predictor?.predict())
+    }
+
+    private fun finishInk(e: MotionEvent) {
+        for (h in 0 until e.historySize) addSample(e.getHistoricalX(0, h), e.getHistoricalY(0, h), e.getHistoricalPressure(0, h))
+        addSample(e.x, e.y, e.pressure)
+        val points = inkPoints.toArray()
+        if (inkTool == Tool.PEN || inkTool == Tool.HIGHLIGHTER) {
+            if (points.isNotEmpty()) {
+                val stroke = if (inkTool == Tool.PEN) Stroke(Tool.PEN, penColor, penWidth, points)
+                else Stroke(Tool.HIGHLIGHTER, markerColor, markerWidth, flattenPressure(points))
+                ink.addStroke(inkPage, stroke)
+                notifyInk()
+            }
+        }
+        cancelInk()
+    }
+
+    private fun cancelInk() {
+        inkGesture = false
+        activePath = null
+        inkPoints = FloatArrayList()
+        invalidate()
+    }
+
+    private fun addSample(sx: Float, sy: Float, pressure: Float) {
+        val r = rects.getOrNull(inkPage) ?: return
+        val x = (sx + offX - r.left) / zoom
+        val y = (sy + offY - r.top) / zoom
+        if (inkTool == Tool.ERASER) {
+            val hit = locate(sx, sy) ?: return
+            if (ink.erase(hit.first, hit.second, hit.third, ERASER_RADIUS_DP * density / zoom)) { notifyInk(); invalidate() }
+            return
+        }
+        // light smoothing of pressure (sensors are a little noisy); skip points that don't move
+        val p = if (lastPressure < 0) pressure else lastPressure + (pressure - lastPressure) * 0.5f
+        lastPressure = p
+        val n = inkPoints.size
+        if (n >= 3 && hypot(x - inkPoints[n - 3], y - inkPoints[n - 2]) < 0.12f) { inkPoints[n - 1] = max(inkPoints[n - 1], p); return }
+        inkPoints.add(x); inkPoints.add(y); inkPoints.add(p)
+    }
+
+    /** Rebuild the in-progress stroke (plus a short predicted tail, which hides the pen's latency). */
+    private fun updateActive(predicted: MotionEvent? = null) {
+        if (inkTool == Tool.ERASER) { invalidate(); return }
+        var pts = inkPoints.toArray()
+        val r = rects.getOrNull(inkPage)
+        if (predicted != null && r != null && pts.size >= 3) {
+            val extra = FloatArrayList()
+            for (h in 0 until predicted.historySize) {
+                extra.add((predicted.getHistoricalX(0, h) + offX - r.left) / zoom)
+                extra.add((predicted.getHistoricalY(0, h) + offY - r.top) / zoom); extra.add(pts[pts.size - 1])
+            }
+            extra.add((predicted.x + offX - r.left) / zoom); extra.add((predicted.y + offY - r.top) / zoom); extra.add(pts[pts.size - 1])
+            pts += extra.toArray()
+            predicted.recycle()
+        }
+        activePath = if (inkTool == Tool.HIGHLIGHTER) InkGeometry.centerline(pts) else InkGeometry.outline(pts, penWidth)
+        invalidate()
+    }
+
+    private fun flattenPressure(points: FloatArray) = points.copyOf().also { for (i in 2 until it.size step 3) it[i] = 1f }
+
+    fun undo() { val p = ink.undo(); if (p >= 0) { notifyInk(); invalidate() } }
+    fun redo() { val p = ink.redo(); if (p >= 0) { notifyInk(); invalidate() } }
+    private fun notifyInk() = callbacks.onInkChanged(ink.canUndo, ink.canRedo)
+
+    /** (page, x, y) in page points under a view point, or null outside the pages. */
+    private fun locate(vx: Float, vy: Float): Triple<Int, Float, Float>? {
+        if (rects.isEmpty()) return null
+        val cx = vx + offX; val cy = vy + offY
+        val i = pageAtY(cy)
+        val r = rects[i]
+        if (!r.contains(cx, cy)) return null
+        return Triple(i, (cx - r.left) / zoom, (cy - r.top) / zoom)
+    }
+
+    private fun followLink(link: LinkInfo) {
+        if (link.uri != null) {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        } else if (link.page >= 0) goToPage(link.page, link.y)
+    }
+
+    // ================================================================== selection
+
+    private fun extendSelection(vx: Float, vy: Float) {
+        if (rects.isEmpty()) return
+        val cy = vy + offY
+        val i = pageAtY(cy)
+        val t = texts[i] ?: return
+        val idx = t.nearest((vx + offX - rects[i].left) / zoom, (cy - rects[i].top) / zoom) ?: return
+        if (selFocus != (i to idx)) { selFocus = i to idx; invalidate() }
+    }
+
+    private fun ordered(): Pair<Pair<Int, Int>, Pair<Int, Int>>? {
+        val a = selAnchor ?: return null; val b = selFocus ?: return null
+        return if (a.first < b.first || (a.first == b.first && a.second <= b.second)) a to b else b to a
+    }
+
+    private fun rangeOn(page: Int): Pair<Int, Int>? {
+        val (a, b) = ordered() ?: return null
+        if (page !in a.first..b.first) return null
+        val t = texts[page] ?: return null
+        if (t.size == 0) return null
+        return (if (page == a.first) a.second else 0) to (if (page == b.first) b.second else t.size - 1)
+    }
+
+    private fun selectionRects(page: Int): List<RectF>? = rangeOn(page)?.let { (lo, hi) -> texts[page]!!.rects(lo, hi) }
+
+    fun selectedText(): String {
+        val (a, b) = ordered() ?: return ""
+        return (a.first..b.first).mapNotNull { p -> rangeOn(p)?.let { (lo, hi) -> texts[p]!!.text(lo, hi) } }.joinToString("\n\n")
+    }
+
+    private fun reportSelection() {
+        val (a, b) = ordered() ?: return callbacks.onSelection(null, null)
+        val rs = (a.first..b.first).flatMap { p -> selectionRects(p).orEmpty().map { r ->
+            RectF(rects[p].left + r.left * zoom - offX, rects[p].top + r.top * zoom - offY,
+                rects[p].left + r.right * zoom - offX, rects[p].top + r.bottom * zoom - offY) } }
+        val box = RectF(rs.firstOrNull() ?: return)
+        rs.forEach { box.union(it) }
+        callbacks.onSelection(selectedText(), box)
+    }
+
+    fun clearSelection() {
+        if (selAnchor == null) return
+        selAnchor = null; selFocus = null; selecting = false
+        callbacks.onSelection(null, null)
+        invalidate()
+    }
+
+    /** Turn the current selection into a text highlight. */
+    fun highlightSelection(color: Int) {
+        val (a, b) = ordered() ?: return
+        for (p in a.first..b.first) {
+            val (lo, hi) = rangeOn(p) ?: continue
+            ink.addMark(p, TextMark(color, texts[p]!!.rects(lo, hi), texts[p]!!.text(lo, hi)))
+        }
+        notifyInk()
+        clearSelection()
+    }
+
+    // ================================================================== search
+
+    fun hasSearch() = query.isNotEmpty()
+
+    fun clearSearch() {
+        if (query.isNotEmpty()) engine.cancelSearch()
+        sid++
+        query = ""; hits.clear(); curHit = null
+        invalidate()
+    }
+
+    fun find(q: String, forward: Boolean = true) {
+        val p = path ?: return
+        if (q.isEmpty()) { clearSearch(); callbacks.onSearch(false, 0, 0); return }
+        if (q != query) { clearSearch(); query = q }
+        val start: Int
+        val cur = curHit
+        if (cur != null) {
+            val k = cur.second + if (forward) 1 else -1
+            if (k in hits[cur.first].orEmpty().indices) { curHit = cur.first to k; revealHit(); callbacks.onSearch(true, 0, 0); return }
+            start = cur.first + if (forward) 1 else -1
+        } else start = currentPage()
+        sid++
+        searchForward = forward
+        engine.search(p, sid, q, Math.floorMod(start, sizes.size), forward)
+    }
+
+    override fun onSearch(sid: Int, page: Int, hits: List<RectF>?, checked: Int, total: Int, done: Boolean) {
+        if (sid != this.sid) return
+        if (!done) { callbacks.onSearch(null, checked, total); return }
+        if (hits == null || page < 0) { curHit = null; invalidate(); callbacks.onSearch(false, checked, total); return }
+        this.hits[page] = hits
+        curHit = page to if (searchForward) 0 else hits.size - 1
+        revealHit()
+        callbacks.onSearch(true, checked, total)
+    }
+
+    private fun revealHit() {
+        val (page, k) = curHit ?: return
+        val h = hits[page]?.getOrNull(k) ?: return
+        val r = rects[page]
+        val top = r.top + h.top * zoom
+        if (top < offY + 80 * density || top > offY + height - 120 * density) scrollTo(top - height / 3f, true)
+        val left = r.left + h.left * zoom
+        if (left < offX || left > offX + width - 40 * density) { offX = left - width / 3f; onScrolled() }
+        invalidate()
+    }
+
+    companion object {
+        const val BASE_PIXELS = 6_000_000f
+        const val ERASER_RADIUS_DP = 10f
+        const val PALM_GUARD_MS = 400L
+        const val MARKER_ALPHA = 110
+        val BACKDROP = Color.rgb(20, 22, 30)
+
+        fun round3(v: Float) = (v * 1000).roundToInt() / 1000f
+        fun withAlpha(color: Int, alpha: Int) = Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+    }
+}
+
+/** Growable float array without boxing (pen strokes have hundreds of samples). */
+class FloatArrayList {
+    private var data = FloatArray(96)
+    var size = 0; private set
+    fun add(v: Float) { if (size == data.size) data = data.copyOf(size * 2); data[size++] = v }
+    operator fun get(i: Int) = data[i]
+    operator fun set(i: Int, v: Float) { data[i] = v }
+    fun toArray(): FloatArray = data.copyOf(size)
+}

@@ -1,0 +1,173 @@
+package app.reed
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import androidx.test.core.app.ApplicationProvider
+import app.reed.ink.Tool
+import app.reed.pdf.DocEngine
+import app.reed.pdf.DocInfo
+import app.reed.reader.PageView
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
+import kotlin.math.sin
+
+/** The reading surface with real pages, driven by simulated finger and pen input on a tablet-sized view. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+class PageViewTest {
+    private val handler = android.os.Handler(Looper.getMainLooper())
+    private val engine = DocEngine(post = { handler.post(it) }, renderer = DocEngine::pixmapRender)
+    private lateinit var view: PageView
+    private val inkEvents = mutableListOf<Pair<Boolean, Boolean>>()
+
+    @Before fun setUp() {
+        view = PageView(ApplicationProvider.getApplicationContext(), engine)
+        view.callbacks = object : PageView.Callbacks { override fun onInkChanged(canUndo: Boolean, canRedo: Boolean) { inkEvents += canUndo to canRedo } }
+        view.measure(View.MeasureSpec.makeMeasureSpec(2560, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, 2560, 1600)
+        var info: DocInfo? = null
+        engine.open(TestSupport.sample("sample.pdf").path) { info = it.getOrThrow() }
+        waitFor { info != null }
+        view.open(info!!)
+        settle()
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)
+
+    private fun waitFor(timeoutMs: Long = 20000, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (!cond() && System.currentTimeMillis() < end) { idle(); Thread.sleep(10) }
+        assertTrue("timed out", cond())
+    }
+
+    /** Draw once (which asks the engine for pages) and wait until the pages in view are sharp. */
+    private fun settle() {
+        val b = Bitmap.createBitmap(2560, 1600, Bitmap.Config.ARGB_8888)
+        waitFor { view.draw(Canvas(b)); idle(); view.hasVisiblePages() }
+    }
+
+    private fun shot(name: String): Bitmap {
+        val b = Bitmap.createBitmap(2560, 1600, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(b))
+        FileOutputStream(File(TestSupport.shots, name)).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return b
+    }
+
+    private var downTime = 0L
+
+    /** A pen (or finger) event with full stylus details: tool type, pressure, button. */
+    private fun event(action: Int, x: Float, y: Float, pressure: Float, tool: Int, buttons: Int = 0, t: Long = SystemClock.uptimeMillis()): MotionEvent {
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = tool })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y; this.pressure = pressure; size = 0.01f })
+        return MotionEvent.obtain(downTime, t, action, 1, props, coords, 0, buttons, 1f, 1f, 0, 0, 0x4002 /* stylus|touchscreen */, 0)
+    }
+
+    /** A wavy pen stroke whose pressure swells from light to heavy and back. */
+    private fun penStroke(x0: Float, y0: Float, length: Float, tool: Int = MotionEvent.TOOL_TYPE_STYLUS, buttons: Int = 0) {
+        downTime = SystemClock.uptimeMillis()
+        view.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, x0, y0, 0.1f, tool, buttons))
+        val n = 120
+        for (i in 1..n) {
+            val t = i / n.toFloat()
+            val p = 0.1f + 0.9f * sin(Math.PI * t).toFloat()
+            view.dispatchTouchEvent(event(MotionEvent.ACTION_MOVE, x0 + length * t, y0 + 40 * sin(t * 12).toFloat(), p, tool, buttons))
+        }
+        view.dispatchTouchEvent(event(MotionEvent.ACTION_UP, x0 + length, y0, 0.1f, tool, buttons))
+        idle()
+    }
+
+    private fun finger(action: Int, x: Float, y: Float) = view.dispatchTouchEvent(event(action, x, y, 1f, MotionEvent.TOOL_TYPE_FINGER))
+
+    @Test fun penDrawsPressureSensitiveInkOnThePage() {
+        assertEquals(Tool.PEN, view.tool)
+        penStroke(600f, 500f, 1200f)
+        val strokes = view.ink.pages[0]!!.strokes
+        assertEquals(1, strokes.size)
+        val s = strokes[0]
+        val pressures = (2 until s.points.size step 3).map { s.points[it] }
+        assertTrue("pressure recorded along the stroke: ${pressures.min()}..${pressures.max()}", pressures.max() > 0.8f && pressures.min() < 0.3f)
+        assertTrue("points stored in page coordinates (points, not pixels)", s.points.filterIndexed { i, _ -> i % 3 == 0 }.all { it in 0f..612f })
+        assertEquals(true to false, inkEvents.last())
+        shot("pageview-pen.png")
+    }
+
+    @Test fun highlighterEraserAndUndo() {
+        view.tool = Tool.HIGHLIGHTER
+        penStroke(500f, 700f, 900f)
+        view.tool = Tool.PEN
+        penStroke(500f, 1000f, 900f)
+        assertEquals(listOf(Tool.HIGHLIGHTER, Tool.PEN), view.ink.pages[0]!!.strokes.map { it.tool })
+        shot("pageview-highlighter.png")
+        // the pen's side button erases, whatever tool is selected
+        downTime = SystemClock.uptimeMillis()
+        view.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 950f, 1000f, 0.5f, MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.BUTTON_STYLUS_PRIMARY))
+        for (k in 0..20) view.dispatchTouchEvent(event(MotionEvent.ACTION_MOVE, 950f, 940f + k * 6, 0.5f, MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.BUTTON_STYLUS_PRIMARY))
+        view.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 950f, 1060f, 0.5f, MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.BUTTON_STYLUS_PRIMARY))
+        assertEquals("side button erased the pen stroke only", listOf(Tool.HIGHLIGHTER), view.ink.pages[0]!!.strokes.map { it.tool })
+        view.undo()
+        assertEquals(2, view.ink.pages[0]!!.strokes.size)
+    }
+
+    @Test fun fingersScrollButAPalmRightAfterThePenIsIgnored() {
+        val before = view.position()
+        // a finger landing right after the pen = palm: no scrolling
+        penStroke(600f, 500f, 300f)
+        downTime = SystemClock.uptimeMillis()
+        finger(MotionEvent.ACTION_DOWN, 1200f, 1200f); finger(MotionEvent.ACTION_MOVE, 1200f, 900f); finger(MotionEvent.ACTION_MOVE, 1200f, 500f)
+        finger(MotionEvent.ACTION_UP, 1200f, 500f)
+        assertEquals("palm didn't scroll", before, view.position())
+        // a little later, the same finger gesture scrolls
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+        downTime = SystemClock.uptimeMillis()
+        finger(MotionEvent.ACTION_DOWN, 1200f, 1200f)
+        for (k in 1..10) finger(MotionEvent.ACTION_MOVE, 1200f, 1200f - k * 70)
+        finger(MotionEvent.ACTION_UP, 1200f, 500f)
+        idle()
+        assertTrue("finger scrolled: ${view.position()}", view.position().second > before.second + 0.05f || view.position().first > before.first)
+        assertEquals("fingers never draw", 1, view.ink.pages[0]!!.strokes.size)
+    }
+
+    @Test fun handToolLetsThePenScroll() {
+        view.tool = Tool.NONE
+        val before = view.position()
+        downTime = SystemClock.uptimeMillis()
+        view.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1200f, 1200f, 0.5f, MotionEvent.TOOL_TYPE_STYLUS))
+        for (k in 1..10) view.dispatchTouchEvent(event(MotionEvent.ACTION_MOVE, 1200f, 1200f - k * 70, 0.5f, MotionEvent.TOOL_TYPE_STYLUS))
+        view.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 1200f, 500f, 0.5f, MotionEvent.TOOL_TYPE_STYLUS))
+        assertTrue(view.ink.pages[0]?.strokes.isNullOrEmpty())
+        assertTrue(view.position() != before)
+    }
+
+    @Test fun zoomKeepsInkAttachedToThePage() {
+        penStroke(600f, 500f, 1200f)
+        view.zoomTo(view.zoom * 2.5f, 900f, 520f)
+        settle()
+        shot("pageview-zoomed-ink.png")
+        view.setFit("width")
+        settle()
+        assertEquals(1, view.ink.pages[0]!!.strokes.size)
+    }
+
+    @Test fun nightModeInvertsThePage() {
+        view.night = true
+        val b = shot("pageview-night.png")
+        val c = b.getPixel(400, 1500)          // page paper area
+        assertTrue("paper is dark at night", Color.red(c) < 80)
+    }
+}
