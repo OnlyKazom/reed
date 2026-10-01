@@ -617,6 +617,9 @@ class PdfCanvas(QAbstractScrollArea):
         hi = sel[1][1] if page == sel[1][0] else n - 1
         return lo, hi
 
+    def has_search(self) -> bool:
+        return bool(self._query)
+
     def has_selection(self) -> bool:
         return self._sel is not None
 

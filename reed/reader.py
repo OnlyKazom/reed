@@ -2,7 +2,7 @@
 import hashlib
 import os
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QSize, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QIntValidator, QKeySequence, QPainter
 from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -82,6 +82,20 @@ class Panel(QFrame):
             self.hide()
 
 
+class _PressWatcher(QObject):
+    """Reports mouse presses anywhere in the app. Installed only while a popup panel is open,
+    so it costs nothing the rest of the time. It never swallows the press."""
+
+    def __init__(self, callback, parent=None):
+        super().__init__(parent)
+        self.callback = callback
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.MouseButtonPress and isinstance(obj, QWidget):
+            self.callback(obj)
+        return False
+
+
 class ReaderView(QWidget):
     backRequested = Signal()
     helpRequested = Signal()
@@ -91,6 +105,9 @@ class ReaderView(QWidget):
         self.settings = settings
         self.path = None
         self.ui_visible = False
+        self._find_open = False
+        self._watching = False
+        self._watcher = _PressWatcher(self._on_press_anywhere, self)
 
         self.client = RenderClient(self)          # the background process that does the PDF work
         self.canvas = PdfCanvas(self.client, self)
@@ -133,7 +150,7 @@ class ReaderView(QWidget):
         for b in (self.fit_w_btn, self.fit_p_btn):
             b.setCheckable(True)     # shows the active mode; clicking always applies it
             b.clicked.connect(lambda _=False: self._on_zoom(self.canvas.zoom))
-        self.toc_btn = _button("toc", "Contents  (Ctrl+T)", self._toc_toggled, checkable=True)
+        self.toc_btn = _button("toc", "Contents  (C)", self._toc_toggled, checkable=True)
         self.night_btn = _button("moon", "Night pages  (Ctrl+I)", self.set_night, checkable=True)
         self.night_btn.setChecked(self.canvas.night)
         self.black = settings.value("black_bg", False, type=bool)
@@ -156,7 +173,8 @@ class ReaderView(QWidget):
         lay.addWidget(self.fit_p_btn)
         lay.addWidget(_separator())
         lay.addWidget(self.toc_btn)
-        lay.addWidget(_button("search", "Find  (Ctrl+F)", self.show_find))
+        self.find_btn = _button("search", "Find  (Ctrl+F)", self.show_find)
+        lay.addWidget(self.find_btn)
         lay.addWidget(self.night_btn)
         lay.addWidget(self.black_btn)
         lay.addWidget(_button("fullscreen", "Full screen  (F11)", lambda: self.window().toggle_fullscreen()))
@@ -205,7 +223,7 @@ class ReaderView(QWidget):
         fl.addWidget(self.find_status)
         fl.addWidget(_button("up", "Previous  (Shift+Enter)", lambda: self.find(forward=False)))
         fl.addWidget(_button("down", "Next  (Enter)", lambda: self.find(forward=True)))
-        fl.addWidget(_button("close", "Close  (Esc)", self.hide_find))
+        fl.addWidget(_button("close", "Close  (Esc)", lambda: self.hide_find()))
 
         for w in (self.menu_btn, self.page_field, self.find_field):
             w.installEventFilter(self)
@@ -260,7 +278,6 @@ class ReaderView(QWidget):
         self._btn_effect.setOpacity(1.0 if visible or self.menu_btn.underMouse() else 0.45)
         self.bar.fade(visible)
         self.scroll_panel.fade(visible and self.canvas.verticalScrollBar().maximum() > 0)
-        self.toc_panel.fade(visible and self.toc_btn.isChecked() and self.toc.topLevelItemCount() > 0)
         self._place_find()
         if not visible and self.focusWidget() is self.page_field:
             self.canvas.setFocus()
@@ -269,17 +286,53 @@ class ReaderView(QWidget):
         self.set_ui_visible(not self.ui_visible)
 
     def _toc_toggled(self, on):
-        self.settings.setValue("show_toc", on)
-        if on and not self.ui_visible:
-            self.set_ui_visible(True)
+        self.toc_panel.fade(on and self.toc.topLevelItemCount() > 0)
+        self._update_watch()
+
+    def toggle_toc(self):
+        if self.toc.topLevelItemCount():
+            self.toc_btn.setChecked(not self.toc_btn.isChecked())
+
+    def close_toc(self):
+        if self.toc_btn.isChecked():
+            self.toc_btn.setChecked(False)
+
+    def copy_or_contents(self):
+        """Ctrl+C copies selected text; with nothing selected it opens/closes the contents."""
+        if self.canvas.has_selection():
+            self.canvas.copy_selection()
         else:
-            self.toc_panel.fade(on and self.ui_visible and self.toc.topLevelItemCount() > 0)
+            self.toggle_toc()
 
     def _toc_clicked(self, item, _col):
         page = item.data(0, Qt.UserRole)
         if page is not None and page >= 0:
             self.canvas.go_to_page(page, animate=False)
-            self.canvas.setFocus()
+        self.close_toc()
+        self.canvas.setFocus()
+
+    # ------------------------------------------------------------------ popups close when you click elsewhere
+
+    def _update_watch(self):
+        need = self.toc_btn.isChecked() or self._find_open
+        app = QApplication.instance()
+        if need and not self._watching:
+            app.installEventFilter(self._watcher)
+        elif not need and self._watching:
+            app.removeEventFilter(self._watcher)
+        self._watching = need
+
+    @staticmethod
+    def _inside(obj, *widgets):
+        return any(w is obj or w.isAncestorOf(obj) for w in widgets)
+
+    def _on_press_anywhere(self, obj):
+        if not self.isVisible():
+            return
+        if self.toc_btn.isChecked() and not self._inside(obj, self.toc_panel, self.toc_btn):
+            self.close_toc()
+        if self._find_open and not self._inside(obj, self.find_panel, self.find_btn):
+            self.hide_find(clear=False)       # the bar goes away; the highlighted matches stay until Esc
 
     def _fill_toc(self, toc):
         self.toc.clear()
@@ -341,6 +394,8 @@ class ReaderView(QWidget):
     # ------------------------------------------------------------------ find
 
     def show_find(self):
+        self._find_open = True
+        self._update_watch()
         self._place_find()
         self.find_panel.fade(True)
         sel = self.canvas.selected_text().strip()
@@ -349,16 +404,19 @@ class ReaderView(QWidget):
         self.find_field.setFocus()
         self.find_field.selectAll()
 
-    def hide_find(self):
+    def hide_find(self, clear=True):
+        self._find_open = False
+        self._update_watch()
         self.find_panel.fade(False)
-        self.canvas.clear_search()
+        if clear:
+            self.canvas.clear_search()
         self.canvas.setFocus()
 
     def find(self, forward=True):
         query = self.find_field.text().strip()
         if not query:
             return
-        if not self.find_panel.isVisible():
+        if not self._find_open:
             self.show_find()
         self.find_status.setText("Searching…")
         self._relayout_find()
@@ -397,19 +455,23 @@ class ReaderView(QWidget):
         add(["Ctrl+0", "W"], lambda: self.canvas.set_fit("width"))
         add(["Ctrl+1"], lambda: self.canvas.set_zoom(self.logicalDpiX() / 72))
         add(["Ctrl+2", "P"], lambda: self.canvas.set_fit("page"))
-        add(["Ctrl+T"], lambda: self.toc_btn.setChecked(not self.toc_btn.isChecked()))
+        add(["C"], self.toggle_toc)
         add(["Ctrl+I", "N"], lambda: self.set_night(not self.canvas.night))
         add(["Ctrl+B", "B"], lambda: self.set_black(not self.black))
-        add(["Ctrl+C"], self.canvas.copy_selection)
+        add(["Ctrl+C"], self.copy_or_contents)
         add(["Ctrl+A"], self.canvas.select_page)
         add(["Ctrl+Home"], lambda: self.canvas.scroll_to(0))
         add(["Ctrl+End"], lambda: self.canvas.scroll_to(self.canvas.verticalScrollBar().maximum()))
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
-            # peel back one layer at a time: find bar → selection → controls → library
-            if self.find_panel.isVisible():
+            # peel back one layer at a time: find bar → contents → search highlights → selection → controls → library
+            if self._find_open:
                 self.hide_find()
+            elif self.toc_btn.isChecked():
+                self.close_toc()
+            elif self.canvas.has_search():
+                self.canvas.clear_search()
             elif self.canvas.has_selection():
                 self.canvas.clear_selection()
             elif self.ui_visible:
@@ -448,7 +510,7 @@ class ReaderView(QWidget):
         self.page_total.setText(f"/ {self.canvas.page_count}")
         self._restore_state()
         self._on_page(self.canvas.current_page())
-        self.toc_btn.setChecked(self.settings.value("show_toc", True, type=bool) and self.toc_btn.isEnabled())
+        self.close_toc()
         self.hide_find()
         self.set_ui_visible(False)
         self.canvas.setFocus()
@@ -457,6 +519,8 @@ class ReaderView(QWidget):
     def close_document(self):
         self.save_state()
         self.canvas.close()
+        self.close_toc()
+        self.hide_find()
         self.toc.clear()
         self.find_panel.hide()
         self.path = None

@@ -16,10 +16,10 @@ READER = [
     ("Find  ·  next  ·  previous", "Ctrl+F  ·  F3 / Enter  ·  Shift+F3"),
     ("Zoom in / out", "Ctrl + / Ctrl −  ·  Ctrl+Wheel"),
     ("Fit width  ·  fit page  ·  100%", "Ctrl+0  ·  Ctrl+2  ·  Ctrl+1"),
-    ("Contents", "Ctrl+T"),
+    ("Contents (click anywhere to close)", "C  ·  Ctrl+C with nothing selected"),
     ("Night pages", "Ctrl+I  ·  N"),
     ("Black background", "Ctrl+B  ·  B"),
-    ("Copy selection  ·  select page", "Ctrl+C  ·  Ctrl+A"),
+    ("Copy selected text  ·  select page", "Ctrl+C  ·  Ctrl+A"),
     ("Select word / line", "Double / triple click"),
 ]
 
