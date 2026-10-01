@@ -38,6 +38,7 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(icons.app_icon())
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.resize(1280, 860)
+        self.setMinimumSize(760, 480)
         geometry = self.settings.value("geometry")
         if geometry is not None:
             self.restoreGeometry(geometry)

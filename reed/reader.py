@@ -1,29 +1,392 @@
-"""Distraction-free reader: just the pages."""
+"""Distraction-free reader: just the pages, with all controls folded behind one small button."""
 import hashlib
 import os
 
 import pymupdf
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QInputDialog, QLineEdit, QWidget
+from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QSize, Qt, Signal
+from PySide6.QtGui import QAction, QIntValidator, QKeySequence
+from PySide6.QtWidgets import (QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                               QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from reed import icons, theme
 from reed.pdfcanvas import PdfCanvas
+
+PAD = 12          # distance of floating panels from the window edge
+BAR_H = 50
 
 
 def doc_key(path: str) -> str:
     return hashlib.sha1(os.path.abspath(path).encode()).hexdigest()[:16]
 
 
+def reading_progress(settings, path: str):
+    key = f"docs/{doc_key(path)}"
+    pages = int(settings.value(f"{key}/pages", 0) or 0)
+    if pages <= 0:
+        return None
+    page = int(settings.value(f"{key}/page", 0)) + float(settings.value(f"{key}/frac", 0.0))
+    return max((page + 1) / pages, 0.02) if pages > 1 else 1.0
+
+
+def _button(name, tip, slot=None, checkable=False, color=None):
+    b = QToolButton()
+    b.setIcon(icons.icon(name, color or "#e6e8f0"))
+    b.setIconSize(QSize(19, 19))
+    b.setToolTip(tip)
+    b.setCheckable(checkable)
+    b.setCursor(Qt.PointingHandCursor)
+    b.setFocusPolicy(Qt.NoFocus)
+    if slot:
+        (b.toggled if checkable else b.clicked).connect(slot)
+    return b
+
+
+def _separator():
+    s = QFrame()
+    s.setFixedSize(1, 22)
+    s.setStyleSheet(f"background: {theme.BORDER};")
+    return s
+
+
+class Panel(QFrame):
+    """Rounded translucent floating panel that fades in and out."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("overlayPanel")
+        self._effect = QGraphicsOpacityEffect(self)
+        self._effect.setOpacity(1.0)
+        self.setGraphicsEffect(self._effect)
+        self._anim = QPropertyAnimation(self._effect, b"opacity", self)
+        self._anim.setDuration(160)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.finished.connect(self._done)
+        self._target = True
+        self.hide()
+
+    def fade(self, show: bool):
+        if show == self._target and (self.isVisible() == show):
+            return
+        self._target = show
+        self._anim.stop()
+        if show:
+            self.show()
+            self.raise_()
+        self._anim.setStartValue(self._effect.opacity() if self.isVisible() else 0.0)
+        self._anim.setEndValue(1.0 if show else 0.0)
+        self._anim.start()
+
+    def _done(self):
+        if not self._target:
+            self.hide()
+
+
 class ReaderView(QWidget):
     backRequested = Signal()
+    helpRequested = Signal()
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
         self.path = None
+        self.ui_visible = False
+
         self.canvas = PdfCanvas(self)
+        self.canvas.pageChanged.connect(self._on_page)
+        self.canvas.zoomChanged.connect(self._on_zoom)
+        self.canvas.set_night(settings.value("night", False, type=bool))
+
+        # --- the only thing visible while reading
+        self.menu_btn = QToolButton(self, objectName="menuButton")
+        self.menu_btn.setIcon(icons.icon("menu", "#c9cdd8"))
+        self.menu_btn.setIconSize(QSize(18, 18))
+        self.menu_btn.setFixedSize(38, 38)
+        self.menu_btn.setCheckable(True)
+        self.menu_btn.setCursor(Qt.PointingHandCursor)
+        self.menu_btn.setFocusPolicy(Qt.NoFocus)
+        self.menu_btn.setToolTip("Show controls  (Ctrl+M)")
+        self.menu_btn.toggled.connect(self.set_ui_visible)
+        self._btn_effect = QGraphicsOpacityEffect(self.menu_btn)
+        self._btn_effect.setOpacity(0.45)
+        self.menu_btn.setGraphicsEffect(self._btn_effect)
+
+        # --- top toolbar
+        self.bar = Panel(self)
+        self.title = QLabel(objectName="docTitle")
+        self.page_field = QLineEdit(objectName="pageField", alignment=Qt.AlignCenter)
+        self.page_field.setFixedWidth(52)
+        self.page_field.setValidator(QIntValidator(1, 1_000_000))
+        self.page_field.returnPressed.connect(self._page_entered)
+        self.page_total = QLabel(objectName="dim")
+        self.zoom_label = QToolButton()
+        self.zoom_label.setToolTip("Fit width  (Ctrl+0)")
+        self.zoom_label.setFocusPolicy(Qt.NoFocus)
+        self.zoom_label.setCursor(Qt.PointingHandCursor)
+        self.zoom_label.setFixedWidth(58)
+        self.zoom_label.clicked.connect(lambda: self.canvas.set_fit("width"))
+        self.fit_w_btn = _button("fit-width", "Fit width  (Ctrl+0)", lambda: self.canvas.set_fit("width"))
+        self.fit_p_btn = _button("fit-page", "Fit page  (Ctrl+2)", lambda: self.canvas.set_fit("page"))
+        for b in (self.fit_w_btn, self.fit_p_btn):
+            b.setCheckable(True)     # shows the active mode; clicking always applies it
+            b.clicked.connect(lambda _=False: self._on_zoom(self.canvas.zoom))
+        self.toc_btn = _button("toc", "Contents  (Ctrl+T)", self._toc_toggled, checkable=True)
+        self.night_btn = _button("moon", "Night pages  (Ctrl+I)", self.set_night, checkable=True)
+        self.night_btn.setChecked(self.canvas.night)
+
+        lay = QHBoxLayout(self.bar)
+        lay.setContentsMargins(8, 6, 8, 6)
+        lay.setSpacing(2)
+        lay.addWidget(_button("back", "Back to library  (Esc / mouse back)", self.backRequested.emit))
+        lay.addWidget(self.title, 1)
+        lay.addWidget(self.page_field)
+        lay.addWidget(self.page_total)
+        lay.addSpacing(8)
+        lay.addWidget(_separator())
+        lay.addWidget(_button("zoom-out", "Zoom out  (Ctrl+−)", lambda: self.canvas.zoom_by(1 / 1.15)))
+        lay.addWidget(self.zoom_label)
+        lay.addWidget(_button("zoom-in", "Zoom in  (Ctrl++)", lambda: self.canvas.zoom_by(1.15)))
+        lay.addWidget(self.fit_w_btn)
+        lay.addWidget(self.fit_p_btn)
+        lay.addWidget(_separator())
+        lay.addWidget(self.toc_btn)
+        lay.addWidget(_button("search", "Find  (Ctrl+F)", self.show_find))
+        lay.addWidget(self.night_btn)
+        lay.addWidget(_button("fullscreen", "Full screen  (F11)", lambda: self.window().toggle_fullscreen()))
+        lay.addWidget(_button("help", "Keyboard shortcuts  (F1)", self.helpRequested.emit))
+
+        # --- table of contents
+        self.toc_panel = Panel(self)
+        self.toc = QTreeWidget()
+        self.toc.setHeaderHidden(True)
+        self.toc.setIndentation(14)
+        self.toc.setFocusPolicy(Qt.NoFocus)
+        self.toc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.toc.itemClicked.connect(self._toc_clicked)
+        tl = QVBoxLayout(self.toc_panel)
+        tl.setContentsMargins(8, 10, 4, 8)
+        heading = QLabel("Contents", objectName="dim")
+        heading.setContentsMargins(6, 0, 0, 4)
+        tl.addWidget(heading)
+        tl.addWidget(self.toc)
+
+        # --- overlay scrollbar, mirrors the canvas
+        self.scroll_panel = Panel(self)
+        self.scroll_panel.setStyleSheet("QFrame#overlayPanel { background: transparent; border: none; }")
+        self.scrollbar = QScrollBar(Qt.Vertical, self.scroll_panel)
+        self.scrollbar.setCursor(Qt.PointingHandCursor)
+        sl = QVBoxLayout(self.scroll_panel)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.addWidget(self.scrollbar)
+        vsb = self.canvas.verticalScrollBar()
+        vsb.rangeChanged.connect(self.scrollbar.setRange)
+        vsb.valueChanged.connect(self.scrollbar.setValue)
+        self.scrollbar.valueChanged.connect(vsb.setValue)
+        self.scrollbar.rangeChanged.connect(lambda *_: self.scrollbar.setPageStep(vsb.pageStep()))
+
+        # --- find bar (independent of the menu so search never forces the toolbar open)
+        self.find_panel = Panel(self)
+        self.find_field = QLineEdit(placeholderText="Find in document")
+        self.find_field.setFixedWidth(220)
+        self.find_field.returnPressed.connect(lambda: self.find(forward=True))
+        self.find_field.textChanged.connect(lambda _: self.find_status.setText(""))
+        self.find_status = QLabel(objectName="dim")
+        fl = QHBoxLayout(self.find_panel)
+        fl.setContentsMargins(8, 6, 6, 6)
+        fl.setSpacing(2)
+        fl.addWidget(self.find_field)
+        fl.addWidget(self.find_status)
+        fl.addWidget(_button("up", "Previous  (Shift+Enter)", lambda: self.find(forward=False)))
+        fl.addWidget(_button("down", "Next  (Enter)", lambda: self.find(forward=True)))
+        fl.addWidget(_button("close", "Close  (Esc)", self.hide_find))
+
+        for w in (self.menu_btn, self.page_field, self.find_field):
+            w.installEventFilter(self)
+        self._make_shortcuts()
+
+    # ------------------------------------------------------------------ layout
 
     def resizeEvent(self, event):
+        w, h = self.width(), self.height()
         self.canvas.setGeometry(self.rect())
+        self.menu_btn.move(PAD + 2, PAD + 6)
+        left = PAD + 2 + 38 + 10
+        self.bar.setGeometry(left, PAD, max(w - left - PAD, 200), BAR_H)
+        below = PAD + BAR_H + 10
+        self.toc_panel.setGeometry(PAD, below, min(320, w // 3), max(h - below - PAD, 100))
+        self.scroll_panel.setGeometry(w - 16, below, 12, max(h - below - PAD, 100))
+        self._place_find()
+
+    def _place_find(self):
+        self.find_panel.adjustSize()
+        y = PAD + BAR_H + 10 if self.ui_visible else PAD
+        self.find_panel.move(self.width() - self.find_panel.width() - PAD - (16 if self.ui_visible else 0), y)
+
+    def eventFilter(self, obj, event):
+        if obj is self.menu_btn:
+            if event.type() == QEvent.Enter:
+                self._btn_effect.setOpacity(1.0)
+            elif event.type() == QEvent.Leave:
+                self._btn_effect.setOpacity(1.0 if self.ui_visible else 0.45)
+        elif event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape and obj in (self.page_field,
+                                                                                            self.find_field):
+            if obj is self.find_field:
+                self.hide_find()
+            else:
+                self._on_page(self.canvas.current_page())
+                self.canvas.setFocus()
+            return True
+        elif obj is self.find_field and event.type() == QEvent.KeyPress and \
+                event.key() in (Qt.Key_Return, Qt.Key_Enter) and event.modifiers() & Qt.ShiftModifier:
+            self.find(forward=False)
+            return True
+        return super().eventFilter(obj, event)
+
+    # ------------------------------------------------------------------ overlay UI
+
+    def set_ui_visible(self, visible: bool):
+        self.ui_visible = visible
+        if self.menu_btn.isChecked() != visible:
+            self.menu_btn.setChecked(visible)
+            return          # toggled signal re-enters
+        self.menu_btn.setToolTip(("Hide" if visible else "Show") + " controls  (Ctrl+M)")
+        self._btn_effect.setOpacity(1.0 if visible or self.menu_btn.underMouse() else 0.45)
+        self.bar.fade(visible)
+        self.scroll_panel.fade(visible and self.canvas.verticalScrollBar().maximum() > 0)
+        self.toc_panel.fade(visible and self.toc_btn.isChecked() and self.toc.topLevelItemCount() > 0)
+        self._place_find()
+        if not visible and self.focusWidget() is self.page_field:
+            self.canvas.setFocus()
+
+    def toggle_ui(self):
+        self.set_ui_visible(not self.ui_visible)
+
+    def _toc_toggled(self, on):
+        self.settings.setValue("show_toc", on)
+        if on and not self.ui_visible:
+            self.set_ui_visible(True)
+        else:
+            self.toc_panel.fade(on and self.ui_visible and self.toc.topLevelItemCount() > 0)
+
+    def _toc_clicked(self, item, _col):
+        page = item.data(0, Qt.UserRole)
+        if page is not None and page >= 0:
+            self.canvas.go_to_page(page, animate=False)
+            self.canvas.setFocus()
+
+    def _fill_toc(self, doc):
+        self.toc.clear()
+        stack = [(0, self.toc.invisibleRootItem())]
+        for level, title, page, *_ in doc.get_toc(simple=False):
+            while stack and stack[-1][0] >= level:
+                stack.pop()
+            parent = stack[-1][1] if stack else self.toc.invisibleRootItem()
+            item = QTreeWidgetItem(parent, [title.strip() or "—"])
+            item.setData(0, Qt.UserRole, page - 1)
+            item.setToolTip(0, f"{title}  —  page {page}")
+            stack.append((level, item))
+        self.toc.expandToDepth(0)
+        self.toc_btn.setEnabled(self.toc.topLevelItemCount() > 0)
+
+    def set_night(self, on: bool):
+        if self.night_btn.isChecked() != on:
+            self.night_btn.setChecked(on)
+            return
+        self.canvas.set_night(on)
+        self.settings.setValue("night", on)
+
+    def _on_page(self, page):
+        if self.focusWidget() is not self.page_field:
+            self.page_field.setText(str(page + 1))
+
+    def _on_zoom(self, zoom):
+        self.zoom_label.setText(f"{round(zoom * 100)}%")
+        self.fit_w_btn.setChecked(self.canvas.fit_mode == "width")
+        self.fit_p_btn.setChecked(self.canvas.fit_mode == "page")
+        if self.ui_visible:
+            self.scroll_panel.fade(self.canvas.verticalScrollBar().maximum() > 0)
+
+    def _page_entered(self):
+        text = self.page_field.text()
+        if text:
+            self.canvas.go_to_page(int(text) - 1)
+        self.canvas.setFocus()
+
+    def go_to_page_prompt(self):
+        if not self.ui_visible:
+            self.set_ui_visible(True)
+        self.page_field.setFocus()
+        self.page_field.selectAll()
+
+    # ------------------------------------------------------------------ find
+
+    def show_find(self):
+        self._place_find()
+        self.find_panel.fade(True)
+        sel = self.canvas.selected_text().strip()
+        if sel and "\n" not in sel and len(sel) < 80:
+            self.find_field.setText(sel)
+        self.find_field.setFocus()
+        self.find_field.selectAll()
+
+    def hide_find(self):
+        self.find_panel.fade(False)
+        self.canvas.clear_search()
+        self.canvas.setFocus()
+
+    def find(self, forward=True):
+        query = self.find_field.text().strip()
+        if not query:
+            return
+        if not self.find_panel.isVisible():
+            self.show_find()
+        found = self.canvas.find(query, forward)
+        self.find_status.setText("" if found else "No matches")
+        self.find_panel.adjustSize()
+        self._place_find()
+
+    # ------------------------------------------------------------------ shortcuts
+
+    def _make_shortcuts(self):
+        def add(keys, slot):
+            a = QAction(self)
+            a.setShortcuts([QKeySequence(k) for k in keys])
+            a.setShortcutContext(Qt.WidgetWithChildrenShortcut)
+            a.triggered.connect(slot)
+            self.addAction(a)
+
+        add(["Ctrl+M", "M"], self.toggle_ui)
+        add(["Backspace", "Alt+Left", "Ctrl+W"], self.backRequested.emit)
+        add(["Ctrl+F", "/"], self.show_find)
+        add(["F3"], lambda: self.find(True))
+        add(["Shift+F3"], lambda: self.find(False))
+        add(["Ctrl+G"], self.go_to_page_prompt)
+        add(["Ctrl+=", "Ctrl++", "+"], lambda: self.canvas.zoom_by(1.15))
+        add(["Ctrl+-", "-"], lambda: self.canvas.zoom_by(1 / 1.15))
+        add(["Ctrl+0", "W"], lambda: self.canvas.set_fit("width"))
+        add(["Ctrl+1"], lambda: self.canvas.set_zoom(self.logicalDpiX() / 72))
+        add(["Ctrl+2", "P"], lambda: self.canvas.set_fit("page"))
+        add(["Ctrl+T"], lambda: self.toc_btn.setChecked(not self.toc_btn.isChecked()))
+        add(["Ctrl+I", "N"], lambda: self.set_night(not self.canvas.night))
+        add(["Ctrl+C"], self.canvas.copy_selection)
+        add(["Ctrl+A"], self.canvas.select_page)
+        add(["Ctrl+Home"], lambda: self.canvas.scroll_to(0))
+        add(["Ctrl+End"], lambda: self.canvas.scroll_to(self.canvas.verticalScrollBar().maximum()))
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            # peel back one layer at a time: find bar → selection → controls → library
+            if self.find_panel.isVisible():
+                self.hide_find()
+            elif self.canvas.has_selection():
+                self.canvas.clear_selection()
+            elif self.ui_visible:
+                self.set_ui_visible(False)
+            else:
+                self.backRequested.emit()
+            return
+        super().keyPressEvent(event)
+
+    # ------------------------------------------------------------------ document
 
     def open(self, path: str) -> bool:
         try:
@@ -40,14 +403,23 @@ class ReaderView(QWidget):
             doc.authenticate(pw)
         self.save_state()
         self.path = path
+        self._fill_toc(doc)
+        self.title.setText((doc.metadata or {}).get("title") or os.path.basename(path)[:-4])
         self.canvas.open(doc)
+        self.page_total.setText(f"/ {self.canvas.page_count}")
         self._restore_state()
+        self._on_page(self.canvas.current_page())
+        self.toc_btn.setChecked(self.settings.value("show_toc", True, type=bool) and self.toc_btn.isEnabled())
+        self.hide_find()
+        self.set_ui_visible(False)
         self.canvas.setFocus()
         return True
 
     def close_document(self):
         self.save_state()
         self.canvas.close()
+        self.toc.clear()
+        self.find_panel.hide()
         self.path = None
 
     def save_state(self):
@@ -70,12 +442,3 @@ class ReaderView(QWidget):
             self.canvas.set_zoom(float(self.settings.value(f"{key}/zoom", 1.0)))
         self.canvas.set_position(int(self.settings.value(f"{key}/page", 0)),
                                  float(self.settings.value(f"{key}/frac", 0.0)))
-
-
-def reading_progress(settings, path: str):
-    key = f"docs/{doc_key(path)}"
-    pages = int(settings.value(f"{key}/pages", 0) or 0)
-    if pages <= 0:
-        return None
-    page = int(settings.value(f"{key}/page", 0)) + float(settings.value(f"{key}/frac", 0.0))
-    return max((page + 1) / pages, 0.02) if pages > 1 else 1.0
