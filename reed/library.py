@@ -801,7 +801,7 @@ class LibraryView(QWidget):
         lay.addWidget(QLabel("Window transparency", objectName="dim"))
         slider = QSlider(Qt.Horizontal)
         slider.setRange(0, 60)
-        slider.setValue(round((1 - float(self.settings.value("opacity", 0.82))) * 100))
+        slider.setValue(round((1 - float(self.settings.value("opacity", theme.default_opacity()))) * 100))
         slider.setMinimumWidth(200)
         slider.valueChanged.connect(lambda v: self.opacityChanged.emit(1 - v / 100))
         lay.addWidget(slider)

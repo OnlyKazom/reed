@@ -7,7 +7,7 @@ from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter
 from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QMainWindow, QMessageBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
-from reed import icons, theme
+from reed import blur, icons, theme
 from reed.help import HelpOverlay
 from reed.library import LibraryView
 from reed.reader import ReaderView, reading_progress
@@ -44,7 +44,7 @@ class MainWindow(QMainWindow):
         if geometry is not None:
             self.restoreGeometry(geometry)
 
-        self.backdrop = Backdrop(float(self.settings.value("opacity", 0.82)))
+        self.backdrop = Backdrop(float(self.settings.value("opacity", theme.default_opacity())))
         self.setCentralWidget(self.backdrop)
         layout = QVBoxLayout(self.backdrop)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -153,6 +153,10 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         if self.help.isVisible():
             self.help.setGeometry(self.backdrop.rect())
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        blur.enable(self.windowHandle())
 
     def closeEvent(self, event):
         self.reader.save_state()

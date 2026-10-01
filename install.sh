@@ -1,11 +1,24 @@
 #!/usr/bin/env bash
-# Set up the virtualenv (if needed) and add reed to the application launcher.
+# Set up reed's Python environment and add reed to the application launcher.
 set -e
 DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-if [ ! -x "$DIR/.venv/bin/python" ]; then
-    python3 -m venv "$DIR/.venv"
-    "$DIR/.venv/bin/pip" install -q -r "$DIR/requirements.txt"
+VENV="$DIR/.venv"
+
+# System PySide6 = same Qt as KDE Plasma, which is what makes window blur possible.
+if ! /usr/bin/python3 -c "import PySide6" 2>/dev/null; then
+    echo "Installing the system PySide6 package (needs your password)…"
+    sudo pacman -S --needed pyside6
 fi
+
+# (Re)build the venv on top of the system packages if it's missing or still has pip's own Qt.
+if [ ! -x "$VENV/bin/python" ] || \
+   ! "$VENV/bin/python" -c "import PySide6, sys; sys.exit(0 if PySide6.__file__.startswith('/usr/') else 1)" 2>/dev/null; then
+    echo "Setting up the Python environment…"
+    rm -rf "$VENV"
+    /usr/bin/python3 -m venv --system-site-packages "$VENV"
+    "$VENV/bin/pip" install -q -r "$DIR/requirements.txt"
+fi
+
 APPS="$HOME/.local/share/applications"
 ICONS="$HOME/.local/share/icons/hicolor/scalable/apps"
 mkdir -p "$APPS" "$ICONS" "$HOME/.local/bin"
@@ -25,4 +38,5 @@ MimeType=application/pdf;
 StartupWMClass=reed
 DESKTOP
 update-desktop-database "$APPS" 2>/dev/null || true
-echo "Installed. Find 'reed' in your app launcher, or run: reed [file.pdf]"
+kbuildsycoca6 >/dev/null 2>&1 || true
+echo "Installed. Find 'reed' in KRunner / the app launcher, or run: reed [file.pdf]"

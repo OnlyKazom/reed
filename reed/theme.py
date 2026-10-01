@@ -13,6 +13,12 @@ PRESSED = "rgba(255, 255, 255, 0.14)"
 BORDER = "rgba(255, 255, 255, 0.09)"
 
 
+def default_opacity() -> float:
+    """Backdrop opacity: lighter when KWin blurs what's behind, so the frost shows."""
+    from reed import blur
+    return 0.68 if blur.available() else 0.82
+
+
 def accent_rgba(alpha: float) -> str:
     return f"rgba({ACCENT.red()}, {ACCENT.green()}, {ACCENT.blue()}, {alpha})"
 

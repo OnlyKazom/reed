@@ -1,2 +1,4 @@
-PySide6>=6.6
+# PySide6 comes from the system package (Arch: `pyside6`) so reed shares KDE's Qt
+# and can ask KWin for background blur. install.sh sets this up.
+# (A pip-installed PySide6 also works, just without the blur.)
 PyMuPDF>=1.24
