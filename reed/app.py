@@ -2,7 +2,7 @@
 import os
 import sys
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QSettings, Qt
+from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter
 from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QMainWindow, QMessageBox, QStackedWidget,
                                QVBoxLayout, QWidget)
@@ -156,7 +156,12 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
-        blur.enable(self.windowHandle())
+        self._request_blur(attempts=10)
+
+    def _request_blur(self, attempts):
+        # Qt creates the Wayland surface lazily, so retry briefly until it exists
+        if not blur.enable(self.windowHandle()) and attempts > 1 and blur.available():
+            QTimer.singleShot(50, lambda: self._request_blur(attempts - 1))
 
     def closeEvent(self, event):
         self.reader.save_state()

@@ -1,48 +1,223 @@
-"""Ask KWin (KDE Plasma) to blur whatever is behind the window.
+"""Ask the compositor (KWin) to blur whatever is behind the window.
 
-Uses KWindowEffects from the system's KF6 KWindowSystem library. That library is
-built against the system Qt, so this only works when PySide6 also uses the system
-Qt (Arch package `pyside6`); with the pip wheel's bundled Qt we'd load two Qt
-copies into one process, so we skip it and fall back to plain transparency.
+Two routes, tried in order:
+
+1. `ext_background_effect_v1` — the standard Wayland blur protocol that current
+   KWin offers. Qt has no API for it, so we speak it directly through
+   libwayland-client with ctypes, using the wl_surface Qt created for the window.
+2. KWindowEffects (KF6 KWindowSystem) — for older Plasma that still uses the
+   KDE-specific `org_kde_kwin_blur` protocol.
+
+Both need PySide6 to use the *system* Qt (Arch package `pyside6`): we call into
+system Qt/KF6 libraries, and with pip's bundled Qt that would load two Qt copies
+into one process. Anything unavailable just means no blur — the window stays
+plainly translucent.
 """
 import ctypes
+from ctypes import POINTER, Structure, c_char, c_char_p, c_int, c_int32, c_uint32, c_void_p
 
-from PySide6.QtCore import QLibraryInfo
-from PySide6.QtGui import QRegion, QWindow
-
-_SYMBOL = "_ZN14KWindowEffects16enableBlurBehindEP7QWindowbRK7QRegion"   # enableBlurBehind(QWindow*, bool, const QRegion&)
-_fn = None
+from PySide6.QtCore import QByteArray, QLibraryInfo
+from PySide6.QtGui import QGuiApplication, QRegion, QWindow
 
 
 def _uses_system_qt() -> bool:
     return QLibraryInfo.path(QLibraryInfo.LibrariesPath).startswith("/usr/lib")
 
 
+# ---------------------------------------------------------------------- Qt's Wayland handles
+
+class _QtWayland:
+    """wl_display / wl_surface pointers from Qt's private Wayland native interface."""
+
+    def __init__(self):
+        import shiboken6
+        self._ptr = lambda obj: shiboken6.getCppPointer(obj)[0]
+        gui = ctypes.CDLL("libQt6Gui.so.6")
+        wl = ctypes.CDLL("libQt6WaylandClient.so.6")
+        get_native = gui._ZN15QGuiApplication23platformNativeInterfaceEv
+        get_native.restype = c_void_p
+        self.native = get_native()
+        self._for_integration = wl._ZN15QtWaylandClient23QWaylandNativeInterface28nativeResourceForIntegrationERK10QByteArray
+        self._for_integration.argtypes = [c_void_p, c_void_p]
+        self._for_integration.restype = c_void_p
+        self._for_window = wl._ZN15QtWaylandClient23QWaylandNativeInterface23nativeResourceForWindowERK10QByteArrayP7QWindow
+        self._for_window.argtypes = [c_void_p, c_void_p, c_void_p]
+        self._for_window.restype = c_void_p
+
+    def display(self):
+        key = QByteArray(b"wl_display")
+        return self._for_integration(self.native, self._ptr(key))
+
+    def surface(self, window: QWindow):
+        key = QByteArray(b"surface")
+        return self._for_window(self.native, self._ptr(key), self._ptr(window))
+
+
+# ---------------------------------------------------------------------- libwayland-client glue
+
+class _Message(Structure):
+    _fields_ = [("name", c_char_p), ("signature", c_char_p), ("types", POINTER(c_void_p))]
+
+
+class _Interface(Structure):
+    _fields_ = [("name", c_char_p), ("version", c_int),
+                ("method_count", c_int), ("methods", POINTER(_Message)),
+                ("event_count", c_int), ("events", POINTER(_Message))]
+
+
+_GlobalFn = ctypes.CFUNCTYPE(None, c_void_p, c_void_p, c_uint32, c_char_p, c_uint32)
+_RemoveFn = ctypes.CFUNCTYPE(None, c_void_p, c_void_p, c_uint32)
+
+
+class _RegistryListener(Structure):
+    _fields_ = [("global_", _GlobalFn), ("global_remove", _RemoveFn)]
+
+
+WL_MARSHAL_FLAG_DESTROY = 1
+
+
+class _BackgroundEffect:
+    """Client side of ext_background_effect_v1 on a private event queue."""
+
+    def __init__(self, qt: _QtWayland):
+        self.qt = qt
+        lib = self.lib = ctypes.CDLL("libwayland-client.so.0")
+        for name, res, args in (
+                ("wl_display_create_queue", c_void_p, [c_void_p]),
+                ("wl_display_roundtrip_queue", c_int, [c_void_p, c_void_p]),
+                ("wl_display_flush", c_int, [c_void_p]),
+                ("wl_proxy_create_wrapper", c_void_p, [c_void_p]),
+                ("wl_proxy_wrapper_destroy", None, [c_void_p]),
+                ("wl_proxy_set_queue", None, [c_void_p, c_void_p]),
+                ("wl_proxy_get_version", c_uint32, [c_void_p]),
+                ("wl_proxy_add_listener", c_int, [c_void_p, c_void_p, c_void_p])):
+            fn = getattr(lib, name)
+            fn.restype, fn.argtypes = res, args
+        self.marshal = lib.wl_proxy_marshal_flags       # variadic: arguments passed with explicit ctypes types
+        self.marshal.restype = c_void_p
+
+        addr = lambda sym: ctypes.addressof(c_char.in_dll(lib, sym))
+        self.registry_iface = addr("wl_registry_interface")
+        self.compositor_iface = addr("wl_compositor_interface")
+        self.region_iface = addr("wl_region_interface")
+        surface_iface = addr("wl_surface_interface")
+
+        # interface tables generated by hand from ext-background-effect-v1.xml
+        self._keep = []
+        types = lambda *ptrs: self._hold((c_void_p * max(len(ptrs), 1))(*ptrs))
+        self.effect_iface = _Interface(b"ext_background_effect_surface_v1", 1, 2, self._hold((_Message * 2)(
+            _Message(b"destroy", b"", types()),
+            _Message(b"set_blur_region", b"?o", types(self.region_iface)))), 0, None)
+        self.manager_iface = _Interface(b"ext_background_effect_manager_v1", 1, 2, self._hold((_Message * 2)(
+            _Message(b"destroy", b"", types()),
+            _Message(b"get_background_effect", b"no", types(ctypes.addressof(self.effect_iface), surface_iface)))),
+            1, self._hold((_Message * 1)(_Message(b"capabilities", b"u", types(None)))))
+
+        # our own registry on a private queue, so we never dispatch Qt's events
+        self.display = qt.display()
+        if not self.display:
+            raise RuntimeError("no wl_display")
+        self.queue = lib.wl_display_create_queue(self.display)
+        wrapper = lib.wl_proxy_create_wrapper(self.display)
+        lib.wl_proxy_set_queue(wrapper, self.queue)
+        registry = self.marshal(c_void_p(wrapper), c_uint32(1), c_void_p(self.registry_iface),
+                                c_uint32(lib.wl_proxy_get_version(wrapper)), c_uint32(0), c_void_p(None))
+        lib.wl_proxy_wrapper_destroy(wrapper)
+
+        self.globals = {}
+
+        def on_global(_data, _registry, name, interface, version):
+            self.globals[interface.decode()] = (name, version)
+
+        self.listener = _RegistryListener(_GlobalFn(on_global), _RemoveFn(lambda *a: None))
+        lib.wl_proxy_add_listener(registry, ctypes.addressof(self.listener), None)
+        lib.wl_display_roundtrip_queue(self.display, self.queue)
+
+        if "ext_background_effect_manager_v1" not in self.globals or "wl_compositor" not in self.globals:
+            raise RuntimeError("compositor has no ext_background_effect_v1")
+        self.manager = self._bind(registry, "ext_background_effect_manager_v1", ctypes.addressof(self.manager_iface), 1)
+        self.compositor = self._bind(registry, "wl_compositor", self.compositor_iface, 1)
+        self.effects = {}
+
+    def _hold(self, obj):
+        self._keep.append(obj)
+        return obj
+
+    def _bind(self, registry, interface, iface_ptr, version):
+        name, _ = self.globals[interface]
+        return self.marshal(c_void_p(registry), c_uint32(0), c_void_p(iface_ptr), c_uint32(version), c_uint32(0),
+                            c_uint32(name), c_char_p(interface.encode()), c_uint32(version), c_void_p(None))
+
+    def enable(self, window: QWindow) -> bool:
+        surface = self.qt.surface(window)
+        if not surface:
+            return False
+        effect = self.effects.get(surface)
+        if effect is None:
+            effect = self.effects[surface] = self.marshal(
+                c_void_p(self.manager), c_uint32(1), c_void_p(ctypes.addressof(self.effect_iface)), c_uint32(1),
+                c_uint32(0), c_void_p(None), c_void_p(surface))
+        # blur the whole surface: a region far bigger than any window, clipped by the compositor
+        region = self.marshal(c_void_p(self.compositor), c_uint32(1), c_void_p(self.region_iface), c_uint32(1),
+                              c_uint32(0), c_void_p(None))
+        self.marshal(c_void_p(region), c_uint32(1), None, c_uint32(1), c_uint32(0),
+                     c_int32(0), c_int32(0), c_int32(1 << 20), c_int32(1 << 20))       # wl_region.add
+        self.marshal(c_void_p(effect), c_uint32(1), None, c_uint32(1), c_uint32(0), c_void_p(region))
+        self.marshal(c_void_p(region), c_uint32(0), None, c_uint32(1), c_uint32(WL_MARSHAL_FLAG_DESTROY))
+        self.lib.wl_display_flush(self.display)
+        window.requestUpdate()       # state is applied on the surface's next commit
+        return True
+
+
+# ---------------------------------------------------------------------- KWindowEffects fallback
+
+class _KWindowEffects:
+    _SYMBOL = "_ZN14KWindowEffects16enableBlurBehindEP7QWindowbRK7QRegion"
+
+    def __init__(self):
+        import shiboken6
+        self._ptr = lambda obj: shiboken6.getCppPointer(obj)[0]
+        self.fn = getattr(ctypes.CDLL("libKF6WindowSystem.so.6"), self._SYMBOL)
+        self.fn.argtypes = [c_void_p, ctypes.c_bool, c_void_p]
+        self.fn.restype = None
+
+    def enable(self, window: QWindow) -> bool:
+        self.fn(self._ptr(window), True, self._ptr(QRegion()))
+        return True
+
+
+# ---------------------------------------------------------------------- public API
+
+_backend = None
+
+
 def _load():
-    global _fn
-    if _fn is None:
-        _fn = False
-        if _uses_system_qt():
+    global _backend
+    if _backend is None:
+        _backend = False
+        platform = QGuiApplication.platformName()
+        if not _uses_system_qt() or platform not in ("wayland", "xcb"):
+            return _backend
+        if platform == "wayland":
             try:
-                fn = getattr(ctypes.CDLL("libKF6WindowSystem.so.6"), _SYMBOL)
-                fn.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_void_p]
-                fn.restype = None
-                _fn = fn
-            except (OSError, AttributeError):
+                _backend = _BackgroundEffect(_QtWayland())
+                return _backend
+            except (OSError, AttributeError, RuntimeError):
                 pass
-    return _fn
+        try:
+            _backend = _KWindowEffects()
+        except (OSError, AttributeError):
+            pass
+    return _backend
 
 
 def available() -> bool:
     return bool(_load())
 
 
-def enable(window: QWindow, region: QRegion = None) -> bool:
-    """Blur behind `window` (whole window if no region). Returns True if requested."""
-    fn = _load()
-    if not fn or window is None:
+def enable(window: QWindow) -> bool:
+    """Blur behind the whole window. Call once the window is shown. Returns True if requested."""
+    backend = _load()
+    if not backend or window is None:
         return False
-    import shiboken6
-    region = region if region is not None else QRegion()
-    fn(shiboken6.getCppPointer(window)[0], True, shiboken6.getCppPointer(region)[0])
-    return True
+    return backend.enable(window)
