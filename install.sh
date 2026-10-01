@@ -9,7 +9,7 @@ fi
 APPS="$HOME/.local/share/applications"
 ICONS="$HOME/.local/share/icons/hicolor/scalable/apps"
 mkdir -p "$APPS" "$ICONS" "$HOME/.local/bin"
-cp "$DIR/reed.svg" "$ICONS/reed.svg"
+cp "$DIR/reed/assets/reed.svg" "$ICONS/reed.svg"
 ln -sf "$DIR/run.sh" "$HOME/.local/bin/reed"
 cat > "$APPS/reed.desktop" <<DESKTOP
 [Desktop Entry]

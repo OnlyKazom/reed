@@ -1,4 +1,5 @@
 """Small stroke icon set rendered from inline SVG, so it looks the same everywhere."""
+import os
 from functools import lru_cache
 
 from PySide6.QtCore import QByteArray, Qt
@@ -53,14 +54,7 @@ def icon(name: str, color: str = "#e6e8f0", width: float = 1.8) -> QIcon:
 
 
 def app_icon() -> QIcon:
-    svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-      <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#9cc0ff"/><stop offset="1" stop-color="#6b7cff"/></linearGradient></defs>
-      <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#g)"/>
-      <path d="M20 16h18l8 8v24a2 2 0 0 1-2 2H20a2 2 0 0 1-2-2V18a2 2 0 0 1 2-2z" fill="#fff" opacity=".95"/>
-      <path d="M24 30h16M24 36h16M24 42h10" stroke="#6b7cff" stroke-width="3" stroke-linecap="round"/>
-    </svg>"""
-    renderer = QSvgRenderer(QByteArray(svg.encode()))
+    renderer = QSvgRenderer(os.path.join(os.path.dirname(__file__), "assets", "reed.svg"))
     result = QIcon()
     for size in (32, 64, 128, 256):
         pm = QPixmap(size, size)
