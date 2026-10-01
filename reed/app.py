@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QMainWindow
                                QVBoxLayout, QWidget)
 
 from reed import icons, theme
+from reed.help import HelpOverlay
 from reed.library import LibraryView
 from reed.reader import ReaderView, reading_progress
 
@@ -58,10 +59,14 @@ class MainWindow(QMainWindow):
         self.library.openRequested.connect(self.open_pdf)
         self.library.opacityChanged.connect(self._set_opacity)
         self.reader.backRequested.connect(self.show_library)
+        self.help = HelpOverlay(self.backdrop)
+        self.library.helpRequested.connect(self.help.toggle)
+        self.reader.helpRequested.connect(self.help.toggle)
         self._fade = None
 
         for keys, slot in ((["F11"], self.toggle_fullscreen),
-                           (["Ctrl+Q"], self.close)):
+                           (["Ctrl+Q"], self.close),
+                           (["F1"], self.help.toggle)):
             a = QAction(self)
             a.setShortcuts([QKeySequence(k) for k in keys])
             a.setShortcutContext(Qt.ApplicationShortcut)
@@ -143,6 +148,11 @@ class MainWindow(QMainWindow):
                 self.go_forward()
                 return True
         return super().eventFilter(obj, event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.help.isVisible():
+            self.help.setGeometry(self.backdrop.rect())
 
     def closeEvent(self, event):
         self.reader.save_state()

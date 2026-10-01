@@ -1,0 +1,107 @@
+"""Keyboard shortcut cheat sheet shown over the whole window (F1)."""
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+
+from reed import theme
+
+READER = [
+    ("Show / hide controls", "Ctrl+M  ·  M"),
+    ("Back to library", "Esc  ·  Backspace  ·  Mouse back"),
+    ("Scroll", "↑ ↓  ·  J K  ·  Wheel  ·  Drag empty space"),
+    ("Screen down / up", "Space / Shift+Space  ·  PgDn / PgUp"),
+    ("Next / previous page", "→ / ←"),
+    ("First / last page", "Home / End"),
+    ("Go to page", "Ctrl+G"),
+    ("Find  ·  next  ·  previous", "Ctrl+F  ·  F3 / Enter  ·  Shift+F3"),
+    ("Zoom in / out", "Ctrl + / Ctrl −  ·  Ctrl+Wheel"),
+    ("Fit width  ·  fit page  ·  100%", "Ctrl+0  ·  Ctrl+2  ·  Ctrl+1"),
+    ("Contents", "Ctrl+T"),
+    ("Night pages", "Ctrl+I  ·  N"),
+    ("Copy selection  ·  select page", "Ctrl+C  ·  Ctrl+A"),
+    ("Select word / line", "Double / triple click"),
+]
+
+LIBRARY = [
+    ("Open", "Enter  ·  Double click"),
+    ("Parent folder", "Backspace  ·  Alt+↑  ·  Mouse back"),
+    ("Reopen last PDF", "Mouse forward"),
+    ("Library root", "Alt+Home"),
+    ("Search", "Ctrl+F  ·  /"),
+    ("New folder", "Ctrl+Shift+N"),
+    ("Add PDFs", "Ctrl+O  ·  Drop files"),
+    ("Move into folder", "Drag onto a folder or path"),
+    ("Rename  ·  Trash", "F2  ·  Delete"),
+]
+
+GENERAL = [
+    ("Full screen", "F11"),
+    ("This help", "F1"),
+    ("Quit", "Ctrl+Q"),
+]
+
+
+def _section(title, rows):
+    box = QVBoxLayout()
+    box.setSpacing(6)
+    head = QLabel(title)
+    head.setStyleSheet(f"font-weight: 600; font-size: 12pt; color: {theme.ACCENT.name()}; padding-bottom: 4px;")
+    box.addWidget(head)
+    grid = QGridLayout()
+    grid.setHorizontalSpacing(24)
+    grid.setVerticalSpacing(7)
+    for r, (what, keys) in enumerate(rows):
+        grid.addWidget(QLabel(what, objectName="dim"), r, 0)
+        k = QLabel(keys)
+        k.setStyleSheet("font-weight: 500;")
+        grid.addWidget(k, r, 1)
+    box.addLayout(grid)
+    box.addStretch(1)
+    return box
+
+
+class HelpOverlay(QWidget):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.hide()
+        panel = QFrame(objectName="overlayPanel")
+        cols = QHBoxLayout(panel)
+        cols.setContentsMargins(28, 24, 28, 24)
+        cols.setSpacing(40)
+        cols.addLayout(_section("Reading", READER))
+        right = QVBoxLayout()
+        right.addLayout(_section("Library", LIBRARY))
+        right.addSpacing(16)
+        right.addLayout(_section("Anywhere", GENERAL))
+        hint = QLabel("Click anywhere or press Esc to close", objectName="dim")
+        right.addWidget(hint, 0, Qt.AlignRight)
+        cols.addLayout(right)
+        outer = QVBoxLayout(self)
+        outer.addStretch(1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(panel)
+        row.addStretch(1)
+        outer.addLayout(row)
+        outer.addStretch(1)
+
+    def toggle(self):
+        if self.isVisible():
+            self.hide()
+            return
+        self.setGeometry(self.parentWidget().rect())
+        self.show()
+        self.raise_()
+        self.setFocus()
+
+    def paintEvent(self, event):
+        QPainter(self).fillRect(self.rect(), QColor(5, 6, 10, 150))
+
+    def mousePressEvent(self, event):
+        self.hide()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Escape, Qt.Key_F1):
+            self.hide()
+        else:
+            super().keyPressEvent(event)
