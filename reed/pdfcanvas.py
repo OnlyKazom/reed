@@ -6,6 +6,8 @@ zooming never wait on MuPDF. While a sharp page is on its way, the previous
 rendering is shown stretched (or a blank sheet on first view).
 """
 import bisect
+import ctypes
+import gc
 import math
 from collections import OrderedDict
 
@@ -16,7 +18,7 @@ from PySide6.QtWidgets import QAbstractScrollArea, QFrame
 GAP = 18            # vertical space between pages (px)
 MARGIN = 32         # horizontal space around pages (px)
 MIN_ZOOM, MAX_ZOOM = 0.2, 6.0
-CACHE_PIXELS = 60_000_000        # total rendered pixels kept in memory
+CACHE_PIXELS = 40_000_000        # total rendered pixels kept in memory (~160 MB)
 BASE_PIXELS = 8_000_000          # whole-page images stay below this; deeper zoom gets a sharp
                                  # "detail" image of just the visible region on top
 DETAIL_MARGIN = 0.5              # detail covers the view plus this fraction of it around, so small pans stay sharp
@@ -29,6 +31,15 @@ SELECTION = QColor(138, 180, 255, 95)
 SEARCH_HIT = QColor(255, 210, 80, 110)
 SEARCH_CURRENT = QColor(255, 150, 40, 150)
 
+
+
+def release_memory():
+    """Hand freed memory back to the system (glibc keeps it for reuse otherwise)."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
 
 class PageText:
     """Characters of one page in reading order, in display (rotated) PDF coordinates."""
@@ -183,6 +194,7 @@ class PdfCanvas(QAbstractScrollArea):
         self._text.clear()
         self._links.clear()
         self._last_want = self._last_text = None
+        QTimer.singleShot(0, release_memory)      # once the page images are really gone
         self._sel = None
         self._drag = None
         self.clear_search()
@@ -467,10 +479,10 @@ class PdfCanvas(QAbstractScrollArea):
                     items.append((i, self._base_scale(i), None))
         for i in [j for j in self._detail if j not in visible]:
             del self._detail[i]           # details are only kept for what's on screen
-        want = tuple(items)
+        want = (tuple(items), tuple(visible))
         if want != self._last_want:
             self._last_want = want
-            self.client.send({"op": "want", "path": self.path, "items": [list(it) for it in items]})
+            self.client.send({"op": "want", "path": self.path, "items": [list(it) for it in items], "visible": list(visible)})
         texts = tuple(i for i in visible if i not in self._text)
         if texts != self._last_text:
             self._last_text = texts

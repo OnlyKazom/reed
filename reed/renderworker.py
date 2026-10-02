@@ -4,7 +4,7 @@ PyMuPDF can't be used from several threads, so the heavy lifting runs in its own
 process. The window sends small request dicts over a pipe and gets results back:
 
   open    {path, password}            → opened {path, ok, needs_pass, error, sizes, toc, title, reflowable}
-  want    {path, items: [[page, scale, clip]]}
+  want    {path, items: [[page, scale, clip]], visible: [page]}
                                       → rendered {path, page, scale, clip, w, h, stride, samples}  (one per item)
                                         clip is None for a whole page, or (x0, y0, x1, y1) in page points
   text    {path, pages}               → text {path, page, chars, links}                      (one per page)
@@ -19,7 +19,10 @@ then text, then search (in small steps), then thumbnails.
 
 This module must not import Qt: it's started with multiprocessing's "spawn".
 """
+import ctypes
+import gc
 import io
+import time
 from collections import OrderedDict
 
 import pymupdf
@@ -27,6 +30,15 @@ import pymupdf
 MAX_PAGE_PIXELS = 24_000_000
 SEARCH_STEP = 8          # pages searched before checking for more urgent work
 MAX_OPEN_DOCS = 3
+# Some PDFs make MuPDF hold a huge amount of memory for as long as they're open — e.g. in Harrison's
+# 22nd edition about 1 page in 30 has a ~190 KB picture whose data inflates to ~1 GB when decoded.
+# When this process is past the limit and has nothing to do, it closes its documents (they reopen by
+# themselves on the next request, in ~0.1 s) and hands the memory back to the system — as soon as the
+# page that caused it is off screen; while it's still visible the memory is kept, so zooming it stays
+# fast. Growth with no known cause is recycled at most once per RECYCLE_EVERY seconds.
+MEMORY_LIMIT_MB = 600
+HEAVY_PAGE_MB = 300
+RECYCLE_EVERY = 20.0
 REFLOW_RECT = pymupdf.Rect(0, 0, 520, 720)      # page size (points) that e-books are laid out into
 REFLOW_FONT = 12                                # ... and their base font size
 
@@ -60,6 +72,23 @@ def open_fast(path: str, password: str = None) -> pymupdf.Document:
         except Exception:
             pass
     return doc
+
+
+def rss_mb() -> int:
+    try:
+        with open("/proc/self/statm") as f:
+            return int(f.read().split()[1]) * 4096 // 2**20
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def release_memory():
+    pymupdf.TOOLS.store_shrink(100)
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)       # glibc keeps freed memory otherwise
+    except (OSError, AttributeError):
+        pass
 
 
 def page_chars(page: pymupdf.Page):
@@ -98,6 +127,10 @@ class Worker:
     def __init__(self, conn):
         self.conn = conn
         self.docs = OrderedDict()
+        self.passwords = {}      # every document opened, so it can be reopened after a memory recycle
+        self.last_recycle = 0.0
+        self.heavy = set()       # (path, page) whose rendering made this process balloon
+        self.visible = set()     # (path, page) the reader currently shows
         self.renders = []        # [(path, page, scale, clip)]
         self.texts = []          # [(path, page)]
         self.search = None
@@ -105,9 +138,25 @@ class Worker:
 
     def doc(self, path):
         doc = self.docs.get(path)
+        if doc is None and path in self.passwords:          # closed to free memory: reopen quietly
+            try:
+                doc = self.docs[path] = open_fast(path, self.passwords[path])
+            except Exception:
+                return None
         if doc is not None:
             self.docs.move_to_end(path)
         return doc
+
+    def recycle_if_big(self):
+        if rss_mb() < MEMORY_LIMIT_MB or self.heavy & self.visible:
+            return
+        if not self.heavy and time.monotonic() - self.last_recycle < RECYCLE_EVERY:
+            return
+        self.heavy.clear()
+        self.last_recycle = time.monotonic()
+        while self.docs:
+            self.docs.popitem()[1].close()
+        release_memory()
 
     # ------------------------------------------------------------------ requests
 
@@ -117,6 +166,7 @@ class Worker:
             self.open(msg)
         elif op == "want":
             self.renders = [(msg["path"], p, scale, clip) for p, scale, clip in msg["items"]]
+            self.visible = {(msg["path"], p) for p in msg.get("visible", [it[0] for it in msg["items"]])}
         elif op == "text":
             self.texts = [(msg["path"], p) for p in msg["pages"]]
         elif op == "search":
@@ -128,6 +178,7 @@ class Worker:
         elif op == "close":
             path = msg["path"]
             self.renders = [r for r in self.renders if r[0] != path]
+            self.visible = {v for v in self.visible if v[0] != path}
             self.texts = [t for t in self.texts if t[0] != path]
             if self.search and self.search["path"] == path:
                 self.search = None
@@ -146,9 +197,12 @@ class Worker:
                 self.conn.send(reply)
                 return
             self.docs[path] = doc
+            self.passwords[path] = msg.get("password")
             self.docs.move_to_end(path)
             while len(self.docs) > MAX_OPEN_DOCS:
-                self.docs.popitem(last=False)[1].close()
+                old, d = self.docs.popitem(last=False)
+                d.close()
+                self.passwords.pop(old, None)
             if doc.is_reflowable:        # every page has the layout's size
                 sizes = [(REFLOW_RECT.width, REFLOW_RECT.height)] * doc.page_count
             else:
@@ -174,10 +228,13 @@ class Worker:
         s = scale
         if area.width * area.height * s * s > MAX_PAGE_PIXELS:
             s = (MAX_PAGE_PIXELS / (area.width * area.height)) ** 0.5
+        before = rss_mb()
         try:
             pix = page.get_pixmap(matrix=pymupdf.Matrix(s, s), clip=area if clip else None, alpha=False)
         except Exception:
             return
+        if rss_mb() - before > HEAVY_PAGE_MB:
+            self.heavy.add((path, pno))
         self.conn.send({"op": "rendered", "path": path, "page": pno, "scale": scale, "clip": clip, "w": pix.width,
                         "h": pix.height, "stride": pix.stride, "samples": bytes(pix.samples)})
 
@@ -244,6 +301,9 @@ class Worker:
         while True:
             idle = not (self.renders or self.texts or self.search or self.thumbs)
             if idle:
+                self.recycle_if_big()
+                if not self.conn.poll(2.0 if rss_mb() >= MEMORY_LIMIT_MB else None):
+                    continue                           # still big: try again when the wait is over
                 self.handle(self.conn.recv())          # sleep until there's something to do
             while self.conn.poll():
                 self.handle(self.conn.recv())
