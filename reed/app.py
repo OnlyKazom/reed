@@ -11,7 +11,7 @@ from reed import blur, convert, icons, theme
 from reed.formats import display_name, needs_conversion
 from reed.help import HelpOverlay
 from reed.library import LibraryView
-from reed.reader import ReaderView, reading_progress
+from reed.reader import ReaderView
 from reed.transition import Transition
 
 
@@ -83,7 +83,7 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         layout.addWidget(self.stack)
 
-        self.library = LibraryView(self.settings, lambda p: reading_progress(self.settings, p))
+        self.library = LibraryView(self.settings)
         self.reader = ReaderView(self.settings)
         self.stack.addWidget(self.library)
         self.stack.addWidget(self.reader)

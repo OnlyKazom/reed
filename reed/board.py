@@ -2,8 +2,8 @@
 import json
 import os
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QPainter, QPixmap
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QInputDialog, QMenu, QMessageBox, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
@@ -91,12 +91,32 @@ class _Draggable(QWidget):
         self.update()
 
 
+CHECK_W = 34          # the check-mark spot at the right end of a file row
+
+
+def paint_check(p: QPainter, r: QRectF, done: bool, hover: bool):
+    """A small check mark for files marked done; on hover an empty ring shows where to click to mark one."""
+    c = r.center()
+    if done:
+        pen = QPen(theme.ACCENT, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        path = QPainterPath(QPointF(c.x() - 5.5, c.y() + 0.5))
+        path.lineTo(c.x() - 1.5, c.y() + 4.5)
+        path.lineTo(c.x() + 6, c.y() - 4.5)
+        p.drawPath(path)
+    elif hover:
+        p.setPen(QPen(QColor(255, 255, 255, 70), 1.3))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(c, 7, 7)
+
+
 class FileRow(_Draggable):
     def __init__(self, board, path, number, ci, gi):
         super().__init__(board)
         self.path, self.number, self.ci, self.gi = path, number, ci, gi
         self.missing = not os.path.exists(path)
-        self.progress = board.progress(path)
+        self.done = board.is_done(path)
         self.setFixedHeight(ROW_H)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(path + ("\n(file not found)" if self.missing else ""))
@@ -104,8 +124,15 @@ class FileRow(_Draggable):
     def payload(self):
         return {"kind": "file", "folder": self.board.fid, "path": self.path}
 
+    def mousePressEvent(self, event):
+        self._press_x = event.position().x()
+        super().mousePressEvent(event)
+
     def clicked(self):
-        self.board.open_file(self.path)
+        if getattr(self, "_press_x", 0) >= self.width() - CHECK_W - 6:
+            self.board.doneToggled.emit(self.path)        # the check-mark spot
+        else:
+            self.board.open_file(self.path)
 
     def contextMenuEvent(self, event):
         self.board.file_menu(self, event.globalPos())
@@ -123,12 +150,9 @@ class FileRow(_Draggable):
         num_w = 26
         p.drawText(QRectF(0, 0, num_w, r.height()), Qt.AlignRight | Qt.AlignVCenter, f"{self.number}")
         paint_thumb(p, QRectF(num_w + 10, 4, 28, r.height() - 8), self.board.thumbs.get(self.path))
-        right = r.width() - 10
-        if self.progress:
-            label = "✓" if self.progress >= 0.98 else f"{round(self.progress * 100)}%"
-            lw = fm.horizontalAdvance(label) + 4
-            p.drawText(QRectF(right - lw, 0, lw, r.height()), Qt.AlignRight | Qt.AlignVCenter, label)
-            right -= lw + 10
+        right = r.width() - CHECK_W - 6
+        paint_check(p, QRectF(right, 0, CHECK_W, r.height()), self.done, self.underMouse())
+        right -= 4
         x = num_w + 10 + 28 + 12
         font = QFont(self.font())
         font.setStrikeOut(self.missing)
@@ -277,11 +301,12 @@ class Board(QWidget):
     """The folder's content. Lives inside a QScrollArea (both directions)."""
     openRequested = Signal(str)
     renameRequested = Signal(str)
+    doneToggled = Signal(str)
     deleted = Signal()           # something was moved to the trash (lets the view report failures)
 
-    def __init__(self, store, progress, scroll: QScrollArea, thumbs):
+    def __init__(self, store, is_done, scroll: QScrollArea, thumbs):
         super().__init__()
-        self.store, self.progress, self.scroll, self.thumbs = store, progress, scroll, thumbs
+        self.store, self.is_done, self.scroll, self.thumbs = store, is_done, scroll, thumbs
         thumbs.ready.connect(self._thumb_ready)
         scroll.viewport().installEventFilter(self)
         self.setCursor(Qt.OpenHandCursor)      # blank space can be grabbed to pan
@@ -448,6 +473,7 @@ class Board(QWidget):
         menu.addAction("Open", lambda: self.open_file(row.path))
         rename = menu.addAction("Rename file…", lambda: self.renameRequested.emit(row.path))
         rename.setEnabled(not row.missing)
+        menu.addAction("Remove check mark" if row.done else "Mark as done", lambda: self.doneToggled.emit(row.path))
         move = menu.addMenu("Move to group")
         for ci, col in enumerate(folder["columns"]):
             for gi, group in enumerate(col["groups"]):

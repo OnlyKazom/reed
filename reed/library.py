@@ -11,10 +11,10 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, Q
                                QWidgetAction)
 
 from reed import icons, theme
-from reed.board import Board, _Draggable, drag_pixmap, make_mime, read_mime
+from reed.board import CHECK_W, Board, _Draggable, drag_pixmap, make_mime, paint_check, read_mime
 from reed.formats import dialog_filter, display_name, is_supported
 from reed.folderstyle import FolderDialog, emoji_font, paint_folder
-from reed.reader import doc_key
+from reed.reader import doc_key, is_done, set_done
 from reed.store import FOLDER_COLORS, Store
 from reed.thumbs import Thumbnails, paint_thumb
 
@@ -314,7 +314,7 @@ class RecentRow(_Draggable):
     def __init__(self, panel, path, folders):
         super().__init__(panel)
         self.path, self.folders = path, folders
-        self.progress = panel.view.progress(path)
+        self.done = is_done(panel.view.settings, path)
         self.setFixedHeight(54)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(path + "\n\nDrag into a folder to add it there.")
@@ -322,8 +322,15 @@ class RecentRow(_Draggable):
     def payload(self):
         return {"kind": "file", "folder": None, "path": self.path}
 
+    def mousePressEvent(self, event):
+        self._press_x = event.position().x()
+        super().mousePressEvent(event)
+
     def clicked(self):
-        self.board.view.openRequested.emit(self.path)
+        if getattr(self, "_press_x", 0) >= self.width() - CHECK_W - 4:
+            self.board.view.toggle_done(self.path)          # the check-mark spot
+        else:
+            self.board.view.openRequested.emit(self.path)
 
     def contextMenuEvent(self, event):
         self.board.row_menu(self, event.globalPos())
@@ -340,14 +347,13 @@ class RecentRow(_Draggable):
         thumb = QRectF(8, (r.height() - 44) / 2, THUMB_W, 44)
         paint_thumb(p, thumb, self.board.view.thumbs.get(self.path))
         x = thumb.right() + 10
-        w = r.width() - x - 8
+        w = r.width() - x - CHECK_W - 4
+        paint_check(p, QRectF(r.width() - CHECK_W - 4, 0, CHECK_W, r.height()), self.done, self.underMouse())
         fm = QFontMetrics(self.font())
         p.setPen(theme.TEXT)
         p.drawText(QRectF(x, 8, w, 20), Qt.AlignLeft | Qt.AlignVCenter,
                    fm.elidedText(display_name(self.path), Qt.ElideRight, int(w)))
         bits = []
-        if self.progress:
-            bits.append("finished" if self.progress >= 0.98 else f"{round(self.progress * 100)}% read")
         if self.folders:
             bits.append(" · ".join(self.folders))
         p.setPen(theme.TEXT_DIM)
@@ -433,6 +439,7 @@ class RecentPanel(DragHost, QFrame):
         menu = QMenu(self)
         menu.addAction("Open", lambda: view.openRequested.emit(row.path))
         menu.addAction("Rename file…", lambda: view.rename_file(row.path))
+        menu.addAction("Remove check mark" if row.done else "Mark as done", lambda: view.toggle_done(row.path))
         add = menu.addMenu("Add to folder")
         for folder in view.store.folders:
             label = f"{folder.get('emoji', '')}  {folder['name']}".strip()
@@ -602,10 +609,9 @@ class LibraryView(QWidget):
     opacityChanged = Signal(float)
     helpRequested = Signal()
 
-    def __init__(self, settings, progress, parent=None):
+    def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
-        self.progress = progress
         self.store = Store()
         self.thumbs = Thumbnails(self)
         self.fid = None
@@ -663,9 +669,10 @@ class LibraryView(QWidget):
         self.home_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.home_scroll.viewport().setAutoFillBackground(False)
         self.board_scroll = QScrollArea()
-        self.board = Board(self.store, progress, self.board_scroll, self.thumbs)
+        self.board = Board(self.store, lambda p: is_done(self.settings, p), self.board_scroll, self.thumbs)
         self.board.openRequested.connect(self.openRequested)
         self.board.renameRequested.connect(self.rename_file)
+        self.board.doneToggled.connect(self.toggle_done)
         self.board.deleted.connect(self._report_trash_failures)
         self.board_scroll.setWidget(self.board)
         self.board_scroll.setWidgetResizable(True)
@@ -829,6 +836,10 @@ class LibraryView(QWidget):
                                 "Clear the list of recently opened files?\n\nThe files themselves aren't deleted.") == QMessageBox.Yes:
             self.settings.setValue("recent", [])
             self.recent_panel.refresh()
+
+    def toggle_done(self, path):
+        set_done(self.settings, path, not is_done(self.settings, path))
+        self._refresh_timer.start()       # after the click that asked for it has finished
 
     def forget_recent(self, path):
         self.settings.setValue("recent", [p for p in (self.settings.value("recent", []) or []) if p != path])

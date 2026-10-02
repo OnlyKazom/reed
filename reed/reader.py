@@ -20,13 +20,17 @@ def doc_key(path: str) -> str:
     return hashlib.sha1(os.path.abspath(path).encode()).hexdigest()[:16]
 
 
-def reading_progress(settings, path: str):
-    key = f"docs/{doc_key(path)}"
-    pages = int(settings.value(f"{key}/pages", 0) or 0)
-    if pages <= 0:
-        return None
-    page = int(settings.value(f"{key}/page", 0)) + float(settings.value(f"{key}/frac", 0.0))
-    return max((page + 1) / pages, 0.02) if pages > 1 else 1.0
+def is_done(settings, path: str) -> bool:
+    """Has the file been marked with a check mark? (Kept with its reading position, so it moves along on renames.)"""
+    return settings.value(f"docs/{doc_key(path)}/done", False, type=bool)
+
+
+def set_done(settings, path: str, done: bool):
+    key = f"docs/{doc_key(path)}/done"
+    if done:
+        settings.setValue(key, True)
+    else:
+        settings.remove(key)
 
 
 def _button(name, tip, slot=None, checkable=False, color=None):
