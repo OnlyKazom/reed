@@ -145,11 +145,6 @@ class ReaderView(QWidget):
         self.zoom_label.setCursor(Qt.PointingHandCursor)
         self.zoom_label.setFixedWidth(58)
         self.zoom_label.clicked.connect(lambda: self.canvas.set_fit("width"))
-        self.fit_w_btn = _button("fit-width", "Fit width  (Ctrl+0)", lambda: self.canvas.set_fit("width"))
-        self.fit_p_btn = _button("fit-page", "Fit page  (Ctrl+2)", lambda: self.canvas.set_fit("page"))
-        for b in (self.fit_w_btn, self.fit_p_btn):
-            b.setCheckable(True)     # shows the active mode; clicking always applies it
-            b.clicked.connect(lambda _=False: self._on_zoom(self.canvas.zoom))
         self.toc_btn = _button("toc", "Contents  (C)", self._toc_toggled, checkable=True)
         self.night_btn = _button("moon", "Night pages  (Ctrl+I)", self.set_night, checkable=True)
         self.night_btn.setChecked(self.canvas.night)
@@ -169,8 +164,6 @@ class ReaderView(QWidget):
         lay.addWidget(_button("zoom-out", "Zoom out  (Ctrl+−)", lambda: self.canvas.zoom_by(1 / 1.15)))
         lay.addWidget(self.zoom_label)
         lay.addWidget(_button("zoom-in", "Zoom in  (Ctrl++)", lambda: self.canvas.zoom_by(1.15)))
-        lay.addWidget(self.fit_w_btn)
-        lay.addWidget(self.fit_p_btn)
         lay.addWidget(_separator())
         lay.addWidget(self.toc_btn)
         self.find_btn = _button("search", "Find  (Ctrl+F)", self.show_find)
@@ -403,8 +396,6 @@ class ReaderView(QWidget):
 
     def _on_zoom(self, zoom):
         self.zoom_label.setText(f"{round(zoom * 100)}%")
-        self.fit_w_btn.setChecked(self.canvas.fit_mode == "width")
-        self.fit_p_btn.setChecked(self.canvas.fit_mode == "page")
         if self.ui_visible:
             self.scroll_panel.fade(self.canvas.verticalScrollBar().maximum() > 0)
 
