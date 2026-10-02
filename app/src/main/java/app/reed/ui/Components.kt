@@ -116,7 +116,8 @@ fun Thumb(path: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun TextPrompt(title: String, initial: String, confirm: String, onDone: (String?) -> Unit) {
+fun TextPrompt(title: String, initial: String, confirm: String, onDone_: (String?) -> Unit) {
+    val onDone = once(onDone_)       // a double tap on the button must not create things twice
     var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
     val focus = remember { FocusRequester() }
     AlertDialog(
@@ -138,7 +139,8 @@ fun TextPrompt(title: String, initial: String, confirm: String, onDone: (String?
 }
 
 @Composable
-fun Confirm(title: String, message: String, confirm: String, danger: Boolean = true, onDone: (Boolean) -> Unit) {
+fun Confirm(title: String, message: String, confirm: String, danger: Boolean = true, onDone_: (Boolean) -> Unit) {
+    val onDone = once(onDone_)
     AlertDialog(
         onDismissRequest = { onDone(false) },
         containerColor = Reed.panelSolid,
@@ -158,7 +160,8 @@ fun fieldColors() = OutlinedTextFieldDefaults.colors(
 /** Create or customize a folder: name, colour, emoji — with a live preview. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun FolderDialog(title: String, name: String, color: String, emoji: String, onDone: (Triple<String, String, String>?) -> Unit) {
+fun FolderDialog(title: String, name: String, color: String, emoji: String, onDone_: (Triple<String, String, String>?) -> Unit) {
+    val onDone = once(onDone_)
     var n by remember { mutableStateOf(TextFieldValue(name, TextRange(0, name.length))) }
     var c by remember { mutableStateOf(color) }
     var e by remember { mutableStateOf(emoji) }
@@ -195,6 +198,13 @@ fun FolderDialog(title: String, name: String, color: String, emoji: String, onDo
         confirmButton = { TextButton({ if (n.text.isNotBlank()) onDone(Triple(n.text.trim(), c, e)) }) { Text(if (name.isEmpty()) "Create" else "Save", color = Reed.accent) } },
         dismissButton = { TextButton({ onDone(null) }) { Text("Cancel", color = Reed.dim) } },
     )
+}
+
+/** Wraps a dialog's result callback so only the first call goes through. */
+@Composable
+fun <T> once(callback: (T) -> Unit): (T) -> Unit {
+    val done = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    return { v: T -> if (done.compareAndSet(false, true)) callback(v) }
 }
 
 @Composable
