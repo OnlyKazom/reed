@@ -93,7 +93,7 @@ class AppScreenshotsTest {
     @Test fun tablet() {
         compose.waitForIdle()
         shot("01-library-home")
-        compose.onNodeWithText("Internal medicine").performClick()
+        compose.onAllNodesWithText("Internal medicine")[0].performClick()      // the folder card (the name is also under a recent file)
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(500)
         shot("02-folder-board")
@@ -125,7 +125,7 @@ class AppScreenshotsTest {
     @Test fun phone() {
         compose.waitForIdle()
         shot("06-phone-home")
-        compose.onNodeWithText("Internal medicine").performClick()
+        compose.onAllNodesWithText("Internal medicine")[0].performClick()      // the folder card (the name is also under a recent file)
         compose.mainClock.advanceTimeBy(500)
         shot("07-phone-board")
     }

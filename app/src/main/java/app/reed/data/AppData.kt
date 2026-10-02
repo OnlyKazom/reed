@@ -86,13 +86,20 @@ class AppData private constructor(context: Context) {
         _progressRevision.value += 1
     }
 
-    /** How far through a file you are (0..1), or null if never opened. */
-    fun progress(path: String): Float? {
+    // ------------------------------------------------------------------ check marks
+
+    // Files you've marked done. Kept next to the reading position (doc_<key>_done), so renames and
+    // moves carry the mark along; mirrored in snapshot state so the library redraws at once.
+    private val doneKeys = androidx.compose.runtime.mutableStateMapOf<String, Boolean>().apply {
+        prefs.all.forEach { (key, v) -> if (key.startsWith("doc_") && key.endsWith("_done") && v == true) put(key.removeSuffix("_done"), true) }
+    }
+
+    fun isDone(path: String) = doneKeys["doc_${docKey(path)}"] == true
+
+    fun setDone(path: String, done: Boolean) {
         val k = "doc_${docKey(path)}"
-        val pages = prefs.getInt("${k}_pages", 0)
-        if (pages <= 0) return null
-        if (pages == 1) return 1f
-        return ((prefs.getInt("${k}_page", 0) + prefs.getFloat("${k}_frac", 0f) + 1) / pages).coerceIn(0.02f, 1f)
+        if (done) { doneKeys[k] = true; prefs.edit().putBoolean("${k}_done", true).apply() }
+        else { doneKeys.remove(k); prefs.edit().remove("${k}_done").apply() }
     }
 
     // ------------------------------------------------------------------ ink
@@ -117,7 +124,7 @@ class AppData private constructor(context: Context) {
         val edit = prefs.edit()
         for (c in changes) {
             val oldK = "doc_${docKey(c.old)}"
-            val suffixes = listOf("_page", "_frac", "_zoom", "_fit", "_pages")
+            val suffixes = listOf("_page", "_frac", "_zoom", "_fit", "_pages", "_done")
             if (c.new != null) {
                 val newK = "doc_${docKey(c.new)}"
                 prefs.all.forEach { (key, v) ->
@@ -125,14 +132,17 @@ class AppData private constructor(context: Context) {
                         val s = key.removePrefix(oldK)
                         if (s in suffixes) when (v) {
                             is Int -> edit.putInt(newK + s, v); is Float -> edit.putFloat(newK + s, v); is String -> edit.putString(newK + s, v)
+                            is Boolean -> edit.putBoolean(newK + s, v)
                         }
                     }
                 }
+                if (doneKeys[oldK] == true) doneKeys[newK] = true
                 val ink = inkFile(c.old)
                 if (ink.exists()) runCatching { ink.copyTo(inkFile(c.new), overwrite = true) }
             }
             if (!c.copied) {
                 suffixes.forEach { edit.remove(oldK + it) }
+                doneKeys.remove(oldK)
                 inkFile(c.old).delete()
                 setRecents(_recents.value.mapNotNull { if (it == c.old) c.new else it })
             }

@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.DropdownMenu
@@ -562,7 +563,7 @@ private fun FileRow(
     onOpen: (String) -> Unit, onDialog: (LibDialog) -> Unit, modifier: Modifier,
 ) {
     val missing = !File(path).exists()
-    val progress = data.progress(path)
+    val done = data.isDone(path)
     var menu by remember { mutableStateOf(false) }
     Row(modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(10.dp))
         .dragSource(drag) { DragItem.File(path, folder.id, Formats.displayName(path)) }
@@ -574,11 +575,12 @@ private fun FileRow(
         Spacer(Modifier.width(12.dp))
         Text(Formats.displayName(path), style = Reed.body.copy(color = if (missing) Reed.dim else Reed.text,
             textDecoration = if (missing) TextDecoration.LineThrough else null), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (progress != null) Text(if (progress >= 0.98f) "✓" else "${(progress * 100).toInt()}%", style = Reed.small, modifier = Modifier.padding(horizontal = 6.dp))
+        if (done) DoneMark { data.setDone(path, false) }
         Box {
             IconBtn("more", "File options", { menu = true }, size = 34.dp, tint = Reed.dim)
             DropdownMenu(menu, { menu = false }, containerColor = Reed.panelSolid) {
                 DropdownMenuItem({ Text("Open", color = Reed.text) }, { menu = false; onOpen(path) })
+                DropdownMenuItem({ Text(if (done) "Remove check mark" else "Mark as done", color = Reed.text) }, { menu = false; data.setDone(path, !done) })
                 DropdownMenuItem({ Text("Rename…", color = Reed.text) }, { menu = false; onDialog(LibDialog.Rename(path)) })
                 folder.columns.forEachIndexed { c, col -> col.groups.forEachIndexed { g, grp ->
                     if ((c to g) != (ci to gi)) DropdownMenuItem({ Text("Move to " + (if (folder.columns.size > 1) "${col.title.ifEmpty { "Column ${c + 1}" }} › " else "") + grp.title.ifEmpty { "(untitled)" }, color = Reed.text) },
@@ -650,7 +652,7 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
         else LazyColumn(Modifier.weight(1f)) {
             items(list, key = { it }) { p ->
                 var menu by remember { mutableStateOf(false) }
-                val prog = data.progress(p)
+                val done = data.isDone(p)
                 Row(Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(10.dp))
                     .dragSource(drag) { DragItem.File(p, null, Formats.displayName(p)) }
                     .clickable { onOpen(p) }, verticalAlignment = Alignment.CenterVertically) {
@@ -658,13 +660,14 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(Formats.displayName(p), style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val bits = listOfNotNull(prog?.let { if (it >= 0.98f) "finished" else "${(it * 100).toInt()}% read" }, where[p]?.joinToString(" · "))
-                        Text(bits.joinToString("  ·  ").ifEmpty { "not in a folder" }, style = Reed.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(where[p]?.joinToString(" · ") ?: "not in a folder", style = Reed.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    if (done) DoneMark { data.setDone(p, false) }
                     Box {
                         IconBtn("more", "Options", { menu = true }, size = 34.dp, tint = Reed.dim)
                         DropdownMenu(menu, { menu = false }, containerColor = Reed.panelSolid) {
                             DropdownMenuItem({ Text("Open", color = Reed.text) }, { menu = false; onOpen(p) })
+                            DropdownMenuItem({ Text(if (done) "Remove check mark" else "Mark as done", color = Reed.text) }, { menu = false; data.setDone(p, !done) })
                             store.folders.forEach { f ->
                                 DropdownMenuItem({ Text("Add to ${f.emoji} ${f.name}".replace("  ", " "), color = Reed.text) }, { menu = false; store.placeFiles(f.id, listOf(p)) })
                             }
@@ -712,4 +715,12 @@ private fun HelpDialog(onClose: () -> Unit) {
         },
         confirmButton = { androidx.compose.material3.TextButton(onClose) { Text("Got it", color = Reed.accent) } },
     )
+}
+
+/** The check mark on a file marked done; tapping it takes the mark off. */
+@Composable
+private fun DoneMark(onClear: () -> Unit) {
+    Box(Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onClear), contentAlignment = Alignment.Center) {
+        Icon(ReedIcons.get("check"), "Done — tap to remove the check mark", Modifier.size(20.dp), tint = Reed.accent)
+    }
 }

@@ -99,6 +99,21 @@ class LibraryUiTest {
         org.junit.Assert.assertTrue("the file itself stays", java.io.File(book).exists())
     }
 
+    @Test fun markAFileDoneAndUnmarkIt() {
+        openSurgery()
+        val file = data.store.files(data.store.folder(surgery)!!).single()
+        compose.onAllNodesWithContentDescription("Done — tap to remove the check mark").assertCountEquals(0)
+        compose.onNodeWithContentDescription("File options").performClick()
+        compose.onNodeWithText("Mark as done").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(data.isDone(file))
+        compose.onNodeWithContentDescription("Done — tap to remove the check mark").assertExists().performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertFalse(data.isDone(file))
+        compose.onAllNodesWithContentDescription("Done — tap to remove the check mark").assertCountEquals(0)
+        compose.onAllNodesWithText("%", substring = true).assertCountEquals(0)        // no reading percentages any more
+    }
+
     private fun openSurgery() {
         compose.waitForIdle()
         compose.onNodeWithText("surgery").performClick()
