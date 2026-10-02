@@ -4,8 +4,8 @@ import os
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QIntValidator, QKeySequence, QPainter
-from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-                               QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                               QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget)
 
 from reed import icons, theme
 from reed.formats import default_fit, display_name
@@ -184,7 +184,7 @@ class ReaderView(QWidget):
         self.toc_panel = Panel(self)
         self.toc = QTreeWidget()
         self.toc.setHeaderHidden(True)
-        self.toc.setIndentation(14)
+        self.toc.setIndentation(18)
         self.toc.setFocusPolicy(Qt.NoFocus)
         self.toc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.toc.itemClicked.connect(self._toc_clicked)
@@ -286,6 +286,8 @@ class ReaderView(QWidget):
         self.set_ui_visible(not self.ui_visible)
 
     def _toc_toggled(self, on):
+        if on:
+            self._reveal_current_chapter()
         self.toc_panel.fade(on and self.toc.topLevelItemCount() > 0)
         self._update_watch()
 
@@ -303,6 +305,33 @@ class ReaderView(QWidget):
             self.canvas.copy_selection()
         else:
             self.toggle_toc()
+
+    def _reveal_current_chapter(self):
+        """Contents open folded: only the chapters leading to where you are reading are unfolded."""
+        self.toc.collapseAll()
+        self.toc.clearSelection()
+        page, current = self.canvas.current_page(), None
+        it = QTreeWidgetItemIterator(self.toc)
+        while it.value():
+            p = it.value().data(0, Qt.UserRole)
+            if p is not None and 0 <= p <= page:
+                current = it.value()
+            it += 1
+        old = getattr(self, "_toc_current", None)
+        if old is not None:
+            old.setData(0, Qt.FontRole, None)
+            old.setData(0, Qt.ForegroundRole, None)
+        self._toc_current = current
+        if current is not None:
+            parent = current.parent()
+            while parent is not None:
+                parent.setExpanded(True)
+                parent = parent.parent()
+            font = self.toc.font()
+            font.setBold(True)
+            current.setData(0, Qt.FontRole, font)
+            current.setData(0, Qt.ForegroundRole, theme.ACCENT)
+            self.toc.scrollToItem(current, QAbstractItemView.PositionAtCenter)
 
     def _toc_clicked(self, item, _col):
         page = item.data(0, Qt.UserRole)
@@ -336,6 +365,7 @@ class ReaderView(QWidget):
 
     def _fill_toc(self, toc):
         self.toc.clear()
+        self._toc_current = None
         stack = [(0, self.toc.invisibleRootItem())]
         for level, title, page, *_ in toc:
             while stack and stack[-1][0] >= level:
@@ -345,7 +375,6 @@ class ReaderView(QWidget):
             item.setData(0, Qt.UserRole, page - 1)
             item.setToolTip(0, f"{title}  —  page {page}")
             stack.append((level, item))
-        self.toc.expandToDepth(0)
         self.toc_btn.setEnabled(self.toc.topLevelItemCount() > 0)
 
     def set_black(self, on: bool):

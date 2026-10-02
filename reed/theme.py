@@ -1,4 +1,6 @@
 """Colors and the application stylesheet."""
+import os
+
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -47,6 +49,8 @@ def apply(app: QApplication) -> None:
     app.setPalette(pal)
     app.setStyleSheet(STYLESHEET)
 
+
+ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 
 STYLESHEET = f"""
 QWidget {{ color: {TEXT.name()}; }}
@@ -122,7 +126,9 @@ QListView, QTreeWidget {{ background: transparent; border: none; outline: none; 
 QTreeWidget::item {{ padding: 5px 4px; border-radius: 6px; }}
 QTreeWidget::item:hover {{ background: {HOVER}; }}
 QTreeWidget::item:selected {{ background: {accent_rgba(0.25)}; color: {TEXT.name()}; }}
-QTreeWidget::branch {{ background: transparent; }}
+QTreeWidget::branch, QTreeWidget::branch:selected, QTreeWidget::branch:hover {{ background: transparent; }}
+QTreeWidget::branch:has-children:closed {{ image: url({ASSETS}/chevron-right.svg); }}
+QTreeWidget::branch:has-children:open {{ image: url({ASSETS}/chevron-down.svg); }}
 
 QMenu {{
     background: {PANEL_SOLID}; border: 1px solid {BORDER}; border-radius: 10px; padding: 6px;
