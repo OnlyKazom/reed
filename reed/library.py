@@ -388,7 +388,16 @@ class RecentPanel(DragHost, QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 14, 10, 10)
         lay.setSpacing(4)
-        lay.addWidget(title)
+        self.clear_btn = QPushButton("Clear", objectName="ghost")
+        self.clear_btn.setCursor(Qt.PointingHandCursor)
+        self.clear_btn.setFocusPolicy(Qt.NoFocus)
+        self.clear_btn.setToolTip("Clear the recently opened list (the files themselves stay)")
+        self.clear_btn.clicked.connect(view.clear_recent)
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.addWidget(title, 1)
+        head.addWidget(self.clear_btn)
+        lay.addLayout(head)
         lay.addWidget(hint)
         lay.addSpacing(6)
         lay.addWidget(self.scroll, 1)
@@ -410,6 +419,7 @@ class RecentPanel(DragHost, QFrame):
             self.rows.insertWidget(i, RecentRow(self, path, where.get(path, [])))
         self.empty.setVisible(not recent)
         self.scroll.setVisible(bool(recent))
+        self.clear_btn.setVisible(bool(recent))
         self.view.thumbs.request(recent)
 
     def _thumb_ready(self, path):
@@ -812,6 +822,13 @@ class LibraryView(QWidget):
 
     def recent(self):
         return [p for p in (self.settings.value("recent", []) or []) if os.path.exists(p)][:30]
+
+    def clear_recent(self):
+        """Empty the recently opened list. It only holds links, so no file is touched."""
+        if QMessageBox.question(self, "Clear recently opened",
+                                "Clear the list of recently opened files?\n\nThe files themselves aren't deleted.") == QMessageBox.Yes:
+            self.settings.setValue("recent", [])
+            self.recent_panel.refresh()
 
     def forget_recent(self, path):
         self.settings.setValue("recent", [p for p in (self.settings.value("recent", []) or []) if p != path])
