@@ -200,67 +200,43 @@ object InkGeometry {
     }
 
     /**
-     * Filled outline of a pressure-sensitive pen stroke: left edge forward, a round cap, right edge
-     * back, a round cap. Where the stroke turns sharply the inner edge folds over itself, which a
-     * plain polygon would render as a notch, so a round joint is added there (all shapes are wound the
-     * same way, so with the non-zero rule they simply merge).
+     * The filled shape of a pressure-sensitive pen stroke, built as a union of simple convex pieces:
+     * a quadrilateral for every segment between samples plus a circle at every sample (the circles at
+     * both ends are the round caps; the ones in between fill the outside of every turn). Every piece is
+     * wound clockwise, so with the non-zero fill rule they always merge into one solid shape — sharp
+     * turns and the inner side of tight curves can never leave holes.
      */
     fun outline(points: FloatArray, base: Float): Path {
         val p = smooth(points, max(base * 0.35f, 0.25f))
         val n = p.size / 3
         val path = Path().apply { fillType = Path.FillType.WINDING }
         if (n == 0) return path
+        val half = FloatArray(n) { widthAt(base, p[3 * it + 2]) / 2 }
         if (n == 1 || totalLength(p) < base * 0.3f) {        // a dot
-            path.addCircle(p[0], p[1], widthAt(base, p[2]) / 2, Path.Direction.CW)
+            path.addCircle(p[0], p[1], half[0], Path.Direction.CW)
             return path
         }
-        val lx = FloatArray(n); val ly = FloatArray(n); val rx = FloatArray(n); val ry = FloatArray(n); val half = FloatArray(n)
-        for (i in 0 until n) {
-            val a = max(i - 1, 0); val b = min(i + 1, n - 1)
-            var dx = p[3 * b] - p[3 * a]; var dy = p[3 * b + 1] - p[3 * a + 1]
-            val d = hypot(dx, dy).takeIf { it > 1e-6f } ?: 1f
+        for (i in 0 until n - 1) {
+            val x0 = p[3 * i]; val y0 = p[3 * i + 1]; val x1 = p[3 * i + 3]; val y1 = p[3 * i + 4]
+            var dx = x1 - x0; var dy = y1 - y0
+            val d = hypot(dx, dy)
+            if (d < 1e-5f) continue
             dx /= d; dy /= d
-            half[i] = widthAt(base, p[3 * i + 2]) / 2
-            lx[i] = p[3 * i] - dy * half[i]; ly[i] = p[3 * i + 1] + dx * half[i]
-            rx[i] = p[3 * i] + dy * half[i]; ry[i] = p[3 * i + 1] - dx * half[i]
+            // corners: left/right of each end, perpendicular to this segment
+            val ax = x0 - dy * half[i]; val ay = y0 + dx * half[i]
+            val bx = x1 - dy * half[i + 1]; val by = y1 + dx * half[i + 1]
+            val cx = x1 + dy * half[i + 1]; val cy = y1 - dx * half[i + 1]
+            val ex = x0 + dy * half[i]; val ey = y0 - dx * half[i]
+            val area = (ax * by - bx * ay) + (bx * cy - cx * by) + (cx * ey - ex * cy) + (ex * ay - ax * ey)
+            if (area > 0) {            // positive area = clockwise on screen (y points down)
+                path.moveTo(ax, ay); path.lineTo(bx, by); path.lineTo(cx, cy); path.lineTo(ex, ey)
+            } else {
+                path.moveTo(ex, ey); path.lineTo(cx, cy); path.lineTo(bx, by); path.lineTo(ax, ay)
+            }
+            path.close()
         }
-        path.moveTo(lx[0], ly[0])
-        for (i in 1 until n) path.lineTo(lx[i], ly[i])
-        cap(path, p[3 * (n - 1)], p[3 * (n - 1) + 1], lx[n - 1], ly[n - 1], half[n - 1])
-        for (i in n - 1 downTo 0) path.lineTo(rx[i], ry[i])
-        cap(path, p[0], p[1], rx[0], ry[0], half[0])
-        path.close()
-        // round joints at sharp turns, wound the same way as the outline
-        val dir = if (signedArea(lx, ly, rx, ry) >= 0) Path.Direction.CCW else Path.Direction.CW
-        for (i in 1 until n - 1) {
-            if (turnAngle(p, i) > SHARP_TURN) path.addCircle(p[3 * i], p[3 * i + 1], half[i], dir)
-        }
+        for (i in 0 until n) path.addCircle(p[3 * i], p[3 * i + 1], half[i], Path.Direction.CW)
         return path
-    }
-
-    /** Half-circle from the current point (one edge) around (cx, cy) to the other edge. */
-    private fun cap(path: Path, cx: Float, cy: Float, fromX: Float, fromY: Float, r: Float) {
-        val start = atan2(fromY - cy, fromX - cx)
-        val segments = 8
-        for (k in 1..segments) {
-            val a = start - Math.PI.toFloat() * k / segments
-            path.lineTo(cx + r * cos(a), cy + r * sin(a))
-        }
-    }
-
-    private fun turnAngle(p: FloatArray, i: Int): Float {
-        val ax = p[3 * i] - p[3 * (i - 1)]; val ay = p[3 * i + 1] - p[3 * (i - 1) + 1]
-        val bx = p[3 * (i + 1)] - p[3 * i]; val by = p[3 * (i + 1) + 1] - p[3 * i + 1]
-        val la = hypot(ax, ay); val lb = hypot(bx, by)
-        if (la < 1e-6f || lb < 1e-6f) return 0f
-        return acos(((ax * bx + ay * by) / (la * lb)).coerceIn(-1f, 1f))
-    }
-
-    private fun signedArea(lx: FloatArray, ly: FloatArray, rx: FloatArray, ry: FloatArray): Float {
-        var s = 0f
-        val xs = lx.toList() + rx.reversed(); val ys = ly.toList() + ry.reversed()
-        for (i in xs.indices) { val j = (i + 1) % xs.size; s += xs[i] * ys[j] - xs[j] * ys[i] }
-        return s
     }
 
     private fun totalLength(p: FloatArray): Float {
@@ -300,7 +276,4 @@ object InkGeometry {
         return hypot(px - (ax + t * dx), py - (ay + t * dy))
     }
 
-    private const val SHARP_TURN = 0.6f        // radians (~35°)
-
-    @Suppress("unused") private fun nearlyEqual(a: Float, b: Float) = abs(a - b) < 1e-4f
 }

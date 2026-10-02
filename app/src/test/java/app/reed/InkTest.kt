@@ -66,6 +66,30 @@ class InkTest {
         assertFalse(back.canUndo)
     }
 
+    /** The bug seen on the tablet: white holes at sharp turns and stroke tips. Every centre-line point must be inked. */
+    @Test fun noHolesAtSharpTurnsOrTips() {
+        val shapes = mapOf(
+            "V" to floatArrayOf(10f, 10f, 0.9f, 25f, 60f, 1f, 40f, 10f, 0.9f),
+            "zigzag" to FloatArray(3 * 9) { k -> val i = k / 3; when (k % 3) { 0 -> 10f + i * 9f; 1 -> if (i % 2 == 0) 10f else 55f; else -> 0.2f + 0.1f * i } },
+            "hook" to floatArrayOf(10f, 50f, 0.5f, 30f, 50f, 0.6f, 32f, 48f, 0.8f, 31f, 46f, 1f, 12f, 47f, 1f),
+            "tight loop" to FloatArray(3 * 30) { k -> val i = k / 3; val t = i / 29f * 6.6f; when (k % 3) { 0 -> 40f + 6f * kotlin.math.cos(t) + i; 1 -> 40f + 6f * kotlin.math.sin(t); else -> 1f } },
+        )
+        for ((name, pts) in shapes) {
+            val scale = 4f
+            val bmp = android.graphics.Bitmap.createBitmap(500, 360, android.graphics.Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(bmp); c.drawColor(android.graphics.Color.WHITE); c.scale(scale, scale)
+            c.drawPath(InkGeometry.outline(pts, 4f), android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLUE })
+            val centre = InkGeometry.smooth(pts, 0.2f)
+            var holes = 0
+            for (i in centre.indices step 3) {
+                val px = (centre[i] * scale).toInt(); val py = (centre[i + 1] * scale).toInt()
+                if (px in 0 until 500 && py in 0 until 360 && android.graphics.Color.red(bmp.getPixel(px, py)) > 40) holes++
+            }
+            java.io.FileOutputStream(java.io.File(TestSupport.shots, "ink-$name.png")).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            assertEquals("$name has holes along its centre line", 0, holes)
+        }
+    }
+
     @Test fun sharpTurnsGetRoundJoints() {
         // a "v": down then sharply up again
         val v = floatArrayOf(0f, 0f, 1f, 5f, 10f, 1f, 10f, 0f, 1f)
