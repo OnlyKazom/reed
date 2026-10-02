@@ -637,8 +637,13 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
     val where = HashMap<String, MutableList<String>>()
     for (f in store.folders) for (p in store.files(f)) where.getOrPut(p) { mutableListOf() } += f.name
     var renaming by remember { mutableStateOf<String?>(null) }
+    var clearing by remember { mutableStateOf(false) }
     Column(modifier.clip(RoundedCornerShape(18.dp)).background(Reed.card).border(1.dp, Reed.border, RoundedCornerShape(18.dp)).padding(12.dp)) {
-        Text("Recently opened", style = Reed.heading)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Recently opened", style = Reed.heading, modifier = Modifier.weight(1f))
+            if (list.isNotEmpty()) Text("Clear", style = Reed.small, modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                .clickable { clearing = true }.padding(horizontal = 10.dp, vertical = 6.dp))
+        }
         Text("Long-press and drag a file onto a folder", style = Reed.small)
         Gap(8.dp)
         if (list.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Text("Files you open will show up here.", style = Reed.small) }
@@ -676,6 +681,9 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
             Icon(ReedIcons.get("file"), null, Modifier.size(18.dp), tint = Reed.text)
             Spacer(Modifier.width(8.dp)); Text("Open a file…", style = Reed.body)
         }
+    }
+    if (clearing) Confirm("Clear recently opened", "Clear the list of recently opened files?\n\nThe files themselves aren't deleted.", "Clear", danger = false) { ok ->
+        clearing = false; if (ok) data.clearRecents()
     }
     renaming?.let { p -> TextPrompt("Rename file", Formats.displayName(p), "Rename") { name -> renaming = null; if (name != null) data.renameFile(p, name) } }
 }

@@ -87,6 +87,18 @@ class LibraryUiTest {
         org.junit.Assert.assertTrue("row ${row.top} should be below the heading ${header.bottom}", row.top >= header.bottom)
     }
 
+    @Test fun clearRecentlyOpened() {
+        val book = data.store.files(data.store.folder(surgery)!!).single()
+        data.addRecent(book)
+        compose.waitForIdle()
+        compose.onNodeWithText("Clear").performClick()
+        compose.onAllNodesWithText("Clear").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()   // confirm
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), data.recents())
+        compose.onNodeWithText("Files you open will show up here.").assertExists()
+        org.junit.Assert.assertTrue("the file itself stays", java.io.File(book).exists())
+    }
+
     private fun openSurgery() {
         compose.waitForIdle()
         compose.onNodeWithText("surgery").performClick()

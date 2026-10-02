@@ -57,6 +57,9 @@ class AppData private constructor(context: Context) {
 
     fun forgetRecent(path: String) = setRecents(_recents.value.filter { it != path })
 
+    /** Empty the recently opened list. It only holds links, so no file is touched. */
+    fun clearRecents() = setRecents(emptyList())
+
     private fun setRecents(list: List<String>) {
         val l = list.take(40)
         prefs.edit().putString("recents", JSONArray(l).toString()).apply()
