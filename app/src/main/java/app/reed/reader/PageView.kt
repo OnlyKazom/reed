@@ -99,6 +99,143 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     private val wantRunnable = Runnable { sendWants() }
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())   // works even before the view is attached
 
+    // ------------------------------------------------------------------ scrollbar
+    // Hidden while you read. It fades in only while the pages move (or the controls are shown) and fades
+    // out a moment after they stop. While visible, its thin strip on the right edge can be grabbed to
+    // travel through the book; a small bubble then shows the page. Hidden, it takes no touches at all.
+
+    /** Keep the scrollbar shown (the reader's controls are open). */
+    var pinScrollbar = false
+        set(v) { field = v; if (v) showBar() else hideBarSoon() }
+    private var barAlpha = 0f
+    private var barGrow = 0f                      // 0 = thin, 1 = grabbed
+    private var barDragging = false
+    private var barGrab = 0f                      // where on the thumb the finger holds it
+    private val barAnim = android.animation.ValueAnimator().apply {
+        addUpdateListener { barAlpha = it.animatedValue as Float; invalidate() }
+    }
+    private val growAnim = android.animation.ValueAnimator().apply {
+        duration = 140; addUpdateListener { barGrow = it.animatedValue as Float; invalidate() }
+    }
+    private val hideBar = Runnable { if (!barDragging && !pinScrollbar) fadeBar(0f, 320) }
+    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bubblePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 30, 33, 46) }
+    private val bubbleText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(238, 240, 246); textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 14f, resources.displayMetrics)
+        typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+    }
+
+    private var barTarget = 0f
+
+    private fun fadeBar(to: Float, ms: Long) {
+        if (barAnim.isRunning) { if (barTarget == to) return } else if (barAlpha == to) return   // already on its way
+        barTarget = to
+        barAnim.cancel(); barAnim.setFloatValues(barAlpha, to); barAnim.duration = ms; barAnim.start()
+    }
+
+    private fun showBar() {
+        if (!scrollable()) return
+        if (barAlpha < 1f) fadeBar(1f, 120)
+        hideBarSoon()
+    }
+
+    private fun hideBarSoon() {
+        handler.removeCallbacks(hideBar)
+        handler.postDelayed(hideBar, BAR_LINGER_MS)
+    }
+
+    private fun scrollable() = contentH > height * 1.05f
+
+    /** For tests: is the scrollbar showing (and so grabbable)? */
+    val scrollbarShown get() = barAlpha >= 0.4f
+
+    private fun barTrack(): Pair<Float, Float> {
+        val top = (if (pinScrollbar) 86 else 18) * density
+        val bottom = height - (if (pinScrollbar) 96 else 18) * density
+        return top to max(top + 1, bottom)
+    }
+
+    private fun thumbLength(trackLen: Float) = (trackLen * height / contentH).coerceIn(44 * density, trackLen / 3)
+
+    /** Thumb top for the current scroll position. */
+    private fun thumbTop(): Float {
+        val (top, bottom) = barTrack()
+        val len = thumbLength(bottom - top)
+        val frac = if (contentH > height) offY / (contentH - height) else 0f
+        return top + frac.coerceIn(0f, 1f) * (bottom - top - len)
+    }
+
+    private fun drawScrollbar(c: Canvas) {
+        if (barAlpha <= 0.01f || !scrollable()) return
+        val (top, bottom) = barTrack()
+        val len = thumbLength(bottom - top)
+        val t = thumbTop()
+        val w = (3.5f + 3f * barGrow) * density
+        val right = width - 5 * density
+        // light grey with a faint dark rim: reads on white paper and on a black background alike;
+        // the accent colour while held
+        val idle = Color.argb(200, 178, 183, 196)
+        val held = Color.argb(240, 138, 180, 255)
+        barPaint.style = Paint.Style.FILL
+        barPaint.color = blendColor(idle, held, barGrow)
+        barPaint.alpha = (Color.alpha(barPaint.color) * barAlpha).toInt()
+        c.drawRoundRect(right - w, t, right, t + len, w / 2, w / 2, barPaint)
+        barPaint.style = Paint.Style.STROKE
+        barPaint.strokeWidth = density * 0.75f
+        barPaint.color = Color.argb((55 * barAlpha).toInt(), 0, 0, 0)
+        c.drawRoundRect(right - w, t, right, t + len, w / 2, w / 2, barPaint)
+        if (barGrow > 0.05f && sizes.isNotEmpty()) {
+            val label = "${currentPage() + 1}  /  ${sizes.size}"
+            val tw = bubbleText.measureText(label)
+            val ph = 32 * density; val pw = tw + 26 * density
+            val bx = right - w - 14 * density - pw
+            val by = (t + len / 2 - ph / 2).coerceIn(top, bottom - ph)
+            bubblePaint.alpha = (235 * barGrow * barAlpha).toInt()
+            bubbleText.alpha = (255 * barGrow * barAlpha).toInt()
+            c.drawRoundRect(bx, by, bx + pw, by + ph, ph / 2, ph / 2, bubblePaint)
+            c.drawText(label, bx + 13 * density, by + ph / 2 - (bubbleText.ascent() + bubbleText.descent()) / 2, bubbleText)
+        }
+    }
+
+    private fun blendColor(a: Int, b: Int, t: Float): Int = Color.argb(
+        (Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t).toInt(), (Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(), (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt())
+
+    /** A press on the visible scrollbar starts dragging it. */
+    private fun grabBar(e: MotionEvent): Boolean {
+        if (barAlpha < 0.4f || !scrollable() || e.x < width - BAR_TOUCH_DP * density) return false
+        val (top, bottom) = barTrack()
+        if (e.y < top - 16 * density || e.y > bottom + 16 * density) return false
+        val len = thumbLength(bottom - top)
+        val t = thumbTop()
+        barGrab = if (e.y in t..t + len) e.y - t else len / 2      // off the thumb: it jumps under the finger
+        barDragging = true
+        gestureActive = true
+        scroller.forceFinished(true)
+        handler.removeCallbacks(hideBar)
+        fadeBar(1f, 80)
+        growAnim.cancel(); growAnim.setFloatValues(barGrow, 1f); growAnim.start()
+        parent?.requestDisallowInterceptTouchEvent(true)
+        dragBar(e.y)
+        return true
+    }
+
+    private fun dragBar(y: Float) {
+        val (top, bottom) = barTrack()
+        val len = thumbLength(bottom - top)
+        val frac = ((y - barGrab - top) / (bottom - top - len)).coerceIn(0f, 1f)
+        offY = frac * (contentH - height)
+        onScrolled()
+    }
+
+    private fun releaseBar() {
+        barDragging = false
+        gestureActive = false
+        growAnim.cancel(); growAnim.setFloatValues(barGrow, 0f); growAnim.start()
+        scheduleWants()
+        hideBarSoon()
+    }
+
     // ------------------------------------------------------------------ appearance
 
     var night = false
@@ -437,6 +574,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             cursorPaint.color = if (night || blackBackground) Color.WHITE else Color.DKGRAY
             c.drawCircle(hoverX, hoverY, ERASER_RADIUS_DP * density, cursorPaint)
         }
+        drawScrollbar(c)
         scheduleWants()
     }
 
@@ -492,13 +630,15 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     // ================================================================== input
 
     private val scroller = OverScroller(context)
+    private var flinging = false
 
     override fun computeScroll() {
         if (scroller.computeScrollOffset()) {
             offX = scroller.currX.toFloat(); offY = scroller.currY.toFloat()
             onScrolled()
+            if (flinging) showBar()
             postInvalidateOnAnimation()
-        }
+        } else flinging = false
     }
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
@@ -508,6 +648,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             if (selecting) return true
             offX += dx; offY += dy
             onScrolled()
+            if (dy != 0f) showBar()
             return true
         }
 
@@ -515,6 +656,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             if (selecting) return true
             scroller.fling(offX.roundToInt(), offY.roundToInt(), -vx.roundToInt(), -vy.roundToInt(),
                 0, max(0f, contentW - width).roundToInt(), 0, max(0f, contentH - height).roundToInt())
+            flinging = true
             postInvalidateOnAnimation()
             return true
         }
@@ -570,6 +712,16 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         if (rects.isEmpty()) return true
         val action = e.actionMasked
         if (isPen(e, 0)) lastStylusTime = SystemClock.uptimeMillis()
+
+        // --- the scrollbar, while it's visible
+        if (barDragging) {
+            when (action) {
+                MotionEvent.ACTION_MOVE -> dragBar(e.y)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> releaseBar()
+            }
+            return true
+        }
+        if (action == MotionEvent.ACTION_DOWN && grabBar(e)) return true
 
         // --- the pen draws (unless the hand tool is chosen: then it behaves like a finger)
         if (action == MotionEvent.ACTION_DOWN && isPen(e) && penTool(e) != Tool.NONE) {
@@ -856,6 +1008,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         const val BASE_PIXELS = 6_000_000f
         const val ERASER_RADIUS_DP = 10f
         const val PALM_GUARD_MS = 400L
+        const val BAR_LINGER_MS = 1100L       // the scrollbar stays this long after the pages stop
+        const val BAR_TOUCH_DP = 30           // width of the strip that grabs it (only while visible)
         const val MARKER_ALPHA = 110
         val BACKDROP = Color.rgb(20, 22, 30)
 

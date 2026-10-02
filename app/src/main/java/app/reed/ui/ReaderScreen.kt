@@ -52,6 +52,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -167,6 +171,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         }
     }
     LaunchedEffect(night, black) { view.night = night; view.blackBackground = black }
+    LaunchedEffect(ui) { view.pinScrollbar = ui }          // the scrollbar stays up while the controls are open
     LaunchedEffect(tool, penColor, penWidth, markerColor, markerWidth) {
         view.tool = tool; view.penColor = penColor; view.penWidth = penWidth; view.markerColor = markerColor; view.markerWidth = markerWidth
         data.prefs.edit().putString("tool", tool.name).putInt("pen_color", penColor).putFloat("pen_width", penWidth)
@@ -247,7 +252,6 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
                 markerWidth, { markerWidth = it }, canUndo, canRedo, { view.undo() }, { view.redo() })
         }
 
-        if (ui && (info?.sizes?.size ?: 0) > 1) Scrubber(page, info!!.sizes.size, { view.goToPage(it) }, Modifier.align(Alignment.CenterEnd))
 
         AnimatedVisibility(tocOpen, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.padding(start = 14.dp, top = 74.dp, bottom = 14.dp)) {
             Contents(info?.toc.orEmpty(), page, Modifier.onGloballyPositioned { popups["toc-panel"] = it.boundsInRoot() }) { entry ->
@@ -321,34 +325,52 @@ private fun InkPalette(
     markerColor: Int, onMarkerColor: (Int) -> Unit, markerWidth: Float, onMarkerWidth: (Float) -> Unit,
     canUndo: Boolean, canRedo: Boolean, onUndo: () -> Unit, onRedo: () -> Unit,
 ) {
-    Row(Modifier.height(60.dp).panel(RoundedCornerShape(30.dp)).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconBtn("hand", "Hand: the pen scrolls", { onTool(Tool.NONE) }, selected = tool == Tool.NONE)
-        IconBtn("pen", "Pen", { onTool(Tool.PEN) }, selected = tool == Tool.PEN)
-        IconBtn("highlighter", "Highlighter", { onTool(Tool.HIGHLIGHTER) }, selected = tool == Tool.HIGHLIGHTER)
-        IconBtn("eraser", "Eraser", { onTool(Tool.ERASER) }, selected = tool == Tool.ERASER)
+    @Composable fun Divider() = Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(22.dp).background(Reed.border))
+    Row(Modifier.height(50.dp).panel(RoundedCornerShape(25.dp)).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconBtn("hand", "Hand: the pen scrolls", { onTool(Tool.NONE) }, selected = tool == Tool.NONE, size = 38.dp)
+        IconBtn("pen", "Pen", { onTool(Tool.PEN) }, selected = tool == Tool.PEN, size = 38.dp)
+        IconBtn("highlighter", "Highlighter", { onTool(Tool.HIGHLIGHTER) }, selected = tool == Tool.HIGHLIGHTER, size = 38.dp)
+        IconBtn("eraser", "Eraser", { onTool(Tool.ERASER) }, selected = tool == Tool.ERASER, size = 38.dp)
         if (tool == Tool.PEN || tool == Tool.HIGHLIGHTER) {
-            Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(28.dp).background(Reed.border))
-            val colors = if (tool == Tool.PEN) Reed.penColors else Reed.markerColors
-            val current = if (tool == Tool.PEN) penColor else markerColor
-            colors.forEach { c ->
-                Box(Modifier.size(34.dp).clip(CircleShape).border(if (c == current) 2.dp else 0.dp, Reed.text, CircleShape).padding(5.dp)
-                    .clip(CircleShape).background(Color(c)).clickable { if (tool == Tool.PEN) onPenColor(c) else onMarkerColor(c) })
+            Divider()
+            val pen = tool == Tool.PEN
+            val colors = if (pen) Reed.penColors else Reed.markerColors
+            val current = if (pen) penColor else markerColor
+            // a tray of inks: each colour is a little pen tip; the chosen one stands up out of the tray
+            Row(Modifier.height(50.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.Bottom) {
+                colors.forEach { c -> InkTip(Color(c), c == current, chisel = !pen) { if (pen) onPenColor(c) else onMarkerColor(c) } }
             }
-            Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(28.dp).background(Reed.border))
-            val widths = if (tool == Tool.PEN) Reed.penWidths else Reed.markerWidths
-            val w = if (tool == Tool.PEN) penWidth else markerWidth
+            Divider()
+            val widths = if (pen) Reed.penWidths else Reed.markerWidths
+            val w = if (pen) penWidth else markerWidth
             widths.forEachIndexed { i, wv ->
-                Box(Modifier.size(36.dp).clip(CircleShape).background(if (wv == w) Reed.accent.copy(alpha = 0.24f) else Color.Transparent)
-                    .clickable { if (tool == Tool.PEN) onPenWidth(wv) else onMarkerWidth(wv) }, contentAlignment = Alignment.Center) {
-                    Box(Modifier.size((4 + i * 4).dp).clip(CircleShape).background(Reed.text))
+                Box(Modifier.size(30.dp).clip(CircleShape).background(if (wv == w) Reed.accent.copy(alpha = 0.24f) else Color.Transparent)
+                    .clickable { if (pen) onPenWidth(wv) else onMarkerWidth(wv) }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.size((3 + i * 3).dp).clip(CircleShape).background(if (wv == w) Reed.text else Reed.dim))
                 }
             }
         }
-        Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(28.dp).background(Reed.border))
-        IconBtn("undo", "Undo", onUndo, enabled = canUndo)
-        IconBtn("redo", "Redo", onRedo, enabled = canRedo)
+        Divider()
+        IconBtn("undo", "Undo", onUndo, enabled = canUndo, size = 38.dp)
+        IconBtn("redo", "Redo", onRedo, enabled = canRedo, size = 38.dp)
     }
 }
+
+/** One ink in the palette: a slim tip (rounded for the pen, chiselled for the highlighter) that rises when chosen. */
+@Composable
+private fun InkTip(color: Color, chosen: Boolean, chisel: Boolean, onClick: () -> Unit) {
+    val height by animateDpAsState(if (chosen) 30.dp else 19.dp, tween(160), label = "tip")
+    val shape = if (chisel) RoundedCornerShape(topStart = 2.dp, topEnd = 7.dp, bottomStart = 3.dp, bottomEnd = 3.dp)
+                else RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 3.dp, bottomEnd = 3.dp)
+    Box(Modifier.width(26.dp).fillMaxHeight().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+        .padding(bottom = 9.dp), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.width(if (chisel) 14.dp else 11.dp).height(height).clip(shape)
+            .background(Brush.horizontalGradient(listOf(color, lerp(color, Color.Black, 0.22f))))
+            .border(1.dp, Color.White.copy(alpha = if (chosen) 0.55f else 0.16f), shape))
+    }
+}
+
+private fun lerp(a: Color, b: Color, t: Float) = Color(a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t)
 
 @Composable
 internal fun Contents(toc: List<TocEntry>, page: Int, modifier: Modifier, onPick: (TocEntry) -> Unit) {
@@ -432,21 +454,3 @@ private fun SelectionBar(anchor: RectF, onCopy: () -> Unit, onHighlight: (Int) -
     }
 }
 
-/** A thin page scrubber along the right edge (only while the controls are shown). */
-@Composable
-private fun Scrubber(page: Int, pages: Int, onPage: (Int) -> Unit, modifier: Modifier) {
-    var h by remember { mutableFloatStateOf(1f) }
-    Box(modifier.padding(end = 6.dp, top = 90.dp, bottom = 100.dp).width(28.dp).fillMaxHeight()
-        .onGloballyPositioned { h = it.size.height.toFloat() }
-        .pointerInput(pages) {
-            detectTapGestures { o -> onPage(((o.y / h) * (pages - 1)).roundToInt().coerceIn(0, pages - 1)) }
-        }
-        .pointerInput(pages) {
-            detectDragGestures { change, _ -> onPage(((change.position.y / h) * (pages - 1)).roundToInt().coerceIn(0, pages - 1)) }
-        }) {
-        Box(Modifier.align(Alignment.Center).width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(Color(0x33FFFFFF)))
-        val frac = page / (pages - 1f).coerceAtLeast(1f)
-        Box(Modifier.align(Alignment.TopCenter).offset { IntOffset(0, (frac * (h - 46.dp.toPx())).roundToInt()) }
-            .size(10.dp, 46.dp).clip(RoundedCornerShape(5.dp)).background(Reed.accent))
-    }
-}

@@ -170,4 +170,52 @@ class PageViewTest {
         val c = b.getPixel(400, 1500)          // page paper area
         assertTrue("paper is dark at night", Color.red(c) < 80)
     }
+
+    private fun finger(points: List<Pair<Float, Float>>, stepMs: Long = 16) {
+        downTime = SystemClock.uptimeMillis()
+        var t = downTime
+        points.forEachIndexed { k, (x, y) ->
+            val action = when (k) { 0 -> MotionEvent.ACTION_DOWN; points.size - 1 -> MotionEvent.ACTION_UP; else -> MotionEvent.ACTION_MOVE }
+            view.onTouchEvent(event(action, x, y, 1f, MotionEvent.TOOL_TYPE_FINGER, t = t)); t += stepMs
+        }
+    }
+
+    private fun drag(x: Float, y0: Float, y1: Float) = finger(listOf(x to y0) + (1..20).map { x to y0 + (y1 - y0) * it / 20f } + listOf(x to y1))
+
+    /** Hidden while reading; appears while the pages move; can be grabbed then; fades away again. */
+    @Test fun scrollbarAppearsOnlyWhileMovingAndCanBeDragged() {
+        assertTrue("hidden at first", !view.scrollbarShown)
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)   // not a palm
+        // a finger drag along the right edge while it's hidden is plain scrolling, not a jump
+        drag(2545f, 1200f, 800f)
+        shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
+        assertEquals("plain scroll stays on the first page", 0, view.position().first)
+        assertTrue("shown while the pages move", view.scrollbarShown)
+        // grab it and pull it to the bottom: the end of the document
+        drag(2545f, 200f, 1590f)
+        assertEquals(view.pageCount - 1, view.currentPage())
+        // grab it mid-way and look at the page bubble
+        downTime = SystemClock.uptimeMillis()
+        view.onTouchEvent(event(MotionEvent.ACTION_DOWN, 2545f, 800f, 1f, MotionEvent.TOOL_TYPE_FINGER))
+        shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+        settle(); shot("pageview-scrollbar-held.png")
+        view.onTouchEvent(event(MotionEvent.ACTION_UP, 2545f, 800f, 1f, MotionEvent.TOOL_TYPE_FINGER))
+        // it fades out after a moment of stillness, and then the edge is just page again
+        shadowOf(Looper.getMainLooper()).idleFor(2000, TimeUnit.MILLISECONDS)
+        assertTrue("gone when still", !view.scrollbarShown)
+        val before = view.position()
+        view.onTouchEvent(event(MotionEvent.ACTION_DOWN, 2545f, 100f, 1f, MotionEvent.TOOL_TYPE_FINGER))
+        view.onTouchEvent(event(MotionEvent.ACTION_UP, 2545f, 100f, 1f, MotionEvent.TOOL_TYPE_FINGER))
+        assertEquals("a tap on the hidden bar doesn't jump", before.first, view.position().first)
+    }
+
+    @Test fun scrollbarStaysWhileControlsAreOpen() {
+        view.pinScrollbar = true
+        shadowOf(Looper.getMainLooper()).idleFor(3000, TimeUnit.MILLISECONDS)
+        assertTrue(view.scrollbarShown)
+        settle(); shot("pageview-scrollbar-pinned.png")
+        view.pinScrollbar = false
+        shadowOf(Looper.getMainLooper()).idleFor(2000, TimeUnit.MILLISECONDS)
+        assertTrue(!view.scrollbarShown)
+    }
 }
