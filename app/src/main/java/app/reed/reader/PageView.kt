@@ -370,8 +370,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             if (i in sizes.indices && !fresh(i)) items += DocEngine.RenderItem(i, baseScale(i), null)
         }
         detail.keys.filter { it !in vis }.forEach { detail.remove(it)?.bitmap?.recycle() }
-        val sig = items.joinToString { "${it.page}/${it.scale}/${it.clip}" }
-        if (sig != lastWant) { lastWant = sig; engine.want(p, items) }
+        val sig = items.joinToString { "${it.page}/${it.scale}/${it.clip}" } + " on screen " + vis.joinToString()
+        if (sig != lastWant) { lastWant = sig; engine.want(p, items, vis) }
         val needText = vis.filter { it !in texts }
         val tsig = needText.joinToString()
         if (tsig != lastText) { lastText = tsig; engine.wantText(p, needText) }

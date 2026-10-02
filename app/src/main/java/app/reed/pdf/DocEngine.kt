@@ -40,10 +40,18 @@ class PageText(val boxes: FloatArray, val chars: String, val lines: IntArray) {
  *
  * Render and text requests *replace* earlier ones: when you zoom or fling on, pages that are no
  * longer needed are simply never rendered. Order of work: open, renders, text, search, thumbnails.
+ *
+ * Some PDFs make MuPDF hold a huge amount of memory for as long as they're open — in Harrison's
+ * 22nd edition about 1 page in 30 has a ~190 KB picture whose data inflates to ~1 GB when decoded.
+ * The engine notes pages whose rendering makes native memory jump by [HEAVY_PAGE_MB]; once none of
+ * them is on screen and there's nothing to do, it closes its documents (they reopen by themselves on
+ * the next request, in ~0.1 s). While such a page is visible the memory is kept, so zooming stays fast.
+ * (Native memory also holds the reader's page bitmaps, so only the jump is a reliable signal.)
  */
 class DocEngine(
     private val post: (Runnable) -> Unit = Handler(Looper.getMainLooper())::post,
     private val renderer: (Page, Float, RectF?, Rect) -> Bitmap = testRenderer ?: ::androidRender,
+    private val memoryMb: () -> Long = { android.os.Debug.getNativeHeapAllocatedSize() / (1 shl 20) },
 ) {
     class RenderItem(val page: Int, val scale: Float, val clip: RectF?)
 
@@ -63,6 +71,12 @@ class DocEngine(
     private var search: SearchTask? = null
     private val thumbs = ArrayDeque<Triple<String, Int, (Bitmap?) -> Unit>>()
     @Volatile private var running = true
+    private val passwords = HashMap<String, String?>()     // every document opened, so it can be reopened after a recycle
+    private val toClose = HashSet<String>()
+    private val heavy = HashSet<Pair<String, Int>>()       // pages whose rendering made memory balloon
+    private var visible = HashSet<Pair<String, Int>>()     // pages the reader shows right now
+    /** How many times documents were closed to free memory (for tests). */
+    @Volatile var recycles = 0; private set
 
     private class SearchTask(val path: String, val sid: Int, val query: String, var page: Int, val forward: Boolean, var checked: Int = 0)
 
@@ -73,8 +87,11 @@ class DocEngine(
     fun open(path: String, password: String? = null, done: (Result<DocInfo>) -> Unit) =
         submit { opens.addLast((path to password) to done) }
 
-    fun want(path: String, items: List<RenderItem>) =
-        submit { renders = ArrayDeque(renders.filter { it.first != path } + items.map { path to it }) }
+    /** [visible] = the pages on screen (items only lists the ones that still need rendering). */
+    fun want(path: String, items: List<RenderItem>, visible: List<Int> = items.map { it.page }) = submit {
+        renders = ArrayDeque(renders.filter { it.first != path } + items.map { path to it })
+        this.visible = HashSet(this.visible.filter { it.first != path } + visible.map { path to it })
+    }
 
     fun wantText(path: String, pages: List<Int>) =
         submit { texts = ArrayDeque(texts.filter { it.first != path } + pages.map { path to it }) }
@@ -86,11 +103,15 @@ class DocEngine(
 
     fun thumbnail(path: String, widthPx: Int, done: (Bitmap?) -> Unit) = submit { thumbs.addLast(Triple(path, widthPx, done)) }
 
-    /** Stop work for a document (it stays open a while, so reopening it is instant). */
+    /** Stop work for a document and free it (reopening takes ~0.1 s even for huge books). */
     fun close(path: String) = submit {
         renders = ArrayDeque(renders.filter { it.first != path })
         texts = ArrayDeque(texts.filter { it.first != path })
         if (search?.path == path) search = null
+        visible = HashSet(visible.filter { it.first != path })
+        heavy.removeAll { it.first == path }
+        passwords.remove(path)
+        toClose += path                // destroyed by the engine thread, never while it's drawing from it
     }
 
     fun shutdown() = submit { running = false }
@@ -103,7 +124,12 @@ class DocEngine(
         while (running) {
             var task: (() -> Unit)? = null
             synchronized(lock) {
-                while (running && opens.isEmpty() && renders.isEmpty() && texts.isEmpty() && search == null && thumbs.isEmpty()) lock.wait()
+                closePending()
+                while (running && opens.isEmpty() && renders.isEmpty() && texts.isEmpty() && search == null && thumbs.isEmpty()) {
+                    closePending()
+                    recycleIfBig()
+                    lock.wait()
+                }
                 task = when {
                     opens.isNotEmpty() -> opens.removeFirst().let { (req, done) -> { doOpen(req.first, req.second, done) } }
                     renders.isNotEmpty() -> renders.removeFirst().let { (p, item) -> { doRender(p, item) } }
@@ -123,7 +149,29 @@ class DocEngine(
         synchronized(lock) { docs.values.forEach { it.destroy() }; docs.clear() }
     }
 
-    private fun doc(path: String): Document? = synchronized(lock) { docs[path] }
+    private fun doc(path: String): Document? {
+        synchronized(lock) { docs[path]?.let { return it } }
+        if (!synchronized(lock) { path in passwords }) return null
+        // closed to free memory: reopen quietly
+        val doc = runCatching { openFast(path).also { d -> passwords[path]?.let { d.authenticatePassword(it) } } }.getOrNull() ?: return null
+        synchronized(lock) { docs[path] = doc }
+        return doc
+    }
+
+    /** Called on the engine thread with the lock held. */
+    private fun closePending() {
+        for (p in toClose) if (p !in passwords) docs.remove(p)?.destroy()     // (unless reopened meanwhile)
+        toClose.clear()
+    }
+
+    /** Called with the lock held, when there's nothing to do. */
+    private fun recycleIfBig() {
+        if (docs.isEmpty() || heavy.isEmpty() || heavy.any { it in visible }) return
+        heavy.clear()
+        docs.values.forEach { it.destroy() }
+        docs.clear()
+        recycles++
+    }
 
     private fun doOpen(path: String, password: String?, done: (Result<DocInfo>) -> Unit) {
         val result = runCatching {
@@ -133,9 +181,11 @@ class DocEngine(
             }
             synchronized(lock) {
                 docs[path] = doc
+                passwords[path] = password
                 while (docs.size > MAX_OPEN_DOCS) {
                     val eldest = docs.keys.first()
                     docs.remove(eldest)?.destroy()
+                    passwords.remove(eldest)
                 }
             }
             val n = doc.countPages()
@@ -161,7 +211,9 @@ class DocEngine(
         if (item.page !in 0 until doc.countPages()) return
         val page = doc.loadPage(item.page)
         try {
+            val before = memoryMb()
             val bitmap = renderer(page, item.scale, item.clip, page.bounds)
+            if (memoryMb() - before > HEAVY_PAGE_MB) synchronized(lock) { heavy += path to item.page }
             post(Runnable { listener?.onRendered(path, item.page, item.scale, item.clip, bitmap) })
         } finally {
             page.destroy()
@@ -262,6 +314,7 @@ class DocEngine(
         const val MAX_PAGE_PIXELS = 24_000_000
         const val MAX_OPEN_DOCS = 3
         const val SEARCH_STEP = 8
+        const val HEAVY_PAGE_MB = 300
 
         /** Tests on a PC set this: Android's drawing device isn't available there. */
         @Volatile var testRenderer: ((Page, Float, RectF?, Rect) -> Bitmap)? = null

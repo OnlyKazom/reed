@@ -134,4 +134,34 @@ class DocEngineTest {
         // a word-sized box on the page — MuPDF's own Rect(Quad) gave an infinite one, painting the whole page
         assertTrue("hit box $r", r.top >= 0 && r.top < 100 && r.width() in 20f..300f && r.height() in 5f..60f)
     }
+
+    /** A page that makes memory balloon (Harrison's has real ones) is kept while on screen, then freed. */
+    @Test fun freesMemoryOnceAHeavyPageIsOffScreen() {
+        var mem = 100L
+        val eng = DocEngine(post = { it.run() }, memoryMb = { mem },
+            renderer = { page, scale, clip, bounds -> DocEngine.pixmapRender(page, scale, clip, bounds).also { if (pageNo == 3) mem = 1300 } })
+        val latch = CountDownLatch(1)
+        var info: DocInfo? = null
+        eng.open(TestSupport.sample("sample.pdf").path) { info = it.getOrThrow(); latch.countDown() }
+        assertTrue(latch.await(30, TimeUnit.SECONDS))
+        fun show(p: Int) {
+            val done = CountDownLatch(1)
+            eng.listener = object : DocEngine.Listener {
+                override fun onRendered(path: String, page: Int, scale: Float, clip: RectF?, bitmap: Bitmap) { if (page == p) done.countDown() }
+            }
+            pageNo = p
+            eng.want(info!!.path, listOf(DocEngine.RenderItem(p, 1f, null)), listOf(p))
+            assertTrue("page $p rendered", done.await(30, TimeUnit.SECONDS))
+            Thread.sleep(300)                     // let the engine go idle
+        }
+        show(3)
+        assertEquals("kept while the heavy page is on screen", 0, eng.recycles)
+        show(5)
+        assertEquals("freed once it's off screen", 1, eng.recycles)
+        mem = 100
+        show(7)                                    // the document reopens by itself
+        eng.shutdown()
+    }
+
+    @Volatile private var pageNo = -1
 }
