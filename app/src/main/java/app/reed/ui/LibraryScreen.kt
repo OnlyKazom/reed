@@ -702,7 +702,7 @@ private fun HelpDialog(onClose: () -> Unit) {
         "Back" to "Close a panel → hide controls → back to the library",
         "Library: long-press & drag" to "Move files, groups, columns and folders",
     )
-    androidx.compose.material3.AlertDialog(
+    ReedAlert(
         onDismissRequest = onClose, containerColor = Reed.panelSolid,
         title = { Text("Gestures & pen", style = Reed.heading) },
         text = {

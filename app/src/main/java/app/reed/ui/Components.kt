@@ -1,6 +1,18 @@
 package app.reed.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,7 +35,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -120,7 +131,7 @@ fun TextPrompt(title: String, initial: String, confirm: String, onDone_: (String
     val onDone = once(onDone_)       // a double tap on the button must not create things twice
     var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
     val focus = remember { FocusRequester() }
-    AlertDialog(
+    ReedAlert(
         onDismissRequest = { onDone(null) },
         containerColor = Reed.panelSolid,
         title = { Text(title, style = Reed.heading) },
@@ -141,7 +152,7 @@ fun TextPrompt(title: String, initial: String, confirm: String, onDone_: (String
 @Composable
 fun Confirm(title: String, message: String, confirm: String, danger: Boolean = true, onDone_: (Boolean) -> Unit) {
     val onDone = once(onDone_)
-    AlertDialog(
+    ReedAlert(
         onDismissRequest = { onDone(false) },
         containerColor = Reed.panelSolid,
         title = { Text(title, style = Reed.heading) },
@@ -165,7 +176,7 @@ fun FolderDialog(title: String, name: String, color: String, emoji: String, onDo
     var n by remember { mutableStateOf(TextFieldValue(name, TextRange(0, name.length))) }
     var c by remember { mutableStateOf(color) }
     var e by remember { mutableStateOf(emoji) }
-    AlertDialog(
+    ReedAlert(
         onDismissRequest = { onDone(null) },
         containerColor = Reed.panelSolid,
         title = { Text(title, style = Reed.heading) },
@@ -198,6 +209,50 @@ fun FolderDialog(title: String, name: String, color: String, emoji: String, onDo
         confirmButton = { TextButton({ if (n.text.isNotBlank()) onDone(Triple(n.text.trim(), c, e)) }) { Text(if (name.isEmpty()) "Create" else "Save", color = Reed.accent) } },
         dismissButton = { TextButton({ onDone(null) }) { Text("Cancel", color = Reed.dim) } },
     )
+}
+
+/**
+ * reed's dialog. Drop-in for Material's AlertDialog, but the dialog window gets no system dim, blur or
+ * animation: on MagicOS those made the whole library vanish into a blur for a moment (a "flash")
+ * before the dialog appeared. reed draws its own backdrop instead, in the same frame.
+ */
+@Composable
+fun ReedAlert(
+    onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: (@Composable () -> Unit)? = null,
+    title: @Composable () -> Unit, text: @Composable () -> Unit, containerColor: Color = Reed.panelSolid,
+) {
+    Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val view = LocalView.current
+        SideEffect { (view.parent as? DialogWindowProvider)?.window?.let(::plainWindow) }
+        val shown = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { shown.animateTo(1f, tween(110)) }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.background(Color.Black.copy(alpha = 0.45f))
+            .pointerInput(Unit) { detectTapGestures { onDismissRequest() } }.imePadding().padding(24.dp),
+            contentAlignment = Alignment.Center) {
+            Column(Modifier.widthIn(min = 280.dp, max = 600.dp).clip(RoundedCornerShape(24.dp)).background(containerColor)
+                .border(1.dp, Reed.border, RoundedCornerShape(24.dp))
+                .pointerInput(Unit) { detectTapGestures { } }          // taps on the card don't close it
+                .padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 12.dp)) {
+                title()
+                Gap(14.dp)
+                Box(Modifier.padding(end = 8.dp)) { text() }
+                Gap(14.dp)
+                Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(4.dp)) { dismissButton?.invoke(); confirmButton() }
+            }
+        }
+    }
+}
+
+private fun plainWindow(w: android.view.Window) {
+    w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+    w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+    w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND or android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+    w.setDimAmount(0f)
+    w.setWindowAnimations(0)
+    if (android.os.Build.VERSION.SDK_INT >= 31) {
+        w.attributes = w.attributes.apply { blurBehindRadius = 0 }
+        w.setBackgroundBlurRadius(0)
+    }
 }
 
 /** Wraps a dialog's result callback so only the first call goes through. */
