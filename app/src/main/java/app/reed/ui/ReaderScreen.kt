@@ -112,7 +112,6 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     var selection by remember { mutableStateOf<Pair<String, RectF>?>(null) }
     var page by remember { mutableIntStateOf(0) }
     var zoom by remember { mutableFloatStateOf(1f) }
-    var fit by remember { mutableStateOf<String?>("width") }
     var canUndo by remember { mutableStateOf(false) }
     var canRedo by remember { mutableStateOf(false) }
     var night by remember { mutableStateOf(data.bool("night", false)) }
@@ -161,7 +160,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     LaunchedEffect(Unit) {
         view.callbacks = object : PageView.Callbacks {
             override fun onPage(page_: Int) { page = page_ }
-            override fun onZoom(zoom_: Float, fit_: String?) { zoom = zoom_; fit = fit_ }
+            override fun onZoom(zoom_: Float, fit_: String?) { zoom = zoom_ }
             override fun onSelection(text: String?, anchor: RectF?) { selection = if (text != null && anchor != null) text to anchor else null }
             override fun onTap() { tocOpen = false; searchOpen = false }
             override fun onSearch(found: Boolean?, checked: Int, total: Int) {
@@ -237,10 +236,9 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         AnimatedVisibility(ui, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.padding(start = 70.dp, end = 14.dp, top = 12.dp)) {
             Toolbar(
                 title = info?.title?.ifEmpty { null } ?: Formats.displayName(path), page = page, pages = info?.sizes?.size ?: 0,
-                fit = fit, night = night, black = black, hasToc = !info?.toc.isNullOrEmpty(), tocOpen = tocOpen,
+                night = night, black = black, hasToc = !info?.toc.isNullOrEmpty(), tocOpen = tocOpen,
                 onBack = onBack, onPage = { view.goToPage(it) },
                 onZoomOut = { view.zoomBy(1 / 1.2f) }, onZoomIn = { view.zoomBy(1.2f) },
-                onFitWidth = { view.setFit("width") }, onFitPage = { view.setFit("page") },
                 onToc = { tocOpen = !tocOpen }, onSearch = { searchOpen = true },
                 onNight = { night = !night; data.setBool("night", night) }, onBlack = { black = !black; data.setBool("black_bg", black) },
                 popups = popups,
@@ -293,8 +291,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
 
 @Composable
 private fun Toolbar(
-    title: String, page: Int, pages: Int, fit: String?, night: Boolean, black: Boolean, hasToc: Boolean, tocOpen: Boolean,
-    onBack: () -> Unit, onPage: (Int) -> Unit, onZoomOut: () -> Unit, onZoomIn: () -> Unit, onFitWidth: () -> Unit, onFitPage: () -> Unit,
+    title: String, page: Int, pages: Int, night: Boolean, black: Boolean, hasToc: Boolean, tocOpen: Boolean,
+    onBack: () -> Unit, onPage: (Int) -> Unit, onZoomOut: () -> Unit, onZoomIn: () -> Unit,
     onToc: () -> Unit, onSearch: () -> Unit, onNight: () -> Unit, onBlack: () -> Unit, popups: HashMap<String, Rect>,
 ) {
     var pageText by remember(page) { mutableStateOf("${page + 1}") }
@@ -308,8 +306,6 @@ private fun Toolbar(
             modifier = Modifier.width(56.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x14FFFFFF)).padding(vertical = 8.dp))
         Text(" / $pages", style = Reed.small, modifier = Modifier.padding(end = 8.dp))
         IconBtn("zoom-out", "Zoom out", onZoomOut)
-        IconBtn("fit-width", "Fit width", onFitWidth, selected = fit == "width")
-        IconBtn("fit-page", "Fit page", onFitPage, selected = fit == "page")
         IconBtn("zoom-in", "Zoom in", onZoomIn)
         Spacer(Modifier.width(6.dp))
         IconBtn("toc", "Contents", onToc, selected = tocOpen, enabled = hasToc, modifier = Modifier.onGloballyPositioned { popups["toc-button"] = it.boundsInRoot() })
