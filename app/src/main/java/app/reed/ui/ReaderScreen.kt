@@ -399,9 +399,10 @@ internal fun tocParents(toc: List<TocEntry>): IntArray {
 @Composable
 private fun SearchBar(query: String, onQuery: (String) -> Unit, status: String, onFind: (Boolean) -> Unit, onClose: () -> Unit, modifier: Modifier) {
     val focus = remember { FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     Row(modifier.height(56.dp).panel().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicTextField(query, onQuery, singleLine = true, textStyle = Reed.body, cursorBrush = SolidColor(Reed.accent),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onFind(true) }),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onFind(true); keyboard?.hide() }),   // the keyboard would cover the result
             decorationBox = { inner -> Box(Modifier.width(240.dp).padding(horizontal = 8.dp)) { if (query.isEmpty()) Text("Find in document", style = Reed.body.copy(color = Reed.dim)); inner() } },
             modifier = Modifier.focusRequester(focus))
         if (status.isNotEmpty()) Text(status, style = Reed.small, modifier = Modifier.padding(horizontal = 6.dp))

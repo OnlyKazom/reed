@@ -1,6 +1,7 @@
 package app.reed
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -57,6 +58,8 @@ class DragDropTest {
         compose.waitForIdle()
         val data = AppData.get(ApplicationProvider.getApplicationContext())
         assertEquals(listOf("book.epub"), data.store.files(data.store.folder(folderId)!!).map { File(it).name })
+        // and the board shows it straight away (on the tablet it only appeared after re-entering the folder)
+        compose.onAllNodesWithText("Long-press a file and drop it here").assertCountEquals(0)
     }
 
     /** Seen on the tablet: two identical folders — a double tap on "Create" must only create one. */

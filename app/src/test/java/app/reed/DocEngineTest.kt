@@ -130,6 +130,8 @@ class DocEngineTest {
         engine.search(info.path, 1, "Chapter 7", 2, true)
         assertTrue(latch.await(30, TimeUnit.SECONDS))
         assertEquals(6, found)
-        assertTrue(hits!!.single().top < 100)
+        val r = hits!!.single()
+        // a word-sized box on the page — MuPDF's own Rect(Quad) gave an infinite one, painting the whole page
+        assertTrue("hit box $r", r.top >= 0 && r.top < 100 && r.width() in 20f..300f && r.height() in 5f..60f)
     }
 }

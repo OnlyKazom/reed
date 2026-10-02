@@ -221,9 +221,11 @@ class DocEngine(
             val page = doc.loadPage(pageNo)
             val hits = try {
                 val b = page.bounds
-                page.search(s.query).orEmpty().map { quads ->
-                    val r = Rect(quads[0]).also { for (q in quads.drop(1)) it.union(Rect(q)) }
-                    RectF(r.x0 - b.x0, r.y0 - b.y0, r.x1 - b.x0, r.y1 - b.y0)
+                page.search(s.query).orEmpty().mapNotNull { quads ->
+                    // not Rect(Quad): in MuPDF 1.28.5 it turns every ordinary quad into an infinite rectangle
+                    val xs = quads.flatMap { listOf(it.ul_x, it.ur_x, it.ll_x, it.lr_x) }
+                    val ys = quads.flatMap { listOf(it.ul_y, it.ur_y, it.ll_y, it.lr_y) }
+                    if (xs.isEmpty()) null else RectF(xs.min() - b.x0, ys.min() - b.y0, xs.max() - b.x0, ys.max() - b.y0)
                 }
             } finally { page.destroy() }
             if (hits.isNotEmpty()) {

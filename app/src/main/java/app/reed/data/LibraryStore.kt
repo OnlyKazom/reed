@@ -1,5 +1,10 @@
 package app.reed.data
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -19,17 +24,28 @@ import java.util.UUID
  */
 class LibraryStore(val root: File, private val file: File) {
 
-    class Group(val id: String, var title: String, val items: MutableList<String>)
-    class Column(val id: String, var title: String, val groups: MutableList<Group>)
-    class Folder(
-        val id: String, var name: String, var color: String, var emoji: String, var dir: String,
-        val columns: MutableList<Column>,
-    )
+    // Everything is Compose snapshot state, so any screen showing the library redraws the moment it changes.
+    class Group(val id: String, title: String, items: List<String>) {
+        var title by mutableStateOf(title)
+        val items: MutableList<String> = items.toMutableStateList()
+    }
+    class Column(val id: String, title: String, groups: List<Group>) {
+        var title by mutableStateOf(title)
+        val groups: MutableList<Group> = groups.toMutableStateList()
+    }
+    class Folder(id: String, name: String, color: String, emoji: String, dir: String, columns: List<Column>) {
+        val id = id
+        var name by mutableStateOf(name)
+        var color by mutableStateOf(color)
+        var emoji by mutableStateOf(emoji)
+        var dir by mutableStateOf(dir)
+        val columns: MutableList<Column> = columns.toMutableStateList()
+    }
 
     /** (old path, new path or null when deleted, copied?) — lets the app carry reading positions/ink along. */
     data class PathChange(val old: String, val new: String?, val copied: Boolean)
 
-    val folders = mutableListOf<Folder>()
+    val folders: MutableList<Folder> = mutableStateListOf()
     private val _revision = MutableStateFlow(0)
     val revision: StateFlow<Int> = _revision           // bumps on every change, for the UI
     var onPathsChanged: (List<PathChange>) -> Unit = {}

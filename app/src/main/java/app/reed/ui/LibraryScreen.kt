@@ -330,11 +330,12 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
                 Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     FolderArt(hexColor(f.color), f.emoji, Modifier.fillMaxWidth().height(130.dp), lifted = target)
                     Gap(8.dp)
-                    Text(f.name, style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(f.name, style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 26.dp))
                     val n = store.files(f).size
                     Text(if (target) "Drop to add" else "$n file${if (n == 1) "" else "s"}", style = Reed.small)
                 }
-                Box(Modifier.align(Alignment.TopEnd)) {
+                // options sit beside the name, not floating over the folder art
+                Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 18.dp)) {
                     IconBtn("more", "Folder options", { menu = true }, size = 36.dp, tint = Reed.dim)
                     DropdownMenu(menu, { menu = false }, containerColor = Reed.panelSolid) {
                         DropdownMenuItem({ Text("Open", color = Reed.text) }, { menu = false; onOpenFolder(f.id) })
