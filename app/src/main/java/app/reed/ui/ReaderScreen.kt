@@ -30,7 +30,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -45,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -349,21 +351,49 @@ private fun InkPalette(
 }
 
 @Composable
-private fun Contents(toc: List<TocEntry>, page: Int, modifier: Modifier, onPick: (TocEntry) -> Unit) {
+internal fun Contents(toc: List<TocEntry>, page: Int, modifier: Modifier, onPick: (TocEntry) -> Unit) {
+    // chapters start folded; the ones leading to the current page are unfolded
+    val parent = remember(toc) { tocParents(toc) }
+    val hasKids = remember(toc) { BooleanArray(toc.size) { it + 1 < toc.size && toc[it + 1].level > toc[it].level } }
     val current = toc.indexOfLast { it.page in 0..page }
+    val open = remember(toc) {
+        mutableStateListOf<Int>().apply { var p = if (current >= 0) parent[current] else -1; while (p >= 0) { add(p); p = parent[p] } }
+    }
+    val visible = toc.indices.filter { i -> var p = parent[i]; var ok = true; while (p >= 0 && ok) { ok = p in open; p = parent[p] }; ok }
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = (visible.indexOf(current) - 3).coerceAtLeast(0))
     Column(modifier.width(340.dp).fillMaxHeight().panel().padding(vertical = 12.dp)) {
         Text("Contents", style = Reed.small, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        LazyColumn {
-            itemsIndexed(toc) { i, e ->
+        LazyColumn(state = list) {
+            items(visible, key = { it }) { i ->
+                val e = toc[i]
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                     .background(if (i == current) Reed.accent.copy(alpha = 0.18f) else Color.Transparent)
-                    .clickable { onPick(e) }.padding(start = (12 + 14 * (e.level - 1)).dp, end = 12.dp, top = 10.dp, bottom = 10.dp)) {
-                    Text(e.title.ifBlank { "—" }, style = Reed.body, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    .clickable { onPick(e) }.padding(start = (4 + 18 * (e.level - 1)).dp, end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(40.dp).then(if (hasKids[i]) Modifier.clip(CircleShape).clickable { if (i in open) open.remove(i) else open.add(i) } else Modifier),
+                        contentAlignment = Alignment.Center) {
+                        if (hasKids[i]) Icon(ReedIcons.get(if (i in open) "down" else "right"), if (i in open) "Fold" else "Unfold",
+                            Modifier.size(20.dp), tint = Reed.dim)
+                    }
+                    Text(e.title.ifBlank { "—" }, style = Reed.body, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(vertical = 10.dp))
                     if (e.page >= 0) Text("${e.page + 1}", style = Reed.small)
                 }
             }
         }
     }
+}
+
+/** Index of each entry's parent chapter in the flat contents list (-1 for top-level ones). */
+internal fun tocParents(toc: List<TocEntry>): IntArray {
+    val out = IntArray(toc.size) { -1 }
+    val stack = ArrayList<Int>()
+    toc.forEachIndexed { i, e ->
+        while (stack.isNotEmpty() && toc[stack.last()].level >= e.level) stack.removeAt(stack.size - 1)
+        out[i] = stack.lastOrNull() ?: -1
+        stack += i
+    }
+    return out
 }
 
 @Composable

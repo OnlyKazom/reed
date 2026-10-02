@@ -32,6 +32,7 @@ object ReedIcons {
         "toc" to listOf("M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"),
         "up" to listOf("M6 15l6-6 6 6"),
         "down" to listOf("M6 9l6 6 6-6"),
+        "right" to listOf("M9 6l6 6-6 6"),
         "more" to listOf("M12 5h.01M12 12h.01M12 19h.01"),
         "sliders" to listOf("M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1", circle(15f, 6f, 2f), circle(9f, 12f, 2f), circle(17f, 18f, 2f)),
         "clock" to listOf(circle(12f, 12f, 9f), "M12 7v5l3 2"),
