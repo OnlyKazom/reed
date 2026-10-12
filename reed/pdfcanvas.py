@@ -15,6 +15,7 @@ from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QImage, QPainter, QPixmap, QClipboard
 from PySide6.QtWidgets import QAbstractScrollArea, QFrame
 
+
 GAP = 18            # vertical space between pages (px)
 MARGIN = 32         # horizontal space around pages (px)
 MIN_ZOOM, MAX_ZOOM = 0.2, 6.0
@@ -887,7 +888,10 @@ class PdfCanvas(QAbstractScrollArea):
             self.zoom_by(1.12 ** steps, event.position())
             return
         hsb = self.horizontalScrollBar()
-        if not event.pixelDelta().isNull():          # touchpad: follow fingers exactly
+        # Touchpad: follow the fingers exactly. Touchpad scrolling always comes in gesture phases;
+        # a mouse wheel's notches don't — on Wayland Qt still attaches a 15 px "pixel delta" to
+        # them (and calls the mouse a touchpad), which scrolled 15 px per notch: far too slow.
+        if not event.pixelDelta().isNull() and event.phase() != Qt.NoScrollPhase:
             d = event.pixelDelta()
             if event.modifiers() & Qt.ShiftModifier:
                 d = QPointF(d.y(), d.x()).toPoint()
