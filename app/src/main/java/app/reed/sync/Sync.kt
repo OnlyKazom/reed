@@ -131,8 +131,9 @@ class SyncManager(private val data: AppData, private val context: Context) {
     var message by mutableStateOf(""); private set
     var lastSync by mutableLongStateOf(prefs.getLong("sync_last", 0L)); private set
     var question by mutableStateOf<Question?>(null); private set
-    val computerName get() = prefs.getString("sync_server_name", null)
-    val paired get() = prefs.getString("sync_token", null) != null
+    // Compose state, so the sync window and the header icon update the moment pairing changes
+    var computerName by mutableStateOf(prefs.getString("sync_server_name", null)); private set
+    var paired by mutableStateOf(prefs.getString("sync_token", null) != null); private set
     /** Not while a book is open (a sync could move or remove it); the sync waits until it's closed. */
     var reading = false
     private var applying = false
@@ -205,7 +206,7 @@ class SyncManager(private val data: AppData, private val context: Context) {
                 }
             }.getOrElse { "Couldn't reach the computer: ${it.message}" }
             main.post {
-                if (err == null) { state = State.IDLE; syncNow() }
+                if (err == null) { paired = true; computerName = prefs.getString("sync_server_name", null); state = State.IDLE; syncNow() }
                 done(err)
             }
         }.start()
@@ -213,6 +214,7 @@ class SyncManager(private val data: AppData, private val context: Context) {
 
     fun unpair() {
         prefs.edit().remove("sync_token").remove("sync_server").remove("sync_server_name").remove("sync_host").remove("sync_port").apply()
+        paired = false; computerName = null
         state = State.OFF; message = ""
     }
 
