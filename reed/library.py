@@ -141,8 +141,7 @@ class FolderCard(_Draggable):
         hovered = self.underMouse()
         if hovered or self.drop_target:
             p.setPen(Qt.NoPen)
-            bg = QColor(theme.ACCENT) if self.drop_target else QColor(255, 255, 255)
-            bg.setAlpha(80 if self.drop_target else 16)
+            bg = theme.secondary(0.32 if self.drop_target else 0.14)
             p.setBrush(bg)
             p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 16, 16)
         paint_folder(p, QRectF(14, 12, r.width() - 28, r.height() - 72), self.folder["color"],
@@ -169,7 +168,7 @@ class NewFolderCard(QPushButton):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(10, 10, -10, -42)
         pen = p.pen()
-        pen.setColor(QColor(255, 255, 255, 90 if self.underMouse() else 45))
+        pen.setColor(theme.secondary(0.8 if self.underMouse() else 0.5))
         pen.setStyle(Qt.DashLine)
         pen.setWidthF(1.5)
         p.setPen(pen)
@@ -341,7 +340,7 @@ class RecentRow(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, 18))
+            p.setBrush(theme.secondary(0.18))
             p.drawRoundedRect(r, 10, 10)
         thumb = QRectF(8, (r.height() - 44) / 2, THUMB_W, 44)
         paint_thumb(p, thumb, self.board.view.thumbs.get(self.path))
@@ -368,8 +367,7 @@ class RecentPanel(DragHost, QFrame):
         self.setFixedWidth(300)
         view.thumbs.ready.connect(self._thumb_ready)
 
-        title = QLabel("Recently opened")
-        title.setStyleSheet("font-weight: 600; font-size: 11pt;")
+        title = QLabel("Recently opened", objectName="panelTitle")
         hint = QLabel("Drag a file onto a folder to file it", objectName="dim")
         self.rows_box = QWidget()
         self.rows = QVBoxLayout(self.rows_box)
@@ -494,7 +492,7 @@ class SearchRow(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, 18))
+            p.setBrush(theme.secondary(0.18))
             p.drawRoundedRect(r, 10, 10)
         icon = QRectF(10, 6, 42, r.height() - 12)
         if self.kind == "folder":

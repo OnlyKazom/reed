@@ -106,7 +106,7 @@ def paint_check(p: QPainter, r: QRectF, done: bool, hover: bool):
         path.lineTo(c.x() + 6, c.y() - 4.5)
         p.drawPath(path)
     elif hover:
-        p.setPen(QPen(QColor(255, 255, 255, 70), 1.3))
+        p.setPen(QPen(theme.secondary(0.7), 1.3))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(c, 7, 7)
 
@@ -143,7 +143,7 @@ class FileRow(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, 18))
+            p.setBrush(theme.secondary(0.18))
             p.drawRoundedRect(r.adjusted(0, 1, 0, -1), 8, 8)
         fm = QFontMetrics(self.font())
         p.setPen(theme.TEXT_DIM)
@@ -185,7 +185,7 @@ class GroupHeader(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, 12))
+            p.setBrush(theme.secondary(0.12))
             p.drawRoundedRect(r, 8, 8)
         font = QFont(self.font())
         font.setBold(True)
@@ -224,11 +224,9 @@ class ColumnHeader(_Draggable):
         font.setPointSizeF(font.pointSizeF() * 1.2)
         font.setWeight(QFont.DemiBold)
         p.setFont(font)
-        p.setPen(theme.TEXT if self.title else theme.TEXT_DIM)
+        p.setPen(theme.SECONDARY if self.title else theme.secondary(0.7))
         p.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, self.title or f"Column {self.ci + 1}")
-        line = QColor(theme.SECONDARY)
-        line.setAlphaF(0.4)
-        p.setPen(line)
+        p.setPen(theme.secondary(0.6))
         p.drawLine(int(r.left()), self.height() - 1, int(r.right()), self.height() - 1)
 
 
@@ -243,7 +241,7 @@ class EmptyHint(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(4, 4, -4, -4)
         pen = p.pen()
-        pen.setColor(QColor(255, 255, 255, 40))
+        pen.setColor(theme.secondary(0.45))
         pen.setStyle(Qt.DashLine)
         p.setPen(pen)
         p.drawRoundedRect(r, 8, 8)

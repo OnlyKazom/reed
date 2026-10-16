@@ -1,8 +1,8 @@
 """Colors and the application stylesheet.
 
-The window glass is a fixed dark blue-grey, and blue marks what's selected or active. A
-second colour, picked in Settings, goes on the frames: library columns and panels, menus
-and the reader's floating panels. set_secondary() swaps it everywhere at once.
+The window glass is a fixed dark blue-grey. A second colour, picked in Settings, frames and
+tints the library columns and panels, menus and the reader's floating panels, and marks what's
+hovered, selected or active (selected text too). set_secondary() swaps it everywhere at once.
 The font is the system's (Plasma's font settings), so Arabic and Latin text match the desktop.
 """
 import os
@@ -10,7 +10,6 @@ import os
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
-ACCENT = QColor("#8ab4ff")
 TEXT = QColor("#eef0f6")
 TEXT_DIM = QColor("#a3a8b8")
 BACKDROP = QColor(16, 18, 26)        # alpha is applied from settings
@@ -34,6 +33,7 @@ DEFAULT_SECONDARY = SECONDARIES[0][1]
 
 # These follow the second colour; set_secondary() changes them in place.
 SECONDARY = QColor(DEFAULT_SECONDARY)
+ACCENT = SECONDARY    # the same colour marks selected / active things
 PANEL = ""            # the reader's floating panels
 MENU = ""             # popup menus
 
@@ -60,6 +60,26 @@ def secondary_rgba(alpha: float) -> str:
     return _rgba(SECONDARY, alpha)
 
 
+def secondary(alpha: float) -> QColor:
+    c = QColor(SECONDARY)
+    c.setAlphaF(alpha)
+    return c
+
+
+def on_secondary() -> QColor:
+    """Text colour that reads well on a solid patch of the second colour."""
+    return QColor("#1b140f") if SECONDARY.lightnessF() > 0.5 else QColor("#ffffff")
+
+
+def text_selection(night: bool) -> QColor:
+    """Selected text in a document, in the second colour. It is multiplied into white paper
+    (screened into night pages), so it is kept light (dark) enough for the text to stay readable."""
+    h, s, l, _ = QColor(SECONDARY).getHslF()
+    if night:
+        return QColor.fromHslF(h, s, min(l, 0.30))
+    return QColor.fromHslF(h, s, min(max(l, 0.66), 0.82))
+
+
 def default_opacity() -> float:
     """Backdrop opacity: lighter when KWin blurs what's behind, so the frost shows."""
     from reed import blur
@@ -73,10 +93,14 @@ def set_secondary(color) -> None:
     if not c.isValid():
         c = QColor(DEFAULT_SECONDARY)
     SECONDARY.setRgb(c.red(), c.green(), c.blue())
-    PANEL = _rgba(_mix(_PANEL_BASE, SECONDARY, 0.18), 0.95)
-    MENU = _mix(_MENU_BASE, SECONDARY, 0.14).name()
+    PANEL = _rgba(_mix(_PANEL_BASE, SECONDARY, 0.30), 0.95)
+    MENU = _mix(_MENU_BASE, SECONDARY, 0.24).name()
     app = QApplication.instance()
     if app is not None and app.property("reedThemed"):
+        pal = app.palette()
+        pal.setColor(QPalette.Highlight, SECONDARY)
+        pal.setColor(QPalette.HighlightedText, on_secondary())
+        app.setPalette(pal)
         app.setStyleSheet(stylesheet())
         for w in app.allWidgets():
             w.update()
@@ -92,8 +116,6 @@ def apply(app: QApplication, secondary=None) -> None:
     pal.setColor(QPalette.Text, TEXT)
     pal.setColor(QPalette.Button, QColor("#272a38"))
     pal.setColor(QPalette.ButtonText, TEXT)
-    pal.setColor(QPalette.Highlight, ACCENT)
-    pal.setColor(QPalette.HighlightedText, QColor("#0d1020"))
     pal.setColor(QPalette.ToolTipBase, QColor(PANEL_SOLID))
     pal.setColor(QPalette.ToolTipText, TEXT)
     pal.setColor(QPalette.PlaceholderText, TEXT_DIM)
@@ -116,31 +138,33 @@ QToolTip {{
 QToolButton {{
     background: transparent; border: none; border-radius: 10px; padding: 6px;
 }}
-QToolButton:hover {{ background: {HOVER}; }}
-QToolButton:pressed {{ background: {PRESSED}; }}
-QToolButton:checked {{ background: {accent_rgba(0.22)}; }}
+QToolButton:hover {{ background: {secondary_rgba(0.2)}; }}
+QToolButton:pressed {{ background: {secondary_rgba(0.32)}; }}
+QToolButton:checked {{ background: {secondary_rgba(0.38)}; }}
 QToolButton::menu-indicator {{ image: none; width: 0; }}
 
 QToolButton#menuButton {{
-    background: rgba(30, 33, 45, 0.55); border: 1px solid {secondary_rgba(0.55)}; border-radius: 19px;
+    background: {PANEL}; border: 2px solid {secondary_rgba(0.85)}; border-radius: 19px;
 }}
-QToolButton#menuButton:hover {{ background: rgba(45, 49, 66, 0.92); }}
-QToolButton#menuButton:checked {{ background: {secondary_rgba(0.35)}; }}
+QToolButton#menuButton:hover {{ background: {secondary_rgba(0.45)}; }}
+QToolButton#menuButton:checked {{ background: {secondary_rgba(0.55)}; }}
 
 /* Floating overlay panels (reader toolbar, contents, find bar, help) */
 QFrame#overlayPanel {{
-    background: {PANEL}; border: 1px solid {secondary_rgba(0.6)}; border-radius: 14px;
+    background: {PANEL}; border: 2px solid {secondary_rgba(0.8)}; border-radius: 14px;
 }}
 QLabel#docTitle {{ font-weight: 600; padding: 0 6px; }}
 QLabel#dim {{ color: {TEXT_DIM.name()}; }}
 QLabel#heading {{ font-size: 20pt; font-weight: 600; }}
+QLabel#panelTitle {{ font-weight: 600; font-size: 11pt; color: {SECONDARY.name()}; }}
 QLabel#emptyHint {{ color: {TEXT_DIM.name()}; font-size: 12pt; }}
 QLabel#helpHeading {{ font-weight: 600; font-size: 12pt; color: {SECONDARY.name()}; padding-bottom: 4px; }}
 QFrame#dropIndicator {{ background: {ACCENT.name()}; border-radius: 2px; }}
 
 QLineEdit {{
     background: rgba(255, 255, 255, 0.06); border: 1px solid {BORDER};
-    border-radius: 9px; padding: 6px 10px; selection-background-color: {ACCENT.name()};
+    border-radius: 9px; padding: 6px 10px;
+    selection-background-color: {SECONDARY.name()}; selection-color: {on_secondary().name()};
 }}
 QLineEdit:focus {{ border: 1px solid {accent_rgba(0.7)}; background: rgba(255, 255, 255, 0.09); }}
 QLineEdit#pageField {{ padding: 4px 4px; }}
@@ -150,28 +174,28 @@ QPushButton#crumb {{
     background: transparent; border: none; border-radius: 8px; padding: 5px 9px;
     font-size: 11pt; color: {TEXT_DIM.name()};
 }}
-QPushButton#crumb:hover {{ background: {HOVER}; color: {TEXT.name()}; }}
-QPushButton#crumb[current="true"] {{ color: {TEXT.name()}; font-weight: 600; }}
+QPushButton#crumb:hover {{ background: {secondary_rgba(0.2)}; color: {TEXT.name()}; }}
+QPushButton#crumb[current="true"] {{ color: {SECONDARY.name()}; font-weight: 600; }}
 QPushButton#crumb[dropTarget="true"] {{ background: {accent_rgba(0.3)}; }}
 
 QPushButton {{
-    background: rgba(255, 255, 255, 0.07); border: 1px solid {BORDER};
+    background: {secondary_rgba(0.14)}; border: 1px solid {secondary_rgba(0.6)};
     border-radius: 9px; padding: 6px 14px;
 }}
-QPushButton:hover {{ background: rgba(255, 255, 255, 0.12); }}
+QPushButton:hover {{ background: {secondary_rgba(0.26)}; }}
 QPushButton:default {{ background: {accent_rgba(0.35)}; border-color: {accent_rgba(0.6)}; }}
 
 /* Library frames */
 QFrame#boardColumn {{
-    background: {secondary_rgba(0.06)}; border: 1px solid {secondary_rgba(0.45)}; border-radius: 14px;
+    background: {secondary_rgba(0.10)}; border: 2px solid {secondary_rgba(0.75)}; border-radius: 14px;
 }}
 QFrame#sidePanel {{
-    background: {secondary_rgba(0.06)}; border: 1px solid {secondary_rgba(0.45)}; border-radius: 16px;
+    background: {secondary_rgba(0.10)}; border: 2px solid {secondary_rgba(0.75)}; border-radius: 16px;
 }}
 QPushButton#ghost {{
     background: transparent; border: none; border-radius: 8px; padding: 6px 10px; color: {TEXT_DIM.name()};
 }}
-QPushButton#ghost:hover {{ background: {HOVER}; color: {TEXT.name()}; }}
+QPushButton#ghost:hover {{ background: {secondary_rgba(0.2)}; color: {TEXT.name()}; }}
 QScrollArea {{ background: transparent; border: none; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 
@@ -180,25 +204,25 @@ QProgressBar::chunk {{ background: {ACCENT.name()}; border-radius: 2px; }}
 
 QListView, QTreeWidget {{ background: transparent; border: none; outline: none; }}
 QTreeWidget::item {{ padding: 5px 4px; border-radius: 6px; }}
-QTreeWidget::item:hover {{ background: {HOVER}; }}
-QTreeWidget::item:selected {{ background: {accent_rgba(0.25)}; color: {TEXT.name()}; }}
+QTreeWidget::item:hover {{ background: {secondary_rgba(0.16)}; }}
+QTreeWidget::item:selected {{ background: {secondary_rgba(0.32)}; color: {TEXT.name()}; }}
 QTreeWidget::branch, QTreeWidget::branch:selected, QTreeWidget::branch:hover {{ background: transparent; }}
 QTreeWidget::branch:has-children:closed {{ image: url({ASSETS}/chevron-right.svg); }}
 QTreeWidget::branch:has-children:open {{ image: url({ASSETS}/chevron-down.svg); }}
 
 QMenu {{
-    background: {MENU}; border: 1px solid {secondary_rgba(0.55)}; border-radius: 10px; padding: 6px;
+    background: {MENU}; border: 2px solid {secondary_rgba(0.8)}; border-radius: 10px; padding: 6px;
 }}
 QMenu::item {{ padding: 6px 22px 6px 12px; border-radius: 6px; }}
-QMenu::item:selected {{ background: {accent_rgba(0.25)}; }}
+QMenu::item:selected {{ background: {secondary_rgba(0.38)}; }}
 QMenu::item:disabled {{ color: {TEXT_DIM.name()}; }}
-QMenu::separator {{ height: 1px; background: {secondary_rgba(0.3)}; margin: 5px 8px; }}
+QMenu::separator {{ height: 1px; background: {secondary_rgba(0.45)}; margin: 5px 8px; }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 4px 2px; }}
 QScrollBar::handle:vertical {{
     background: rgba(255, 255, 255, 0.22); border-radius: 3px; min-height: 36px;
 }}
-QScrollBar::handle:vertical:hover {{ background: rgba(255, 255, 255, 0.38); }}
+QScrollBar::handle:vertical:hover {{ background: {secondary_rgba(0.75)}; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px 4px; }}
 QScrollBar::handle:horizontal {{
     background: rgba(255, 255, 255, 0.22); border-radius: 3px; min-width: 36px;

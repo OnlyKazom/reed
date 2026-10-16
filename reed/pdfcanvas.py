@@ -16,6 +16,8 @@ from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation, QRectF, Q
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QImage, QPainter, QPainterPath, QPixmap, QClipboard
 from PySide6.QtWidgets import QAbstractScrollArea, QFrame
 
+from reed import theme
+
 
 GAP = 18            # vertical space between pages (px)
 MARGIN = 32         # horizontal space around pages (px)
@@ -30,10 +32,6 @@ LINK_URI = 2                     # MuPDF link kind for web links
 REFLOW_MAX_FIT = 1.6             # e-book pages are laid out for reading size; "fit width" stops growing here
 FLIP_MS = 280                    # ← / → glide to the next whole page this fast
 
-# Selected text: the blue is multiplied into the page, so white paper turns blue and black
-# text stays exactly black (night pages are dark, so there the blue is screened in instead).
-SELECTION = QColor(118, 166, 255)
-SELECTION_NIGHT = QColor(30, 72, 170)
 SEARCH_HIT = QColor(255, 210, 80, 110)
 SEARCH_CURRENT = QColor(255, 150, 40, 150)
 
@@ -547,8 +545,10 @@ class PdfCanvas(QAbstractScrollArea):
             for rect in self._text[i].rects(*rng):
                 area.addRect(to_view(*rect).adjusted(-1, 0, 1, 0).intersected(r))
             p.save()
+            # in the second colour, multiplied into the page so black text stays exactly black
+            # (night pages are dark, so there it's screened in instead)
             p.setCompositionMode(QPainter.CompositionMode_Screen if self.night else QPainter.CompositionMode_Multiply)
-            p.fillPath(area, SELECTION_NIGHT if self.night else SELECTION)
+            p.fillPath(area, theme.text_selection(self.night))
             p.restore()
 
     # ------------------------------------------------------------------ talking to the worker
