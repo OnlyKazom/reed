@@ -69,6 +69,8 @@ class PcLibrary:
     def snapshot(self):
         """(snapshot, {fp: local path}). A book that's in the library twice gets fp#2, fp#3…"""
         self.settings.sync()
+        self.store.reload()
+        self.store.sync()            # books on disk but missing from the list are still there — never "deleted"
         books, paths, folders = {}, {}, []
         for f in self.store.folders:
             cols = []
@@ -211,9 +213,9 @@ class PcLibrary:
             local = self._state(p)
             pos = st.get("pos")
             if pos and pos.get("t", 0) > local.get("pos", {}).get("t", 0):
-                for k in ("page", "frac", "zoom", "pages", "t"):
+                # where you are in the book; zoom stays this device's own (screens differ)
+                for k in ("page", "frac", "pages", "t"):
                     s.setValue(f"{key}/{k}", pos.get(k, 0))
-                s.setValue(f"{key}/fit", pos.get("fit", "") or "")
             done = st.get("done")
             if done and done.get("t", 0) > local.get("done", {}).get("t", 0):
                 s.setValue(f"{key}/done", bool(done.get("v")))
