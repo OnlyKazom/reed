@@ -52,6 +52,31 @@ class PageText:
 
     def __init__(self, chars):
         self.chars = chars      # (x0, y0, x1, y1, char, line_no) — extracted by the render worker
+        self.row = self._rows(chars)
+
+    @staticmethod
+    def _rows(chars):
+        """Which printed line each character is on. MuPDF sometimes cuts one printed line into
+        pieces (e.g. justified slides store every word separately, without spaces); pieces that
+        follow each other on the same baseline, not too far apart, count as one line here."""
+        pieces = []                                   # [line_no, x0, y0, x1, y1]
+        for x0, y0, x1, y1, _, line in chars:
+            if pieces and pieces[-1][0] == line:
+                p = pieces[-1]
+                p[1], p[2], p[3], p[4] = min(p[1], x0), min(p[2], y0), max(p[3], x1), max(p[4], y1)
+            else:
+                pieces.append([line, x0, y0, x1, y1])
+        row_of, row, prev = {}, 0, None
+        for p in pieces:
+            if prev is not None:
+                h = min(p[4] - p[2], prev[4] - prev[2])
+                overlap = min(p[4], prev[4]) - max(p[2], prev[2])
+                gap = p[1] - prev[3] if p[1] >= prev[3] - 1 else (prev[1] - p[3] if p[3] <= prev[1] + 1 else None)
+                if not (h > 0 and overlap > 0.5 * h and gap is not None and gap <= 2.5 * h):
+                    row += 1                          # (right-to-left text continues to the left)
+            row_of[p[0]] = row
+            prev = p
+        return [row_of[c[5]] for c in chars]
 
     def char_at(self, x: float, y: float, tol: float = 1.5):
         for i, (x0, y0, x1, y1, _, _) in enumerate(self.chars):
@@ -79,27 +104,31 @@ class PageText:
         return lo, hi
 
     def line_bounds(self, i: int):
-        line = self.chars[i][5]
+        row = self.row[i]
         lo = hi = i
-        while lo > 0 and self.chars[lo - 1][5] == line:
+        while lo > 0 and self.row[lo - 1] == row:
             lo -= 1
-        while hi < len(self.chars) - 1 and self.chars[hi + 1][5] == line:
+        while hi < len(self.chars) - 1 and self.row[hi + 1] == row:
             hi += 1
         return lo, hi
 
     def text(self, lo: int, hi: int) -> str:
-        out, prev_line = [], None
-        for x0, y0, x1, y1, c, line in self.chars[lo:hi + 1]:
-            if prev_line is not None and line != prev_line:
-                out.append("\n")
+        out, prev = [], None
+        for i in range(lo, hi + 1):
+            c, line = self.chars[i][4], self.chars[i][5]
+            if prev is not None and line != self.chars[prev][5]:
+                if self.row[i] != self.row[prev]:
+                    out.append("\n")
+                elif not (c.isspace() or self.chars[prev][4].isspace()):
+                    out.append(" ")                   # words stored as separate pieces of one line
             out.append(c)
-            prev_line = line
+            prev = i
         return "".join(out)
 
     def rects(self, lo: int, hi: int):
-        """Merged highlight rectangles, one per line segment."""
+        """Merged highlight rectangles, one per printed line (gaps between its words filled)."""
         rects, cur, cur_line = [], None, None
-        for x0, y0, x1, y1, _, line in self.chars[lo:hi + 1]:
+        for (x0, y0, x1, y1, _, _), line in zip(self.chars[lo:hi + 1], self.row[lo:hi + 1]):
             if cur is not None and line == cur_line:
                 cur = [min(cur[0], x0), min(cur[1], y0), max(cur[2], x1), max(cur[3], y1)]
             else:
