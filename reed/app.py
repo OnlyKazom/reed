@@ -94,6 +94,7 @@ class MainWindow(QMainWindow):
 
         self.library.openRequested.connect(self.open_pdf)
         self.library.opacityChanged.connect(self._set_opacity)
+        self.library.accentChanged.connect(self._set_accent)
         self.reader.backRequested.connect(self.show_library)
         self.busy = BusyPill(self.backdrop)
         self._conversion = None
@@ -240,6 +241,10 @@ class MainWindow(QMainWindow):
         self.backdrop.set_opacity(value)
         self.settings.setValue("opacity", value)
 
+    def _set_accent(self, color: str):
+        theme.set_accent(color)
+        self.settings.setValue("accent", color)
+
     def toggle_fullscreen(self):
         if self.isFullScreen():
             self.showNormal()
@@ -285,7 +290,7 @@ def main() -> int:
     QApplication.setApplicationName("reed")
     QApplication.setDesktopFileName("reed")
     app = QApplication(sys.argv)
-    theme.apply(app)
+    theme.apply(app, QSettings("reed", "reed").value("accent"))
     win = MainWindow()
     win.show()
     win.library.focus_main()

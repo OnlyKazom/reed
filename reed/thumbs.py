@@ -4,6 +4,7 @@ import os
 
 from PySide6.QtCore import QObject, QRectF, QStandardPaths, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPixmap
+from PySide6.QtWidgets import QApplication
 
 from reed import convert
 from reed.formats import extension, needs_conversion
@@ -59,7 +60,7 @@ class Thumbnails(QObject):
             grad.setColorAt(0, QColor("#e2704a"))
             grad.setColorAt(1, QColor("#b8472b"))
             p.fillRect(pm.rect(), grad)
-            font = QFont("Noto Sans", 26)
+            font = QFont(QApplication.font().family(), 26)
             font.setWeight(QFont.Bold)
             p.setFont(font)
             p.setPen(QColor(255, 255, 255, 235))

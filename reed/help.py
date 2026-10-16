@@ -3,14 +3,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from reed import theme
 
 READER = [
     ("Show / hide controls", "Ctrl+M  ·  M"),
     ("Back to library", "Esc  ·  Backspace  ·  Mouse back"),
     ("Scroll", "↑ ↓  ·  J K  ·  Wheel  ·  Drag empty space"),
     ("Screen down / up", "Space / Shift+Space  ·  PgDn / PgUp"),
-    ("Next / previous page", "→ / ←"),
+    ("Next / previous page, shown whole", "→ / ←"),
     ("First / last page", "Home / End"),
     ("Go to page", "Ctrl+G"),
     ("Find  ·  next  ·  previous", "Ctrl+F  ·  F3 / Enter  ·  Shift+F3"),
@@ -21,6 +20,7 @@ READER = [
     ("Black background", "Ctrl+B  ·  B"),
     ("Copy selected text  ·  select page", "Ctrl+C  ·  Ctrl+A"),
     ("Select word / line", "Double / triple click"),
+    ("Right button", "Works like the left one"),
 ]
 
 LIBRARY = [
@@ -51,8 +51,7 @@ GENERAL = [
 def _section(title, rows):
     box = QVBoxLayout()
     box.setSpacing(6)
-    head = QLabel(title)
-    head.setStyleSheet(f"font-weight: 600; font-size: 12pt; color: {theme.ACCENT.name()}; padding-bottom: 4px;")
+    head = QLabel(title, objectName="helpHeading")
     box.addWidget(head)
     grid = QGridLayout()
     grid.setHorizontalSpacing(24)
@@ -102,7 +101,7 @@ class HelpOverlay(QWidget):
         self.setFocus()
 
     def paintEvent(self, event):
-        QPainter(self).fillRect(self.rect(), QColor(5, 6, 10, 150))
+        QPainter(self).fillRect(self.rect(), QColor(8, 6, 5, 150))
 
     def mousePressEvent(self, event):
         self.hide()
