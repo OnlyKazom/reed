@@ -72,12 +72,12 @@ def on_secondary() -> QColor:
 
 
 def text_selection(night: bool) -> QColor:
-    """Selected text in a document, in the second colour. It is multiplied into white paper
-    (screened into night pages), so it is kept light (dark) enough for the text to stay readable."""
+    """Selected text in a document: a soft tint of the second colour. It is multiplied into white
+    paper (screened into night pages), so the text under it keeps its own colour."""
     h, s, l, _ = QColor(SECONDARY).getHslF()
     if night:
-        return QColor.fromHslF(h, s, min(l, 0.30))
-    return QColor.fromHslF(h, s, min(max(l, 0.66), 0.82))
+        return QColor.fromHslF(h, s * 0.75, min(l, 0.22))
+    return QColor.fromHslF(h, s * 0.9, min(max(l, 0.81), 0.88))
 
 
 def default_opacity() -> float:

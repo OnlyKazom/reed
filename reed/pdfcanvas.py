@@ -13,7 +13,8 @@ from collections import OrderedDict
 
 from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
-from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QImage, QPainter, QPainterPath, QPixmap, QClipboard
+from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter, QPainterPath, QPen, QPixmap,
+                           QClipboard)
 from PySide6.QtWidgets import QAbstractScrollArea, QFrame
 
 from reed import theme
@@ -31,6 +32,7 @@ ZOOM_SETTLE_MS = 120             # while zooming, wait this long before asking f
 LINK_URI = 2                     # MuPDF link kind for web links
 REFLOW_MAX_FIT = 1.6             # e-book pages are laid out for reading size; "fit width" stops growing here
 FLIP_MS = 280                    # ← / → glide to the next whole page this fast
+HANDLE_R = 6.5                   # radius of the round grips at both ends of selected text (px)
 
 SEARCH_HIT = QColor(255, 210, 80, 110)
 SEARCH_CURRENT = QColor(255, 150, 40, 150)
@@ -527,7 +529,25 @@ class PdfCanvas(QAbstractScrollArea):
                 target = QRectF(r.left() + clip.left() * z, r.top() + clip.top() * z, clip.width() * z, clip.height() * z)
                 p.drawPixmap(target, pm, QRectF(pm.rect()))
             self._paint_overlays(p, i, r)
+        self._paint_handles(p)
         self._schedule_wants()
+
+    def _paint_handles(self, p: QPainter):
+        """A slim bar with a round grip at each end of the selected text; drag one to change the selection."""
+        color = QColor(theme.SECONDARY).darker(112)
+        for end in (0, 1):
+            h = self._handle(end)
+            if h is None:
+                continue
+            top, bottom, knob = h["top"], h["bottom"], h["knob"]
+            p.setPen(QPen(color, 2, Qt.SolidLine, Qt.FlatCap))
+            p.drawLine(top, bottom)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 45))
+            p.drawEllipse(knob + QPointF(0, 1), HANDLE_R + 1.5, HANDLE_R + 1.5)     # soft shadow
+            p.setPen(QPen(QColor(255, 255, 255, 235), 1.6))
+            p.setBrush(color)
+            p.drawEllipse(knob, HANDLE_R, HANDLE_R)
 
     def _paint_overlays(self, p: QPainter, i: int, r: QRectF):
         z = self._zoom
@@ -726,6 +746,40 @@ class PdfCanvas(QAbstractScrollArea):
         hi = sel[1][1] if page == sel[1][0] else n - 1
         return lo, hi
 
+    def _handle(self, end: int):
+        """Where the grip for the start (0) or end (1) of the selection is, in view coordinates
+        (None if that end isn't on screen). "aim" is the middle of the end character."""
+        sel = self._ordered_selection()
+        if sel is None:
+            return None
+        page, idx = sel[end]
+        text = self._text.get(page)
+        if text is None or not 0 <= idx < len(text.chars) or page >= len(self._rects):
+            return None
+        x0, y0, x1, y1, _, _ = text.chars[idx]
+        r = self._rects[page].translated(-self.horizontalScrollBar().value(), -self.verticalScrollBar().value())
+        z = self._zoom
+        x = r.left() + (x1 * z + 1 if end else x0 * z - 1)
+        top, bottom = QPointF(x, r.top() + y0 * z), QPointF(x, r.top() + y1 * z)
+        if bottom.y() < -40 or top.y() > self.viewport().height() + 40:
+            return None
+        knob = top - QPointF(0, HANDLE_R) if end == 0 else bottom + QPointF(0, HANDLE_R)
+        aim = QPointF(r.left() + (x0 + x1) / 2 * z, r.top() + (y0 + y1) / 2 * z)
+        return {"top": top, "bottom": bottom, "knob": knob, "aim": aim}
+
+    def _handle_at(self, pos: QPointF):
+        """Which selection grip (0 start, 1 end) is under the pointer, if any."""
+        for end in (1, 0):
+            h = self._handle(end)
+            if h is None:
+                continue
+            d = pos - h["knob"]
+            if d.x() ** 2 + d.y() ** 2 <= (HANDLE_R + 7) ** 2:
+                return end
+            if abs(pos.x() - h["top"].x()) <= 5 and h["top"].y() - 2 <= pos.y() <= h["bottom"].y() + 2:
+                return end
+        return None
+
     def has_search(self) -> bool:
         return bool(self._query)
 
@@ -842,6 +896,14 @@ class PdfCanvas(QAbstractScrollArea):
             return super().mousePressEvent(event)
         self._stop_motion()
         pos = event.position()
+        end = self._handle_at(pos)
+        if end is not None:                    # grabbed a selection grip: move that end, keep the other
+            sel = self._ordered_selection()
+            self._sel = (sel[1 - end], sel[end])
+            self._drag = {"mode": "select", "handle": True, "offset": self._handle(end)["aim"] - pos,
+                          "button": event.button()}
+            self._click_count = 0
+            return
         # multi-click detection (double = word, triple = line)
         t = event.timestamp()
         last_t, last_pos = self._last_click
@@ -893,7 +955,9 @@ class PdfCanvas(QAbstractScrollArea):
             if self._rects:
                 hit = self._hit(pos)
                 shape = Qt.OpenHandCursor
-                if hit and hit[0] == "link":
+                if self._handle_at(pos) is not None:
+                    shape = Qt.SizeHorCursor
+                elif hit and hit[0] == "link":
                     shape = Qt.PointingHandCursor
                 elif hit and hit[0] == "text":
                     shape = Qt.IBeamCursor
@@ -912,10 +976,11 @@ class PdfCanvas(QAbstractScrollArea):
             self.verticalScrollBar().setValue(round(drag["v"] - d.y()))
             drag["trail"] = (drag["trail"] + [(event.timestamp(), pos)])[-6:]
         elif drag["mode"] == "select":
-            self._extend_selection(pos)
+            target = pos + drag.get("offset", QPointF())     # a grip aims at the character it sits on
+            self._extend_selection(target)
             h = self.viewport().height()
             drag["edge"] = pos.y() - 30 if pos.y() < 30 else (pos.y() - (h - 30) if pos.y() > h - 30 else 0)
-            drag["pos"] = pos
+            drag["pos"] = target
             if drag["edge"] and not self._autoscroll.isActive():
                 self._autoscroll.start()
 
@@ -945,7 +1010,7 @@ class PdfCanvas(QAbstractScrollArea):
             self._follow_link(drag["link"])
         elif drag["mode"] == "select":
             a, b = self._sel
-            if a == b and self._click_count == 1:
+            if a == b and self._click_count == 1 and not drag.get("handle"):
                 self._sel = None          # a plain click on text just clears
                 self.viewport().update()
             else:

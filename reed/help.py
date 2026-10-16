@@ -16,10 +16,12 @@ READER = [
     ("Zoom in / out", "Ctrl + / Ctrl −  ·  Ctrl+Wheel"),
     ("Fit width  ·  fit page  ·  100%", "Ctrl+0  ·  Ctrl+2  ·  Ctrl+1"),
     ("Contents (click anywhere to close)", "C  ·  Ctrl+C with nothing selected"),
+    ("In contents: go there  ·  open sub-chapters", "Click  ·  Right-click"),
     ("Night pages", "Ctrl+I  ·  N"),
     ("Black background", "Ctrl+B  ·  B"),
     ("Copy selected text  ·  select page", "Ctrl+C  ·  Ctrl+A"),
     ("Select word / line", "Double / triple click"),
+    ("Change a selection", "Drag the round grips at its ends"),
     ("Right button", "Works like the left one"),
 ]
 
