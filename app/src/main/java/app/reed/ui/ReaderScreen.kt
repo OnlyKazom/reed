@@ -152,6 +152,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
                 }
                 pos?.let { view.setPosition(it.page, it.frac) }
                 data.addRecent(path)
+                view.requestFocus()                 // so a keyboard's ← / → reach the pages
             }.onFailure { e ->
                 if (e is DocEngine.PasswordRequired) needPassword = true else error = "Couldn't open ${Formats.displayName(path)}:\n${e.message}"
             }

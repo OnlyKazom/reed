@@ -331,8 +331,10 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         val (page, frac) = position()
+        val flipped = flippedPage()
         relayout()
-        setPosition(page, frac)
+        if (flipped != null) showPage(flipped, animate = false)      // a page shown whole with ← / → stays whole
+        else setPosition(page, frac)
     }
 
     private fun fitZoom(mode: String): Float {
@@ -352,13 +354,14 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         zoom = zoom.coerceIn(minZoom(), maxZoom())
         val maxW = sizes.maxOf { it[0] }
         contentW = max(width.toFloat(), maxW * zoom + 2 * margin)
-        var y = gap
+        // pages shorter than the view get room above/below, so the first and last can sit centred too
+        var y = max(gap, (height - sizes.first()[1] * zoom) / 2)
         rects = Array(sizes.size) { i ->
             val pw = sizes[i][0] * zoom; val ph = sizes[i][1] * zoom
             RectF((contentW - pw) / 2, y, (contentW + pw) / 2, y + ph).also { y += ph + gap }
         }
         tops = FloatArray(rects.size) { rects[it].top }
-        contentH = y
+        contentH = y - gap + max(gap, (height - sizes.last()[1] * zoom) / 2)
         clampOffsets()
         callbacks.onZoom(zoom, fit)
         scheduleWants()
@@ -386,7 +389,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     fun setPosition(page: Int, frac: Float) {
         if (rects.isEmpty()) return
         val i = page.coerceIn(0, rects.size - 1)
-        offY = rects[i].top + frac * rects[i].height()
+        offY = if (i == 0 && frac <= 0f) 0f else rects[i].top + frac * rects[i].height()     // the very start shows the room above page 1
         onScrolled()
     }
 
@@ -405,6 +408,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     // ================================================================== zoom & navigation
 
     fun setFit(mode: String) {
+        flipAnim?.cancel()
         scroller.forceFinished(true)
         val (page, frac) = position()
         fit = mode
@@ -415,6 +419,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     /** Zoom so the content point under (fx, fy) stays put. */
     fun zoomTo(target: Float, fx: Float = width / 2f, fy: Float = height / 2f) {
         if (rects.isEmpty()) return
+        flipAnim?.cancel()
         val z = target.coerceIn(minZoom(), maxZoom())
         val cx = fx + offX; val cy = fy + offY
         val i = pageAtY(cy)
@@ -446,10 +451,90 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     }
 
     private fun scrollTo(y: Float, animate: Boolean) {
+        flipAnim?.cancel()
         scroller.forceFinished(true)
         if (!animate) { offY = y; onScrolled(); return }
         scroller.startScroll(offX.roundToInt(), offY.roundToInt(), 0, (y - offY).roundToInt(), 260)
         postInvalidateOnAnimation()
+    }
+
+    // ---- ← / → on a keyboard: glide to the next / previous page, shown whole and centred
+
+    private var flipAnim: ValueAnimator? = null
+    private var flipTarget = -1                          // page the running (or last) flip goes to
+    private var flipRest: FloatArray? = null             // offX, offY, zoom where the last flip ended
+
+    private fun pageFitZoom(i: Int): Float {
+        val z = min(min((width - 2 * margin) / sizes[i][0], (height - 2 * gap) / sizes[i][1]), maxFit)
+        return z.coerceIn(minZoom(), maxZoom())
+    }
+
+    /** The page ← / → is showing whole, if the view hasn't moved since. */
+    private fun flippedPage(): Int? {
+        if (flipAnim?.isRunning == true) return flipTarget
+        val r = flipRest ?: return null
+        return if (abs(r[0] - offX) < 0.5f && abs(r[1] - offY) < 0.5f && abs(r[2] - zoom) < 1e-4f) flipTarget else null
+    }
+
+    fun flip(step: Int) {
+        if (rects.isEmpty()) return
+        val base = flippedPage() ?: run {
+            val cy = offY + height / 2f
+            var i = pageAtY(cy)
+            if (cy > rects[i].bottom && i + 1 < rects.size && cy - rects[i].bottom > rects[i + 1].top - cy) i++
+            i
+        }
+        showPage(base + step)
+    }
+
+    /** Zoom page i to fit the view and centre it; zoom and position glide together. */
+    fun showPage(page: Int, animate: Boolean = true) {
+        if (rects.isEmpty()) return
+        val i = page.coerceIn(0, rects.size - 1)
+        flipAnim?.cancel()
+        scroller.forceFinished(true)
+        val z0 = zoom
+        val s0x = rects[i].left - offX; val s0y = rects[i].top - offY            // where the page is on screen now
+        var z1 = pageFitZoom(i)
+        if (abs(z1 - z0) < 1e-5f) z1 = z0
+        fit = null; zoom = z1; relayout()                                         // work out where it ends
+        val e1x = (rects[i].centerX() - width / 2f).coerceIn(0f, max(0f, contentW - width))
+        val e1y = (rects[i].centerY() - height / 2f).coerceIn(0f, max(0f, contentH - height))
+        val s1x = rects[i].left - e1x; val s1y = rects[i].top - e1y
+        val uniform = sizes.all { it[0] == sizes[0][0] && it[1] == sizes[0][1] }
+        flipTarget = i
+        fun step(t: Float) {
+            val z = if (t >= 1f) z1 else z0 * Math.pow((z1 / z0).toDouble(), t.toDouble()).toFloat()
+            if (z != zoom) { zoom = z; gestureActive = t < 1f; relayout() }
+            offX = rects[i].left - (s0x + (s1x - s0x) * t)
+            offY = rects[i].top - (s0y + (s1y - s0y) * t)
+            onScrolled()
+        }
+        fun done() {
+            if (uniform) fit = "page"
+            gestureActive = false
+            scheduleWants()
+            flipRest = floatArrayOf(offX, offY, zoom)
+        }
+        if (!animate || (z1 == z0 && abs(s1x - s0x) < 1 && abs(s1y - s0y) < 1)) { step(1f); done(); return }
+        step(0f)
+        flipAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = FLIP_MS
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { step(it.animatedValue as Float) }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                var cancelled = false                   // a touch, pinch or another flip took over
+                override fun onAnimationCancel(a: android.animation.Animator) { cancelled = true; gestureActive = false }
+                override fun onAnimationEnd(a: android.animation.Animator) { if (!cancelled) done() }
+            })
+            start()
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean = when (keyCode) {
+        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { flip(1); true }
+        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { flip(-1); true }
+        else -> super.onKeyDown(keyCode, event)
     }
 
     fun nextPage() = goToPage(pageAtY(offY + gap) + 1, animate = true)
@@ -663,7 +748,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     }
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e: MotionEvent): Boolean { scroller.forceFinished(true); return true }
+        override fun onDown(e: MotionEvent): Boolean { scroller.forceFinished(true); flipAnim?.cancel(); return true }
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             if (selecting) return true
@@ -1042,6 +1127,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     // ---- for tests
     internal fun hasText(page: Int) = texts[page] != null
+    internal fun pageOnScreen(page: Int) = RectF(rects[page]).apply { offset(-offX, -offY) }
     internal fun charPoint(page: Int, idx: Int): android.graphics.PointF? {
         val t = texts[page] ?: return null
         val b = t.charBox(idx); val r = rects[page]
@@ -1123,6 +1209,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         const val BAR_LINGER_MS = 1100L       // the scrollbar stays this long after the pages stop
         const val BAR_TOUCH_DP = 30           // width of the strip that grabs it (only while visible)
         const val MARKER_ALPHA = 110
+        const val FLIP_MS = 280L              // ← / → glide to the next whole page this fast
         const val GRIP_KNOB_DP = 7.5f         // the round knob at each end of selected text
         const val GRIP_TOUCH_DP = 24f         // how close a finger has to land to take hold of it
         val BACKDROP = Color.rgb(20, 22, 30)

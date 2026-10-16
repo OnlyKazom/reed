@@ -243,6 +243,38 @@ class PageViewTest {
         settle(); shot("pageview-selection-grips-night.png")
     }
 
+    /** A keyboard's ← / → glide to the next / previous page, zoomed to fit whole and centred. */
+    @Test fun arrowKeysShowWholePages() {
+        fun key(code: Int) {
+            view.onKeyDown(code, android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+        }
+        fun whole(page: Int): String {
+            val r = view.pageOnScreen(page)
+            val inside = r.left >= -1 && r.top >= -1 && r.right <= 2561 && r.bottom <= 1601
+            val centred = kotlin.math.abs(r.centerX() - 1280) < 2 && kotlin.math.abs(r.centerY() - 800) < 2
+            return "page=$page whole=$inside centred=$centred rect=$r"
+        }
+        val right = android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+        val left = android.view.KeyEvent.KEYCODE_DPAD_LEFT
+        key(right)
+        shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        assertEquals("page=1 whole=true centred=true", whole(1).substringBefore(" rect"))
+        key(right); shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        key(right); shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        key(left); shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        assertEquals("page=2 whole=true centred=true", whole(2).substringBefore(" rect"))
+        assertEquals("page", view.fit)
+        // pressed quickly, each press goes one further from where the glide is heading
+        key(right); shadowOf(Looper.getMainLooper()).idleFor(60, TimeUnit.MILLISECONDS)
+        key(right); shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        assertEquals("page=4 whole=true centred=true", whole(4).substringBefore(" rect"))
+        settle(); shot("pageview-arrow-flip.png")
+        // the first page can sit centred too
+        repeat(6) { key(left); shadowOf(Looper.getMainLooper()).idleFor(60, TimeUnit.MILLISECONDS) }
+        shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        assertEquals("page=0 whole=true centred=true", whole(0).substringBefore(" rect"))
+    }
+
     @Test fun scrollbarStaysWhileControlsAreOpen() {
         view.pinScrollbar = true
         shadowOf(Looper.getMainLooper()).idleFor(3000, TimeUnit.MILLISECONDS)
