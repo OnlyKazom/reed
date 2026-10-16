@@ -322,6 +322,7 @@ class SyncManager(private val data: AppData, private val context: Context) {
     private class Layout(val folders: JSONArray, val changed: Long)
 
     private fun layoutNow(): Layout {
+        runCatching { data.store.sync() }      // books on disk but missing from the list are still there — never "deleted"
         val arr = JSONArray()
         for (f in data.store.folders) {
             val cols = JSONArray()
