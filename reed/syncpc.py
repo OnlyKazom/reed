@@ -1,0 +1,227 @@
+"""The computer's side of syncing: a snapshot of the library read from disk, and applying a merged one.
+
+It works on the files themselves — library.json, ~/Documents/reed and reed.conf — so the sync helper
+can run while the app is closed. When the app is open, the helper asks it to save first and to
+reload afterwards (see reed.syncbridge). Only QtCore is used (QSettings, the trash), no GUI.
+"""
+import hashlib
+import json
+import os
+import shutil
+import time
+
+from PySide6.QtCore import QSettings, QStandardPaths
+
+from reed.store import Store
+from reed.syncengine import fingerprint
+
+
+def doc_key(path: str) -> str:            # same as reed.reader.doc_key (kept here so the helper stays light)
+    return hashlib.sha1(os.path.abspath(path).encode()).hexdigest()[:16]
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+class Fingerprints:
+    """fingerprint() of each file, remembered by path + size + modification time."""
+
+    def __init__(self, path=None):
+        base = QStandardPaths.writableLocation(QStandardPaths.GenericCacheLocation)
+        self.path = path or os.path.join(base, "reed", "fingerprints.json")
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                self.known = json.load(f)
+        except (OSError, ValueError):
+            self.known = {}
+        self.dirty = False
+
+    def get(self, p: str) -> str:
+        st = os.stat(p)
+        k = self.known.get(p)
+        if k and k[0] == st.st_size and k[1] == st.st_mtime_ns:
+            return k[2]
+        fp = fingerprint(p)
+        self.known[p] = [st.st_size, st.st_mtime_ns, fp]
+        self.dirty = True
+        return fp
+
+    def save(self):
+        if not self.dirty:
+            return
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({p: v for p, v in self.known.items() if os.path.exists(p)}, f)
+        os.replace(tmp, self.path)
+        self.dirty = False
+
+
+class PcLibrary:
+    def __init__(self, store_path=None, root=None, settings=None, fingerprints=None):
+        self.store = Store(store_path, root)
+        self.settings = settings or QSettings("reed", "reed")
+        self.fps = fingerprints or Fingerprints()
+
+    # ------------------------------------------------------------------ snapshot
+
+    def snapshot(self):
+        """(snapshot, {fp: local path}). A book that's in the library twice gets fp#2, fp#3…"""
+        self.settings.sync()
+        books, paths, folders = {}, {}, []
+        for f in self.store.folders:
+            cols = []
+            for c in f["columns"]:
+                groups = []
+                for g in c["groups"]:
+                    items = []
+                    for p in g["items"]:
+                        if not os.path.isfile(p):
+                            continue
+                        fp = base_fp = self.fps.get(p)
+                        n = 2
+                        while fp in books:
+                            fp = f"{base_fp}#{n}"
+                            n += 1
+                        books[fp] = {"name": os.path.basename(p), "size": os.path.getsize(p)}
+                        paths[fp] = p
+                        items.append(fp)
+                    groups.append({"id": g["id"], "title": g.get("title", ""), "items": items})
+                cols.append({"id": c["id"], "title": c.get("title", ""), "groups": groups})
+            folders.append({"id": f["id"], "name": f["name"], "color": f.get("color", ""),
+                            "emoji": f.get("emoji", ""), "columns": cols})
+        self.fps.save()
+        state = {}
+        for fp, p in paths.items():
+            st = self._state(p)
+            if st:
+                state[fp] = st
+        changed = int(os.path.getmtime(self.store.path) * 1000) if os.path.exists(self.store.path) else 0
+        return {"changed": changed, "folders": folders, "books": books, "state": state}, paths
+
+    def _state(self, path):
+        key = f"docs/{doc_key(path)}"
+        s = self.settings
+        out = {}
+        if s.contains(f"{key}/page"):
+            out["pos"] = {"page": int(s.value(f"{key}/page", 0)), "frac": float(s.value(f"{key}/frac", 0.0)),
+                          "zoom": float(s.value(f"{key}/zoom", 1.0)), "fit": s.value(f"{key}/fit", "") or "",
+                          "pages": int(s.value(f"{key}/pages", 0)), "t": int(s.value(f"{key}/t", 0))}
+        if s.contains(f"{key}/done"):
+            out["done"] = {"v": s.value(f"{key}/done", False, type=bool), "t": int(s.value(f"{key}/done_t", 0))}
+        return out
+
+    # ------------------------------------------------------------------ apply
+
+    def apply(self, merged, paths, staged, idmap=None):
+        """Make the library look like *merged*. paths: {fp: path} from snapshot(); staged: {fp: file}
+        received from the other side; idmap: {local id: shared id} from the first sync.
+        Returns {"moved": {old: new}, "trashed": [paths], "where": {fp: path}}."""
+        root = self.store.root
+        idmap = idmap or {}
+        old = {idmap.get(f["id"], f["id"]): f for f in self.store.folders}
+        new_folders = []
+        for mf in merged["folders"]:
+            f = old.get(mf["id"]) or {"id": mf["id"], "dir": ""}
+            f.update(id=mf["id"], name=mf["name"], color=mf["color"], emoji=mf["emoji"])
+            new_folders.append(f)
+        self.store.data["folders"] = new_folders
+        for f in new_folders:
+            if not f.get("dir"):
+                f["dir"] = self.store._dir_name(f["name"], f)
+
+        moved, where = {}, {}                                 # where: fp → its path now
+        for mf, f in zip(merged["folders"], new_folders):
+            fdir = os.path.join(root, f["dir"])
+            cols = []
+            for mc in mf["columns"]:
+                groups = []
+                for mg in mc["groups"]:
+                    items = []
+                    for fp in mg["items"]:
+                        target = os.path.join(fdir, merged["books"][fp]["name"])
+                        cur = paths.get(fp)
+                        if cur and os.path.exists(cur):
+                            if os.path.normpath(cur) != os.path.normpath(target):
+                                target = _free(target)
+                                os.makedirs(fdir, exist_ok=True)
+                                shutil.move(cur, target)
+                                moved[cur] = target
+                            else:
+                                target = cur
+                        elif fp in staged and os.path.exists(staged[fp]):
+                            target = _free(target)
+                            os.makedirs(fdir, exist_ok=True)
+                            shutil.move(staged[fp], target)
+                        else:
+                            continue                 # not here and not received: left for the next sync
+                        where[fp] = target
+                        items.append(target)
+                    groups.append({"id": mg["id"], "title": mg["title"], "items": items})
+                cols.append({"id": mc["id"], "title": mc["title"], "groups": groups or [{"id": mc["id"] + "g", "title": "", "items": []}]})
+            f["columns"] = cols or [{"id": f["id"] + "c", "title": "", "groups": [{"id": f["id"] + "g", "title": "", "items": []}]}]
+
+        trashed = []
+        for fp, p in paths.items():
+            if fp not in merged["books"] and os.path.exists(p):
+                self.store._trash(p)
+                trashed.append(p)
+        for f in old.values():                               # folders that are gone: their (now empty) directories too
+            if f["id"] not in {x["id"] for x in new_folders}:
+                d = os.path.join(root, f.get("dir") or "")
+                if f.get("dir") and os.path.isdir(d) and not any(e.is_file() for e in os.scandir(d)):
+                    self.store._trash(d)
+        self.store.save()
+
+        self._carry(moved, trashed)
+        self._write_state(merged, where)
+        self.settings.sync()
+        return {"moved": moved, "trashed": trashed, "where": where}
+
+    def _carry(self, moved, trashed):
+        """Reading positions and recents follow moved files; trashed files lose theirs."""
+        s = self.settings
+        recent = list(s.value("recent", []) or [])
+        for old, new in moved.items():
+            s.beginGroup(f"docs/{doc_key(old)}")
+            state = {k: s.value(k) for k in s.childKeys()}
+            s.endGroup()
+            for k, v in state.items():
+                s.setValue(f"docs/{doc_key(new)}/{k}", v)
+            s.remove(f"docs/{doc_key(old)}")
+            recent = [new if p == old else p for p in recent]
+        for p in trashed:
+            s.remove(f"docs/{doc_key(p)}")
+            recent = [x for x in recent if x != p]
+        s.setValue("recent", recent)
+
+    def _write_state(self, merged, where):
+        """Reading positions and check marks that are newer than this computer's."""
+        s = self.settings
+        for fp, st in merged.get("state", {}).items():
+            p = where.get(fp)
+            if p is None:
+                continue
+            key = f"docs/{doc_key(p)}"
+            local = self._state(p)
+            pos = st.get("pos")
+            if pos and pos.get("t", 0) > local.get("pos", {}).get("t", 0):
+                for k in ("page", "frac", "zoom", "pages", "t"):
+                    s.setValue(f"{key}/{k}", pos.get(k, 0))
+                s.setValue(f"{key}/fit", pos.get("fit", "") or "")
+            done = st.get("done")
+            if done and done.get("t", 0) > local.get("done", {}).get("t", 0):
+                s.setValue(f"{key}/done", bool(done.get("v")))
+                s.setValue(f"{key}/done_t", done.get("t", 0))
+
+
+def _free(path):
+    """path, or 'name (2).ext' etc. if something is already there."""
+    if not os.path.exists(path):
+        return path
+    stem, ext = os.path.splitext(path)
+    n = 2
+    while os.path.exists(f"{stem} ({n}){ext}"):
+        n += 1
+    return f"{stem} ({n}){ext}"

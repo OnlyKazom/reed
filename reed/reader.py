@@ -1,5 +1,6 @@
 """Distraction-free reader: just the pages, with all controls folded behind one small button."""
 import hashlib
+import time
 import os
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QModelIndex, QObject, QPersistentModelIndex, QPropertyAnimation,
@@ -30,12 +31,15 @@ def is_done(settings, path: str) -> bool:
     return settings.value(f"docs/{doc_key(path)}/done", False, type=bool)
 
 
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
 def set_done(settings, path: str, done: bool):
-    key = f"docs/{doc_key(path)}/done"
-    if done:
-        settings.setValue(key, True)
-    else:
-        settings.remove(key)
+    """Tick or untick. Both are kept with the time, so syncing knows which change was the latest."""
+    key = f"docs/{doc_key(path)}"
+    settings.setValue(f"{key}/done", bool(done))
+    settings.setValue(f"{key}/done_t", now_ms())
 
 
 def _button(name, tip, slot=None, checkable=False, color=None):
@@ -671,6 +675,9 @@ class ReaderView(QWidget):
             return
         page, frac = self.canvas.position()
         key = f"docs/{doc_key(self.path)}"
+        if (page, round(frac, 3)) != getattr(self, "_restored", None):
+            self.settings.setValue(f"{key}/t", now_ms())      # you really moved on (syncing goes by this)
+            self._restored = (page, round(frac, 3))
         self.settings.setValue(f"{key}/page", page)
         self.settings.setValue(f"{key}/frac", frac)
         self.settings.setValue(f"{key}/pages", self.canvas.page_count)
@@ -686,3 +693,5 @@ class ReaderView(QWidget):
             self.canvas.set_zoom(float(self.settings.value(f"{key}/zoom", 1.0)))
         self.canvas.set_position(int(self.settings.value(f"{key}/page", 0)),
                                  float(self.settings.value(f"{key}/frac", 0.0)))
+        self._restored = self.canvas.position()
+        self._restored = (self._restored[0], round(self._restored[1], 3))
