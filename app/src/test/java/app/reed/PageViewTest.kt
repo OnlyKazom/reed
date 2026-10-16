@@ -209,6 +209,40 @@ class PageViewTest {
         assertEquals("a tap on the hidden bar doesn't jump", before.first, view.position().first)
     }
 
+    /** Long-press selects a word; the round grips at its ends can then be dragged to change it. */
+    @Test fun selectionGripsMoveTheEnds() {
+        waitFor { view.draw(Canvas(Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888))); idle(); view.hasText(0) }
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+        val text = view.pageText(0)!!
+        val word = "quick"
+        val at = text.indexOf(word)
+        val p = view.charPoint(0, at + 1)!!
+        downTime = SystemClock.uptimeMillis()
+        view.onTouchEvent(event(MotionEvent.ACTION_DOWN, p.x, p.y, 1f, MotionEvent.TOOL_TYPE_FINGER))
+        shadowOf(Looper.getMainLooper()).idleFor(800, TimeUnit.MILLISECONDS)          // long-press
+        view.onTouchEvent(event(MotionEvent.ACTION_UP, p.x, p.y, 1f, MotionEvent.TOOL_TYPE_FINGER))
+        assertEquals(word, view.selectedText())
+        val end = view.gripKnob(1)!!
+        val start = view.gripKnob(0)!!
+        assertTrue("start grip sits above, end grip below", start.y < p.y && end.y > p.y)
+
+        // drag the end grip two lines down
+        val nextLine = text.indexOf("quick", at + 1)
+        val lineStep = view.charPoint(0, nextLine)!!.y - view.charPoint(0, at)!!.y
+        finger(listOf(end.x to end.y) + (1..10).map { end.x to end.y + 2 * lineStep * it / 10f })
+        val two = view.selectedText()
+        assertTrue("now spans three lines: $two", two.startsWith("quick") && two.count { it == '\n' } == 2)
+        // drag the start grip back to the start of its line
+        val s = view.gripKnob(0)!!
+        val lineStart = view.charPoint(0, text.lastIndexOf('\n', at) + 1)!!
+        finger(listOf(s.x to s.y) + (1..10).map { s.x + (lineStart.x - 20 - s.x) * it / 10f to s.y })
+        val three = view.selectedText()
+        assertTrue("starts at the line's start now: $three", three.startsWith(text.substring(text.lastIndexOf('\n', at) + 1, at)))
+        settle(); shot("pageview-selection-grips.png")
+        view.night = true
+        settle(); shot("pageview-selection-grips-night.png")
+    }
+
     @Test fun scrollbarStaysWhileControlsAreOpen() {
         view.pinScrollbar = true
         shadowOf(Looper.getMainLooper()).idleFor(3000, TimeUnit.MILLISECONDS)

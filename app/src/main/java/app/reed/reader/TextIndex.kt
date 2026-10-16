@@ -7,6 +7,11 @@ import app.reed.pdf.PageText
 class TextIndex(val text: PageText) {
     val size get() = text.size
 
+    /** Which printed line each character is on. MuPDF sometimes cuts one printed line into pieces
+     *  (justified slides store every word separately, without spaces); pieces that follow each other
+     *  on the same baseline, not too far apart, count as one line here. */
+    val rows: IntArray = rows(text)
+
     private fun box(i: Int) = RectF(text.boxes[4 * i], text.boxes[4 * i + 1], text.boxes[4 * i + 2], text.boxes[4 * i + 3])
 
     fun charAt(x: Float, y: Float, tol: Float): Int? {
@@ -43,22 +48,62 @@ class TextIndex(val text: PageText) {
         val sb = StringBuilder()
         var prev = -1
         for (i in lo..hi) {
-            if (prev >= 0 && text.lines[i] != prev) sb.append('\n')
-            sb.append(text.chars[i]); prev = text.lines[i]
+            if (prev >= 0 && text.lines[i] != text.lines[prev]) {
+                if (rows[i] != rows[prev]) sb.append('\n')
+                else if (!text.chars[i].isWhitespace() && !text.chars[prev].isWhitespace()) sb.append(' ')   // words stored as pieces
+            }
+            sb.append(text.chars[i]); prev = i
         }
         return sb.toString()
     }
 
-    /** One rectangle per line segment of the range, for drawing a selection or highlight. */
+    /** One rectangle per printed line of the range (gaps between its words filled), for drawing a selection or highlight. */
     fun rects(lo: Int, hi: Int): List<RectF> {
         val out = ArrayList<RectF>()
         var cur: RectF? = null
-        var curLine = -1
+        var curRow = -1
         for (i in lo..hi) {
             val r = box(i)
-            if (cur != null && text.lines[i] == curLine) cur.union(r) else { cur?.let { out += it }; cur = r; curLine = text.lines[i] }
+            if (cur != null && rows[i] == curRow) cur.union(r) else { cur?.let { out += it }; cur = r; curRow = rows[i] }
         }
         cur?.let { out += it }
         return out
+    }
+
+    /** The box of character i, in page points. */
+    fun charBox(i: Int) = box(i)
+
+    companion object {
+        fun rows(text: PageText): IntArray {
+            val n = text.size
+            val b = text.boxes
+            val out = IntArray(n)
+            var row = 0
+            var i = 0
+            var prev: FloatArray? = null            // bbox of the previous piece
+            while (i < n) {
+                val line = text.lines[i]
+                var j = i
+                val p = floatArrayOf(b[4 * i], b[4 * i + 1], b[4 * i + 2], b[4 * i + 3])
+                while (j < n && text.lines[j] == line) {
+                    p[0] = minOf(p[0], b[4 * j]); p[1] = minOf(p[1], b[4 * j + 1]); p[2] = maxOf(p[2], b[4 * j + 2]); p[3] = maxOf(p[3], b[4 * j + 3])
+                    j++
+                }
+                if (prev != null) {
+                    val h = minOf(p[3] - p[1], prev[3] - prev[1])
+                    val overlap = minOf(p[3], prev[3]) - maxOf(p[1], prev[1])
+                    val gap = when {
+                        p[0] >= prev[2] - 1 -> p[0] - prev[2]          // continues to the right
+                        p[2] <= prev[0] + 1 -> prev[0] - p[2]          // right-to-left text continues to the left
+                        else -> null
+                    }
+                    if (!(h > 0 && overlap > 0.5f * h && gap != null && gap <= 2.5f * h)) row++
+                }
+                for (k in i until j) out[k] = row
+                prev = p
+                i = j
+            }
+            return out
+        }
     }
 }

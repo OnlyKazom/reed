@@ -34,6 +34,7 @@ import app.reed.pdf.DocEngine
 import app.reed.pdf.DocInfo
 import app.reed.pdf.LinkInfo
 import app.reed.pdf.PageText
+import androidx.compose.ui.graphics.toArgb
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -252,6 +253,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     private val shadowPaint = Paint().apply { color = Color.argb(40, 0, 0, 0) }
     private val paperPaint = Paint()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val selectionPaint = Paint()
+    private val gripPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
@@ -574,8 +577,17 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             cursorPaint.color = if (night || blackBackground) Color.WHITE else Color.DKGRAY
             c.drawCircle(hoverX, hoverY, ERASER_RADIUS_DP * density, cursorPaint)
         }
+        drawGrips(c)
         drawScrollbar(c)
         scheduleWants()
+    }
+
+    /** Selected text: a soft tint of the frame colour (kept light on paper, dark on night pages). */
+    private fun selectionColor(night: Boolean): Int {
+        val hsl = FloatArray(3)
+        androidx.core.graphics.ColorUtils.colorToHSL(app.reed.ui.Reed.secondary.toArgb(), hsl)
+        return if (night) androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf(hsl[0], hsl[1] * 0.75f, min(hsl[2], 0.22f)))
+               else androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf(hsl[0], hsl[1] * 0.9f, hsl[2].coerceIn(0.81f, 0.88f)))
     }
 
     private fun inkColor(color: Int): Int = if (!night) color else Color.argb(Color.alpha(color),
@@ -603,7 +615,16 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             for (s in ink.strokes) if (s.tool == Tool.HIGHLIGHTER) drawStroke(c, s.tool, s.color, s.width, s.path!!)
         }
         clearBlend(fillPaint)
-        selectionRects(i)?.forEach { fillPaint.color = Color.argb(95, 138, 180, 255); c.drawRect(it, fillPaint) }
+        selectionRects(i)?.let { rs ->
+            // a soft tint of the frame colour, multiplied into the page so black text stays black
+            // (screened into night pages); one shape, so lines that touch aren't tinted twice
+            val area = Path()
+            rs.forEach { area.addRect(it, Path.Direction.CW) }
+            selectionPaint.color = selectionColor(night)
+            if (Build.VERSION.SDK_INT >= 29) selectionPaint.blendMode = if (night) BlendMode.SCREEN else BlendMode.MULTIPLY
+            else selectionPaint.xfermode = PorterDuffXfermode(if (night) PorterDuff.Mode.SCREEN else PorterDuff.Mode.MULTIPLY)
+            c.drawPath(area, selectionPaint)
+        }
         ink?.strokes?.forEach { s -> if (s.tool == Tool.PEN) drawStroke(c, s.tool, s.color, s.width, s.path!!) }
         if (inkGesture && inkPage == i) activePath?.let {
             if (inkTool == Tool.HIGHLIGHTER) drawStroke(c, inkTool, markerColor, markerWidth, it)
@@ -722,6 +743,21 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             return true
         }
         if (action == MotionEvent.ACTION_DOWN && grabBar(e)) return true
+
+        // --- dragging one end of the selection by its grip
+        if (gripDragging) {
+            when (action) {
+                MotionEvent.ACTION_MOVE -> extendSelection(e.x, e.y)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (action == MotionEvent.ACTION_UP) extendSelection(e.x, e.y)
+                    gripDragging = false; reportSelection(); invalidate()
+                }
+            }
+            return true
+        }
+        if (action == MotionEvent.ACTION_DOWN && selAnchor != null) {
+            gripAt(e.x, e.y)?.let { startGripDrag(it, e.x, e.y); return true }
+        }
 
         // --- the pen draws (unless the hand tool is chosen: then it behaves like a finger)
         if (action == MotionEvent.ACTION_DOWN && isPen(e) && penTool(e) != Tool.NONE) {
@@ -899,8 +935,10 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     // ================================================================== selection
 
-    private fun extendSelection(vx: Float, vy: Float) {
+    private fun extendSelection(vx_: Float, vy_: Float) {
         if (rects.isEmpty()) return
+        val vx = vx_ + if (gripDragging) gripDx else 0f
+        val vy = vy_ + if (gripDragging) gripDy else 0f
         val cy = vy + offY
         val i = pageAtY(cy)
         val t = texts[i] ?: return
@@ -938,9 +976,83 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         callbacks.onSelection(selectedText(), box)
     }
 
+    // ---- grips: a slim bar with a round knob at each end of the selection; drag one to move that end
+
+    private class Grip(val x: Float, val top: Float, val bottom: Float, val knobY: Float, val aimX: Float, val aimY: Float)
+
+    /** Where the grip for the start (0) or end (1) of the selection is, in view coordinates. */
+    private fun grip(end: Int): Grip? {
+        if (selecting && !gripDragging) return null           // not while the first long-press drag is still going
+        val (a, b) = ordered() ?: return null
+        val (page, idx) = if (end == 0) a else b
+        val t = texts[page] ?: return null
+        if (idx !in 0 until t.size || page >= rects.size) return null
+        val box = t.charBox(idx)
+        val r = rects[page]
+        val x = r.left + (if (end == 0) box.left else box.right) * zoom - offX
+        val top = r.top + box.top * zoom - offY
+        val bottom = r.top + box.bottom * zoom - offY
+        if (bottom < -40 * density || top > height + 40 * density) return null
+        val knobR = GRIP_KNOB_DP * density
+        return Grip(x, top, bottom, if (end == 0) top - knobR else bottom + knobR,
+            r.left + box.centerX() * zoom - offX, r.top + box.centerY() * zoom - offY)
+    }
+
+    private fun drawGrips(c: Canvas) {
+        if (selAnchor == null) return
+        val knobR = GRIP_KNOB_DP * density
+        val color = androidx.core.graphics.ColorUtils.blendARGB(app.reed.ui.Reed.secondary.toArgb(), Color.BLACK, 0.12f)
+        for (end in 0..1) {
+            val g = grip(end) ?: continue
+            gripPaint.style = Paint.Style.STROKE; gripPaint.strokeWidth = 2 * density; gripPaint.color = color
+            c.drawLine(g.x, g.top, g.x, g.bottom, gripPaint)
+            gripPaint.style = Paint.Style.FILL; gripPaint.color = Color.argb(50, 0, 0, 0)
+            c.drawCircle(g.x, g.knobY + density, knobR + 1.5f * density, gripPaint)          // soft shadow
+            gripPaint.color = color
+            c.drawCircle(g.x, g.knobY, knobR, gripPaint)
+            gripPaint.style = Paint.Style.STROKE; gripPaint.strokeWidth = 1.8f * density; gripPaint.color = Color.argb(235, 255, 255, 255)
+            c.drawCircle(g.x, g.knobY, knobR, gripPaint)
+        }
+    }
+
+    /** Which grip (0 start, 1 end) a touch at (x, y) lands on: the knob, generously, or the bar. */
+    private fun gripAt(x: Float, y: Float): Int? {
+        for (end in intArrayOf(1, 0)) {
+            val g = grip(end) ?: continue
+            if (hypot(x - g.x, y - g.knobY) <= GRIP_TOUCH_DP * density) return end
+            if (abs(x - g.x) <= 12 * density && y in g.top..g.bottom) return end
+        }
+        return null
+    }
+
+    private var gripDragging = false
+    private var gripDx = 0f
+    private var gripDy = 0f
+
+    /** A finger (or the pen) went down on a grip: from now on it moves that end; the other end stays. */
+    private fun startGripDrag(end: Int, x: Float, y: Float) {
+        val g = grip(end) ?: return
+        val (a, b) = ordered() ?: return
+        if (end == 0) { selAnchor = b; selFocus = a } else { selAnchor = a; selFocus = b }
+        gripDx = g.aimX - x; gripDy = g.aimY - y
+        gripDragging = true
+        callbacks.onSelection(null, null)             // the copy bar steps aside while you drag
+        invalidate()
+    }
+
+    // ---- for tests
+    internal fun hasText(page: Int) = texts[page] != null
+    internal fun charPoint(page: Int, idx: Int): android.graphics.PointF? {
+        val t = texts[page] ?: return null
+        val b = t.charBox(idx); val r = rects[page]
+        return android.graphics.PointF(r.left + b.centerX() * zoom - offX, r.top + b.centerY() * zoom - offY)
+    }
+    internal fun gripKnob(end: Int): android.graphics.PointF? = grip(end)?.let { android.graphics.PointF(it.x, it.knobY) }
+    internal fun pageText(page: Int): String? = texts[page]?.let { it.text(0, it.size - 1) }
+
     fun clearSelection() {
         if (selAnchor == null) return
-        selAnchor = null; selFocus = null; selecting = false
+        selAnchor = null; selFocus = null; selecting = false; gripDragging = false
         callbacks.onSelection(null, null)
         invalidate()
     }
@@ -1011,6 +1123,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         const val BAR_LINGER_MS = 1100L       // the scrollbar stays this long after the pages stop
         const val BAR_TOUCH_DP = 30           // width of the strip that grabs it (only while visible)
         const val MARKER_ALPHA = 110
+        const val GRIP_KNOB_DP = 7.5f         // the round knob at each end of selected text
+        const val GRIP_TOUCH_DP = 24f         // how close a finger has to land to take hold of it
         val BACKDROP = Color.rgb(20, 22, 30)
 
         fun round3(v: Float) = (v * 1000).roundToInt() / 1000f
