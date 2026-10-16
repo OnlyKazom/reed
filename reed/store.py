@@ -70,6 +70,11 @@ class Store(QObject):
             except (OSError, ValueError):
                 continue
 
+    def reload(self):
+        """Read the library again (the sync helper changed it on disk)."""
+        self._load()
+        self.changed.emit()
+
     def _tidy(self):
         # drop leftover empty untitled groups (a column keeps at least one group)
         for folder in self.folders:

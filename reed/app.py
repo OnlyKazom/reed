@@ -118,6 +118,8 @@ class MainWindow(QMainWindow):
             self.addAction(a)
 
         QApplication.instance().installEventFilter(self)
+        from reed.syncbridge import SyncBridge
+        self.sync_bridge = SyncBridge(self)            # the sync helper asks us to save / reload around a sync
 
     # ------------------------------------------------------------------ views
 
@@ -240,6 +242,25 @@ class MainWindow(QMainWindow):
     def _set_opacity(self, value: float):
         self.backdrop.set_opacity(value)
         self.settings.setValue("opacity", value)
+
+    # ------------------------------------------------------------------ syncing with the tablet
+
+    def sync_flush(self):
+        """A sync is about to read the library: put everything on disk."""
+        self.reader.save_state()
+        self.settings.sync()
+
+    def sync_reload(self, moved: dict, trashed: list):
+        """A sync changed the library on disk: show it."""
+        self.settings.sync()
+        self.library.store.reload()
+        path = self.reader.path
+        if path and self.stack.currentWidget() is self.reader:
+            if path in trashed:
+                self.show_library()                        # the book you had open was deleted on the tablet
+            elif path in moved:
+                self.reader.path = None                    # renamed / moved on the tablet: reopen it at its new place
+                self._open_now(moved[path])
 
     def _set_secondary(self, color: str):
         theme.set_secondary(color)

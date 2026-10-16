@@ -1070,8 +1070,14 @@ class LibraryView(QWidget):
             picker.set_current(color.name())
             self.secondaryChanged.emit(color.name())
 
+    def _pair_tablet(self):
+        from reed.syncbridge import PairDialog
+        PairDialog(self).exec()
+
     def _settings_menu(self):
         menu = Menu(self)
+        menu.addAction("Sync with a tablet…").triggered.connect(self._pair_tablet)
+        menu.addSeparator()
         anim = menu.addAction("Animate opening and closing files")
         anim.setCheckable(True)
         anim.setChecked(self.settings.value("animations", True, type=bool))

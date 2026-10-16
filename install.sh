@@ -47,6 +47,7 @@ kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
 if pgrep -x krunner >/dev/null; then
     kquitapp6 krunner >/dev/null 2>&1 || true      # it starts again on demand (Alt+Space)
 fi
+"$DIR/sync-helper.sh"                         # syncing with the tablet (see sync-helper.sh)
 echo "Installed. Find 'reed' in KRunner / the app launcher, or run: reed [file]"
 if ! command -v soffice >/dev/null 2>&1; then
     echo "Tip: to open PowerPoint files, also install LibreOffice:  sudo pacman -S libreoffice-fresh"

@@ -142,6 +142,9 @@ class PcLibrary:
                     for fp in mg["items"]:
                         target = os.path.join(fdir, merged["books"][fp]["name"])
                         cur = paths.get(fp)
+                        if not (cur and os.path.exists(cur)) and os.path.isfile(target) \
+                                and self.fps.get(target) == fp.split("#")[0]:
+                            cur = target                     # the very same file is already there (not in the library)
                         if cur and os.path.exists(cur):
                             if os.path.normpath(cur) != os.path.normpath(target):
                                 target = _free(target)
@@ -151,6 +154,7 @@ class PcLibrary:
                             else:
                                 target = cur
                         elif fp in staged and os.path.exists(staged[fp]):
+                            os.makedirs(fdir, exist_ok=True)
                             target = _free(target)
                             os.makedirs(fdir, exist_ok=True)
                             shutil.move(staged[fp], target)
