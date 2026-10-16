@@ -144,7 +144,7 @@ QToolButton:checked {{ background: {secondary_rgba(0.38)}; }}
 QToolButton::menu-indicator {{ image: none; width: 0; }}
 
 QToolButton#menuButton {{
-    background: {PANEL}; border: 2px solid {secondary_rgba(0.85)}; border-radius: 19px;
+    background: {PANEL}; border: 2px solid {secondary_rgba(0.85)}; border-radius: 11px;
 }}
 QToolButton#menuButton:hover {{ background: {secondary_rgba(0.45)}; }}
 QToolButton#menuButton:checked {{ background: {secondary_rgba(0.55)}; }}
