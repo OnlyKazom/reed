@@ -5,7 +5,8 @@ import os
 from PySide6.QtCore import (QEasingCurve, QEvent, QModelIndex, QObject, QPersistentModelIndex, QPropertyAnimation,
                             QRectF, QSize, Qt, Signal)
 from PySide6.QtGui import QAction, QColor, QCursor, QIntValidator, QKeySequence, QPainter
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QHeaderView,
+                               QInputDialog, QLabel, QLineEdit,
                                QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget)
 
 from reed import icons, theme
@@ -262,6 +263,10 @@ class ReaderView(QWidget):
         self.toc_panel = Panel(self)
         self.toc = ContentsTree()
         self.toc.setHeaderHidden(True)
+        self.toc.setColumnCount(2)                                 # title · page number
+        self.toc.header().setStretchLastSection(False)
+        self.toc.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.toc.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.toc.setIndentation(18)
         self.toc.setFocusPolicy(Qt.NoFocus)
         self.toc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -414,6 +419,8 @@ class ReaderView(QWidget):
         for old in getattr(self, "_toc_marked", ()):
             old.setData(0, Qt.FontRole, None)
             old.setData(0, Qt.ForegroundRole, None)
+            old.setData(1, Qt.FontRole, None)
+            old.setForeground(1, theme.TEXT_DIM)
         self._toc_marked = []
         if current is None:
             return
@@ -421,8 +428,9 @@ class ReaderView(QWidget):
         font.setBold(True)
         item = current
         while item is not None:            # mark the whole path: main chapter → … → where you are
-            item.setData(0, Qt.FontRole, font)
-            item.setData(0, Qt.ForegroundRole, QColor(theme.SECONDARY))
+            for col in (0, 1):
+                item.setData(col, Qt.FontRole, font)
+                item.setData(col, Qt.ForegroundRole, QColor(theme.SECONDARY))
             self._toc_marked.append(item)
             main, item = item, item.parent()
         self.toc.scrollToItem(main, QAbstractItemView.PositionAtCenter)
@@ -471,9 +479,11 @@ class ReaderView(QWidget):
             while stack and stack[-1][0] >= level:
                 stack.pop()
             parent = stack[-1][1] if stack else self.toc.invisibleRootItem()
-            item = QTreeWidgetItem(parent, [title.strip() or "—"])
+            item = QTreeWidgetItem(parent, [title.strip() or "—", str(page) if page > 0 else ""])
             item.setData(0, Qt.UserRole, page - 1)
             item.setToolTip(0, f"{title}  —  page {page}")
+            item.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
+            item.setForeground(1, theme.TEXT_DIM)
             stack.append((level, item))
         self.toc_btn.setEnabled(self.toc.topLevelItemCount() > 0)
 
