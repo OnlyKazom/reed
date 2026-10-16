@@ -2,8 +2,9 @@
 import hashlib
 import os
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QIntValidator, QKeySequence, QPainter
+from PySide6.QtCore import (QEasingCurve, QEvent, QModelIndex, QObject, QPersistentModelIndex, QPropertyAnimation,
+                            QRectF, QSize, Qt, Signal)
+from PySide6.QtGui import QAction, QColor, QCursor, QIntValidator, QKeySequence, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget)
 
@@ -14,6 +15,8 @@ from reed.renderclient import RenderClient
 
 PAD = 12          # distance of floating panels from the window edge
 BAR_H = 50
+TOC_W = 320       # contents panel width until you drag its edge
+TOC_MIN_W = 220
 
 
 def doc_key(path: str) -> str:
@@ -84,6 +87,84 @@ class Panel(QFrame):
     def _done(self):
         if not self._target:
             self.hide()
+
+
+class ContentsTree(QTreeWidget):
+    """The contents list. Hovering lights up the whole row, arrow and title alike, as one
+    rounded band (Qt's own styling paints the arrow and the title separately)."""
+
+    def __init__(self):
+        super().__init__()
+        self._hover = QPersistentModelIndex()
+        self.setSelectionMode(QAbstractItemView.NoSelection)     # a click goes to the chapter; nothing stays selected
+        self.viewport().setMouseTracking(True)
+        self.verticalScrollBar().valueChanged.connect(self._update_hover)
+
+    def _update_hover(self, *_):
+        pos = self.viewport().mapFromGlobal(QCursor.pos())
+        idx = self.indexAt(pos) if self.viewport().rect().contains(pos) else QModelIndex()
+        if QModelIndex(self._hover) != idx:
+            self._hover = QPersistentModelIndex(idx)
+            self.viewport().update()
+
+    def viewportEvent(self, event):
+        if event.type() in (QEvent.MouseMove, QEvent.Leave, QEvent.Enter):
+            self._update_hover()
+        return super().viewportEvent(event)
+
+    def drawRow(self, painter, option, index):
+        if self._hover.isValid() and QModelIndex(self._hover) == index:
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(theme.secondary(0.22))
+            painter.drawRoundedRect(QRectF(option.rect).adjusted(2, 1, -2, -1), 7, 7)
+            painter.restore()
+        super().drawRow(painter, option, index)
+
+
+class _EdgeGrip(QWidget):
+    """A strip on a panel's right edge: drag it to make the panel wider or narrower."""
+
+    def __init__(self, panel, on_drag, on_done):
+        super().__init__(panel)
+        self.on_drag, self.on_done = on_drag, on_done
+        self._start = None
+        self.setCursor(Qt.SizeHorCursor)
+        self.setToolTip("Drag to change the width")
+        self.setAttribute(Qt.WA_Hover)
+
+    def place(self):
+        p = self.parentWidget()
+        self.setGeometry(p.width() - 10, 14, 10, max(p.height() - 28, 10))
+
+    def mousePressEvent(self, event):
+        self._start = (event.globalPosition().x(), self.parentWidget().width())
+
+    def mouseMoveEvent(self, event):
+        if self._start is not None:
+            self.on_drag(round(self._start[1] + event.globalPosition().x() - self._start[0]))
+
+    def mouseReleaseEvent(self, event):
+        if self._start is not None:
+            self._start = None
+            self.on_done()
+            self.update()
+
+    def event(self, event):
+        if event.type() in (QEvent.HoverEnter, QEvent.HoverLeave):
+            self.update()
+        return super().event(event)
+
+    def paintEvent(self, event):
+        if not (self.underMouse() or self._start is not None):
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme.secondary(0.9))
+        h = min(56, self.height())
+        p.drawRoundedRect(QRectF(self.width() / 2 - 2, (self.height() - h) / 2, 4, h), 2, 2)
 
 
 class _PressWatcher(QObject):
@@ -179,7 +260,7 @@ class ReaderView(QWidget):
 
         # --- table of contents
         self.toc_panel = Panel(self)
-        self.toc = QTreeWidget()
+        self.toc = ContentsTree()
         self.toc.setHeaderHidden(True)
         self.toc.setIndentation(18)
         self.toc.setFocusPolicy(Qt.NoFocus)
@@ -191,6 +272,9 @@ class ReaderView(QWidget):
         heading.setContentsMargins(6, 0, 0, 4)
         tl.addWidget(heading)
         tl.addWidget(self.toc)
+        self.toc_width = int(settings.value("toc_width", TOC_W))
+        self.toc_grip = _EdgeGrip(self.toc_panel, self._set_toc_width,
+                                  lambda: self.settings.setValue("toc_width", self.toc_width))
 
         # --- overlay scrollbar, mirrors the canvas
         self.scroll_panel = Panel(self)
@@ -235,9 +319,18 @@ class ReaderView(QWidget):
         left = PAD + 2 + 38 + 10
         self.bar.setGeometry(left, PAD, max(w - left - PAD, 200), BAR_H)
         below = PAD + BAR_H + 10
-        self.toc_panel.setGeometry(PAD, below, min(320, w // 3), max(h - below - PAD, 100))
+        self.toc_panel.setGeometry(PAD, below, self._toc_panel_width(), max(h - below - PAD, 100))
+        self.toc_grip.place()
         self.scroll_panel.setGeometry(w - 16, below, 12, max(h - below - PAD, 100))
         self._place_find()
+
+    def _toc_panel_width(self):
+        return max(min(self.toc_width, round(self.width() * 0.7)), min(TOC_MIN_W, self.width() // 2))
+
+    def _set_toc_width(self, width):
+        self.toc_width = max(TOC_MIN_W, min(width, round(self.width() * 0.7)))
+        self.toc_panel.resize(self._toc_panel_width(), self.toc_panel.height())
+        self.toc_grip.place()
 
     def _place_find(self):
         self.find_panel.adjustSize()

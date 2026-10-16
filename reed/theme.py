@@ -204,8 +204,8 @@ QProgressBar::chunk {{ background: {ACCENT.name()}; border-radius: 2px; }}
 
 QListView, QTreeWidget {{ background: transparent; border: none; outline: none; }}
 QTreeWidget::item {{ padding: 5px 4px; border-radius: 6px; }}
-QTreeWidget::item:hover {{ background: {secondary_rgba(0.16)}; }}
-QTreeWidget::item:selected {{ background: {secondary_rgba(0.32)}; color: {TEXT.name()}; }}
+/* the contents list paints its own hover band across the whole row (reader.ContentsTree) */
+QTreeWidget::item:hover {{ background: transparent; }}
 QTreeWidget::branch, QTreeWidget::branch:selected, QTreeWidget::branch:hover {{ background: transparent; }}
 QTreeWidget::branch:has-children:closed {{ image: url({ASSETS}/chevron-right.svg); }}
 QTreeWidget::branch:has-children:open {{ image: url({ASSETS}/chevron-down.svg); }}
