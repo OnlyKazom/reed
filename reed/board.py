@@ -4,11 +4,12 @@ import os
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QInputDialog, QMenu, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QInputDialog, QMessageBox, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
-from reed import theme
+from reed import frames, theme
 from reed.formats import display_name, is_supported
+from reed.frames import Menu
 from reed.thumbs import paint_thumb
 
 MIME = "application/x-reed-item"
@@ -191,7 +192,7 @@ class GroupHeader(_Draggable):
         font.setBold(True)
         font.setPointSizeF(font.pointSizeF() * 1.08)
         p.setFont(font)
-        p.setPen(QColor(self.color).lighter(115))
+        p.setPen(QColor(theme.SECONDARY).lighter(112))
         fm = QFontMetrics(font)
         title = fm.elidedText(self.title, Qt.ElideRight, int(r.width() - 60))
         p.drawText(r.adjusted(10, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, title)
@@ -255,7 +256,7 @@ class GroupWidget(QWidget):
         self.ci, self.gi = ci, gi
         self.rows = []
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 6)
+        lay.setContentsMargins(4, 4, 4, 6)
         lay.setSpacing(0)
         self.header = None
         if group["title"]:
@@ -270,12 +271,14 @@ class GroupWidget(QWidget):
             self.hint = EmptyHint("Drop files here" if only_group else "Empty group — drop files here")
             lay.addWidget(self.hint)
 
+    def paintEvent(self, event):
+        frames.paint(self, "group")
+
 
 class ColumnWidget(QFrame):
     def __init__(self, board, ci, column, color, show_header, width):
         super().__init__()
         self.ci = ci
-        self.setObjectName("boardColumn")
         self.setFixedWidth(width)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
@@ -295,6 +298,9 @@ class ColumnWidget(QFrame):
         add.clicked.connect(lambda: board.new_group(ci))
         lay.addWidget(add, 0, Qt.AlignLeft)
         lay.addStretch(1)      # the column runs full height; the empty part is still a drop zone
+
+    def paintEvent(self, event):
+        frames.paint(self, "column")
 
 
 class Board(QWidget):
@@ -468,7 +474,7 @@ class Board(QWidget):
 
     def file_menu(self, row: FileRow, pos):
         folder = self.store.folder(self.fid)
-        menu = QMenu(self)
+        menu = Menu(self)
         menu.addAction("Open", lambda: self.open_file(row.path))
         rename = menu.addAction("Rename file…", lambda: self.renameRequested.emit(row.path))
         rename.setEnabled(not row.missing)
@@ -488,7 +494,7 @@ class Board(QWidget):
         menu.exec(pos)
 
     def group_menu(self, ci, gi, pos):
-        menu = QMenu(self)
+        menu = Menu(self)
         menu.addAction("Rename…", lambda: self.rename_group(ci, gi))
         menu.addAction("Sort A → Z", lambda: self.sort_group(ci, gi))
         menu.addSeparator()
@@ -497,7 +503,7 @@ class Board(QWidget):
         menu.exec(pos)
 
     def column_menu(self, ci, pos):
-        menu = QMenu(self)
+        menu = Menu(self)
         menu.addAction("Rename…", lambda: self.rename_column(ci))
         menu.addAction("New group", lambda: self.new_group(ci))
         menu.addSeparator()
@@ -507,7 +513,7 @@ class Board(QWidget):
         menu.exec(pos)
 
     def contextMenuEvent(self, event):
-        menu = QMenu(self)
+        menu = Menu(self)
         menu.addAction("New group", lambda: self.new_group(self._column_at(self.mapFromGlobal(event.globalPos()))))
         menu.addAction("New column", self.new_column)
         menu.exec(event.globalPos())

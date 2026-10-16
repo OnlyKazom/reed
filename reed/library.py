@@ -6,11 +6,12 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QT
 from PySide6.QtGui import QAction, QColor, QConicalGradient, QDesktopServices, QDrag, QFont, QFontMetrics, \
     QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (QApplication, QColorDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLayout,
-                               QLineEdit, QMenu, QMessageBox,
+                               QLineEdit, QMessageBox,
                                QPushButton, QScrollArea, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
                                QWidgetAction)
 
-from reed import icons, theme
+from reed import frames, icons, theme
+from reed.frames import Menu
 from reed.board import CHECK_W, Board, _Draggable, drag_pixmap, make_mime, paint_check, read_mime
 from reed.formats import dialog_filter, display_name, is_supported
 from reed.folderstyle import FolderDialog, emoji_font, paint_folder
@@ -125,7 +126,7 @@ class FolderCard(_Draggable):
 
     def contextMenuEvent(self, event):
         view, fid = self.board.view, self.folder["id"]
-        menu = QMenu(self)
+        menu = Menu(self)
         menu.addAction("Open", lambda: view.open_folder(fid))
         menu.addAction("Customize…", lambda: view.customize_folder(fid))
         menu.addAction("Show in file manager", lambda: QDesktopServices.openUrl(
@@ -212,7 +213,7 @@ class HomeGrid(DragHost, QWidget):
         self.updateGeometry()
 
     def contextMenuEvent(self, event):
-        menu = QMenu(self)
+        menu = Menu(self)
         menu.addAction("New folder…", self.view.new_folder)
         menu.addAction("Import a folder from disk…", self.view.import_folder)
         menu.exec(event.globalPos())
@@ -363,7 +364,6 @@ class RecentPanel(DragHost, QFrame):
     def __init__(self, view):
         super().__init__()
         self.view = view
-        self.setObjectName("sidePanel")
         self.setFixedWidth(300)
         view.thumbs.ready.connect(self._thumb_ready)
 
@@ -408,6 +408,9 @@ class RecentPanel(DragHost, QFrame):
         lay.addSpacing(6)
         lay.addWidget(open_btn)
 
+    def paintEvent(self, event):
+        frames.paint(self, "side")
+
     def refresh(self):
         while self.rows.count() > 1:
             w = self.rows.takeAt(0).widget()
@@ -433,7 +436,7 @@ class RecentPanel(DragHost, QFrame):
 
     def row_menu(self, row, pos):
         view = self.view
-        menu = QMenu(self)
+        menu = Menu(self)
         menu.addAction("Open", lambda: view.openRequested.emit(row.path))
         menu.addAction("Rename file…", lambda: view.rename_file(row.path))
         menu.addAction("Remove check mark" if row.done else "Mark as done", lambda: view.toggle_done(row.path))
@@ -479,7 +482,7 @@ class SearchRow(_Draggable):
 
     def contextMenuEvent(self, event):
         if self.path:
-            menu = QMenu(self)
+            menu = Menu(self)
             menu.addAction("Open", self.clicked)
             menu.addAction("Rename file…", lambda: self.board.view.rename_file(self.path))
             menu.addAction("Show in file manager", lambda: QDesktopServices.openUrl(
@@ -1068,7 +1071,7 @@ class LibraryView(QWidget):
             self.secondaryChanged.emit(color.name())
 
     def _settings_menu(self):
-        menu = QMenu(self)
+        menu = Menu(self)
         anim = menu.addAction("Animate opening and closing files")
         anim.setCheckable(True)
         anim.setChecked(self.settings.value("animations", True, type=bool))

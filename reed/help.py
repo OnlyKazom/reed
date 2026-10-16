@@ -3,6 +3,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from reed.frames import Frame
+
 
 READER = [
     ("Show / hide controls", "Ctrl+M  ·  M"),
@@ -72,7 +74,7 @@ class HelpOverlay(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.hide()
-        panel = QFrame(objectName="overlayPanel")
+        panel = Frame("panel")
         cols = QHBoxLayout(panel)
         cols.setContentsMargins(28, 24, 28, 24)
         cols.setSpacing(40)

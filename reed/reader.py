@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphic
                                QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget)
 
 from reed import icons, theme
+from reed.frames import Frame, FrameButton
 from reed.formats import default_fit, display_name
 from reed.pdfcanvas import PdfCanvas
 from reed.renderclient import RenderClient
@@ -57,12 +58,11 @@ def _separator():
     return s
 
 
-class Panel(QFrame):
+class Panel(Frame):
     """Rounded translucent floating panel that fades in and out."""
 
     def __init__(self, parent):
-        super().__init__(parent)
-        self.setObjectName("overlayPanel")
+        super().__init__("panel", parent)
         self._effect = QGraphicsOpacityEffect(self)
         self._effect.setOpacity(1.0)
         self.setGraphicsEffect(self._effect)
@@ -204,7 +204,7 @@ class ReaderView(QWidget):
         self.canvas.set_night(settings.value("night", False, type=bool))
 
         # --- the only thing visible while reading
-        self.menu_btn = QToolButton(self, objectName="menuButton")
+        self.menu_btn = FrameButton(self, objectName="menuButton")
         self.menu_btn.setIcon(icons.icon("menu", "#c9cdd8"))
         self.menu_btn.setIconSize(QSize(18, 18))
         self.menu_btn.setFixedSize(38, 38)
@@ -283,7 +283,7 @@ class ReaderView(QWidget):
 
         # --- overlay scrollbar, mirrors the canvas
         self.scroll_panel = Panel(self)
-        self.scroll_panel.setStyleSheet("QFrame#overlayPanel { background: transparent; border: none; }")
+        self.scroll_panel.frame_kind = None           # just the scrollbar, no panel behind it
         self.scrollbar = QScrollBar(Qt.Vertical, self.scroll_panel)
         self.scrollbar.setCursor(Qt.PointingHandCursor)
         sl = QVBoxLayout(self.scroll_panel)

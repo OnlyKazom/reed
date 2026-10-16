@@ -36,6 +36,7 @@ SECONDARY = QColor(DEFAULT_SECONDARY)
 ACCENT = SECONDARY    # the same colour marks selected / active things
 PANEL = ""            # the reader's floating panels
 MENU = ""             # popup menus
+_PANEL_COLOR = QColor()
 
 _PANEL_BASE = QColor(24, 26, 36)
 _MENU_BASE = QColor(30, 33, 45)
@@ -54,6 +55,10 @@ def _rgba(c: QColor, alpha: float) -> str:
 
 def accent_rgba(alpha: float) -> str:
     return _rgba(ACCENT, alpha)
+
+
+def panel_color() -> QColor:
+    return QColor(_PANEL_COLOR)
 
 
 def secondary_rgba(alpha: float) -> str:
@@ -93,7 +98,9 @@ def set_secondary(color) -> None:
     if not c.isValid():
         c = QColor(DEFAULT_SECONDARY)
     SECONDARY.setRgb(c.red(), c.green(), c.blue())
-    PANEL = _rgba(_mix(_PANEL_BASE, SECONDARY, 0.30), 0.95)
+    _PANEL_COLOR.setRgb(_mix(_PANEL_BASE, SECONDARY, 0.30).rgb())
+    _PANEL_COLOR.setAlphaF(0.95)
+    PANEL = _rgba(_PANEL_COLOR, 0.95)
     MENU = _mix(_MENU_BASE, SECONDARY, 0.24).name()
     app = QApplication.instance()
     if app is not None and app.property("reedThemed"):
@@ -143,16 +150,10 @@ QToolButton:pressed {{ background: {secondary_rgba(0.32)}; }}
 QToolButton:checked {{ background: {secondary_rgba(0.38)}; }}
 QToolButton::menu-indicator {{ image: none; width: 0; }}
 
-QToolButton#menuButton {{
-    background: {PANEL}; border: 2px solid {secondary_rgba(0.85)}; border-radius: 11px;
-}}
-QToolButton#menuButton:hover {{ background: {secondary_rgba(0.45)}; }}
-QToolButton#menuButton:checked {{ background: {secondary_rgba(0.55)}; }}
+/* drawn by reed.frames (smooth corners), so the stylesheet keeps out of the way */
+QToolButton#menuButton, QToolButton#menuButton:hover, QToolButton#menuButton:pressed,
+QToolButton#menuButton:checked {{ background: transparent; border: none; }}
 
-/* Floating overlay panels (reader toolbar, contents, find bar, help) */
-QFrame#overlayPanel {{
-    background: {PANEL}; border: 2px solid {secondary_rgba(0.8)}; border-radius: 14px;
-}}
 QLabel#docTitle {{ font-weight: 600; padding: 0 6px; }}
 QLabel#dim {{ color: {TEXT_DIM.name()}; }}
 QLabel#heading {{ font-size: 20pt; font-weight: 600; }}
@@ -179,19 +180,12 @@ QPushButton#crumb[current="true"] {{ color: {SECONDARY.name()}; font-weight: 600
 QPushButton#crumb[dropTarget="true"] {{ background: {accent_rgba(0.3)}; }}
 
 QPushButton {{
-    background: {secondary_rgba(0.14)}; border: 1px solid {secondary_rgba(0.6)};
+    background: {secondary_rgba(0.14)}; border: 1px solid {_mix(_PANEL_BASE, SECONDARY, 0.6).name()};
     border-radius: 9px; padding: 6px 14px;
 }}
 QPushButton:hover {{ background: {secondary_rgba(0.26)}; }}
 QPushButton:default {{ background: {accent_rgba(0.35)}; border-color: {accent_rgba(0.6)}; }}
 
-/* Library frames */
-QFrame#boardColumn {{
-    background: {secondary_rgba(0.10)}; border: 2px solid {secondary_rgba(0.75)}; border-radius: 14px;
-}}
-QFrame#sidePanel {{
-    background: {secondary_rgba(0.10)}; border: 2px solid {secondary_rgba(0.75)}; border-radius: 16px;
-}}
 QPushButton#ghost {{
     background: transparent; border: none; border-radius: 8px; padding: 6px 10px; color: {TEXT_DIM.name()};
 }}
@@ -211,8 +205,9 @@ QTreeWidget::branch:has-children:closed {{ image: url({ASSETS}/chevron-right.svg
 QTreeWidget::branch:has-children:open {{ image: url({ASSETS}/chevron-down.svg); }}
 
 QMenu {{
-    background: {MENU}; border: 2px solid {secondary_rgba(0.8)}; border-radius: 10px; padding: 6px;
+    background: {MENU}; border: 2px solid {_mix(QColor(MENU), SECONDARY, 0.85).name()}; border-radius: 10px; padding: 6px;
 }}
+QMenu[reedMenu="true"] {{ background: transparent; border: none; }}
 QMenu::item {{ padding: 6px 22px 6px 12px; border-radius: 6px; }}
 QMenu::item:selected {{ background: {secondary_rgba(0.38)}; }}
 QMenu::item:disabled {{ color: {TEXT_DIM.name()}; }}

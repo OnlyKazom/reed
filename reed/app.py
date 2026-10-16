@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainW
                                QProgressBar, QStackedWidget, QVBoxLayout, QWidget)
 
 from reed import blur, convert, icons, theme
+from reed.frames import Frame
 from reed.formats import display_name, needs_conversion
 from reed.help import HelpOverlay
 from reed.library import LibraryView
@@ -33,12 +34,11 @@ class Backdrop(QWidget):
         p.fillRect(self.rect(), c)
 
 
-class BusyPill(QFrame):
+class BusyPill(Frame):
     """A small floating note shown while a slide deck is being prepared."""
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.setObjectName("overlayPanel")
         self.label = QLabel()
         bar = QProgressBar()
         bar.setRange(0, 0)               # busy: no known end
