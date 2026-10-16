@@ -141,10 +141,17 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(os.path.getsize(pdf("big", kb=3000)),
                          os.path.getsize(os.path.join(self.tab.store.root, "Internal medicine", "big.pdf")))
 
-        # the tablet's library looks empty (e.g. it failed to load): nothing is deleted without asking
+        # a library that merely lost its list still has its files: they're adopted, nothing looks deleted
         for f in list(self.tab.store.folders):
             for p in list(self.tab.store.files(f)):
                 self.tab.store.remove_file(f["id"], p)
+        self.assertEqual("bye", self.tablet.sync()["op"])
+        self.assertEqual(4, len(names(self.pc)))
+        self.assertFalse(hasattr(self.tablet, "confirmed"))
+        # the tablet's books are really gone (e.g. its storage failed): nothing is deleted without asking
+        away = os.path.join(SANDBOX, "away")
+        shutil.move(self.tab.store.root, away)
+        os.makedirs(self.tab.store.root)
         self.assertEqual("bye", self.tablet.sync(decide=False)["op"])
         self.assertEqual(4, len(self.tablet.confirmed["delete_computer"]))
         self.assertEqual(4, len(names(self.pc)), "kept on the computer")
