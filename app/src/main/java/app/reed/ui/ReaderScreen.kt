@@ -52,6 +52,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.core.tween
@@ -122,6 +126,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     var markerColor by remember { mutableIntStateOf(data.int("marker_color", Reed.markerColors[0])) }
     var markerWidth by remember { mutableFloatStateOf(data.float("marker_width", Reed.markerWidths[1])) }
     val popups = remember { HashMap<String, Rect>() }
+    var tocWidth by remember { mutableFloatStateOf(data.float("toc_width", 340f)) }
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat()
 
     fun save() {
         val p = view.path ?: return
@@ -252,7 +258,11 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
 
 
         AnimatedVisibility(tocOpen, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.padding(start = 14.dp, top = 74.dp, bottom = 14.dp)) {
-            Contents(info?.toc.orEmpty(), page, Modifier.onGloballyPositioned { popups["toc-panel"] = it.boundsInRoot() }) { entry ->
+            Contents(info?.toc.orEmpty(), page, Modifier.onGloballyPositioned { popups["toc-panel"] = it.boundsInRoot() },
+                width = tocWidth.dp, onWidth = { w, done ->
+                    tocWidth = w.value.coerceIn(240f, maxOf(260f, screenW * 0.8f))
+                    if (done) data.prefs.edit().putFloat("toc_width", tocWidth).apply()
+                }) { entry ->
                 if (entry.page >= 0) view.goToPage(entry.page)
                 tocOpen = false
             }
@@ -369,35 +379,56 @@ private fun InkTip(color: Color, chosen: Boolean, chisel: Boolean, onClick: () -
 private fun lerp(a: Color, b: Color, t: Float) = Color(a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t)
 
 @Composable
-internal fun Contents(toc: List<TocEntry>, page: Int, modifier: Modifier, onPick: (TocEntry) -> Unit) {
-    // chapters start folded; the ones leading to the current page are unfolded
+internal fun Contents(toc: List<TocEntry>, page: Int, modifier: Modifier, width: Dp = 340.dp, onWidth: ((Dp, Boolean) -> Unit)? = null,
+                      onPick: (TocEntry) -> Unit) {
+    // everything starts folded; the way to where you are (main chapter → … → sub-chapter) is marked
     val parent = remember(toc) { tocParents(toc) }
     val hasKids = remember(toc) { BooleanArray(toc.size) { it + 1 < toc.size && toc[it + 1].level > toc[it].level } }
     val current = toc.indexOfLast { it.page in 0..page }
-    val open = remember(toc) {
-        mutableStateListOf<Int>().apply { var p = if (current >= 0) parent[current] else -1; while (p >= 0) { add(p); p = parent[p] } }
-    }
+    val path = remember(toc, current) { buildSet { var p = current; while (p >= 0) { add(p); p = parent[p] } } }
+    val open = remember(toc) { mutableStateListOf<Int>() }
+    fun toggle(i: Int) { if (i in open) open.remove(i) else open.add(i) }
     val visible = toc.indices.filter { i -> var p = parent[i]; var ok = true; while (p >= 0 && ok) { ok = p in open; p = parent[p] }; ok }
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = (visible.indexOf(current) - 3).coerceAtLeast(0))
-    Column(modifier.width(340.dp).fillMaxHeight().panel().padding(vertical = 12.dp)) {
-        Text("Contents", style = Reed.small, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        LazyColumn(state = list) {
-            items(visible, key = { it }) { i ->
-                val e = toc[i]
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                    .background(if (i == current) Reed.accent.copy(alpha = 0.18f) else Color.Transparent)
-                    .clickable { onPick(e) }.padding(start = (4 + 18 * (e.level - 1)).dp, end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(40.dp).then(if (hasKids[i]) Modifier.clip(CircleShape).clickable { if (i in open) open.remove(i) else open.add(i) } else Modifier),
-                        contentAlignment = Alignment.Center) {
-                        if (hasKids[i]) Icon(ReedIcons.get(if (i in open) "down" else "right"), if (i in open) "Fold" else "Unfold",
-                            Modifier.size(20.dp), tint = Reed.dim)
+    val main = path.lastOrNull { parent[it] < 0 } ?: -1
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = (visible.indexOf(main) - 3).coerceAtLeast(0))
+    val d = LocalDensity.current
+    Box(modifier.width(width).fillMaxHeight().panel()) {
+        Column(Modifier.fillMaxSize().padding(vertical = 12.dp)) {
+            Text("Contents", style = Reed.small, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            LazyColumn(state = list, modifier = Modifier.padding(end = 10.dp)) {
+                items(visible, key = { it }) { i ->
+                    val e = toc[i]
+                    val marked = i in path
+                    val color = if (marked) Reed.secondary else Reed.text
+                    val weight = if (marked) FontWeight.Bold else FontWeight.Normal
+                    // tap: go there · long-press (or the arrow): open / fold its sub-chapters
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .combinedClickable(onClick = { onPick(e) }, onLongClick = if (hasKids[i]) ({ toggle(i) }) else null)
+                        .padding(start = (4 + 18 * (e.level - 1)).dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(40.dp).then(if (hasKids[i]) Modifier.clip(CircleShape).clickable { toggle(i) } else Modifier),
+                            contentAlignment = Alignment.Center) {
+                            if (hasKids[i]) Icon(ReedIcons.get(if (i in open) "down" else "right"), if (i in open) "Fold" else "Unfold",
+                                Modifier.size(20.dp), tint = if (marked) Reed.secondary else Reed.dim)
+                        }
+                        Text(e.title.ifBlank { "—" }, style = Reed.body.copy(color = color, fontWeight = weight), maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
+                        if (e.page >= 0) Text("${e.page + 1}", style = Reed.small.copy(color = if (marked) Reed.secondary else Reed.dim, fontWeight = weight),
+                            modifier = Modifier.padding(start = 8.dp))
                     }
-                    Text(e.title.ifBlank { "—" }, style = Reed.body, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(vertical = 10.dp))
-                    if (e.page >= 0) Text("${e.page + 1}", style = Reed.small)
                 }
             }
+        }
+        // the right edge: drag it to make the panel wider or narrower
+        if (onWidth != null) Box(Modifier.align(Alignment.CenterEnd).width(22.dp).fillMaxHeight()
+            .pointerInput(Unit) {
+                var w = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { w = with(d) { width.toPx() } },
+                    onDragEnd = { onWidth(with(d) { w.toDp() }, true) },
+                ) { change, dx -> change.consume(); w += dx; onWidth(with(d) { w.toDp() }, false) }
+            }, contentAlignment = Alignment.Center) {
+            Box(Modifier.width(4.dp).height(48.dp).clip(RoundedCornerShape(2.dp)).background(Reed.secondary(0.7f)))
         }
     }
 }
