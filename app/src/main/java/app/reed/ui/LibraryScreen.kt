@@ -60,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.content.Intent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -159,6 +160,7 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
                     onHelp = { dialog = LibDialog.Help },
                     onRecents = { showRecents = true }, data = data)
                 Gap(10.dp)
+                if (folder == null && search.isBlank()) SafeHomeCard(data)
                 when {
                     folder != null -> Board(data, folder, drag, onOpen, { dialog = it })
                     search.isNotBlank() -> SearchResults(data, search, onOpen, { openFolder(it) })
@@ -177,6 +179,18 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
             }
         }
     }
+
+    // moving the library to Documents/reed
+    data.moving?.let { (done, all) ->
+        ReedAlert(onDismissRequest = {}, confirmButton = {}, title = { Text("Keeping your library safe", style = Reed.heading) }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Moving your files, notes and reading positions to Documents/reed… $done of $all", style = Reed.body)
+                androidx.compose.material3.LinearProgressIndicator({ if (all == 0) 1f else done / all.toFloat() }, Modifier.fillMaxWidth(),
+                    color = Reed.secondary, trackColor = Reed.secondary(0.2f))
+            }
+        })
+    }
+    data.moveError?.let { msg -> Confirm("Library not moved", msg, "OK", danger = false) { data.moveError = null } }
 
     // home: drops go into folder cards or reorder folders; inside a folder the Board installs its own handler
     if (folder == null) HomeDropHandling(data, drag)
@@ -280,6 +294,44 @@ private fun Header(
                 DropdownMenuItem({ Text("Gestures & pen", color = Reed.text) }, { settings = false; onHelp() })
             }
         }
+    }
+}
+
+/**
+ * The library starts inside reed's app storage, which Android deletes when reed is uninstalled.
+ * This card offers to keep it in Documents/reed instead (it needs "All files access"), and asks for
+ * that access again if it's ever taken away.
+ */
+@Composable
+private fun SafeHomeCard(data: AppData) {
+    if (android.os.Build.VERSION.SDK_INT < 30 || data.home == AppData.Home.SAFE) return
+    var hidden by rememberSaveable { mutableStateOf(false) }
+    if (hidden && data.home == AppData.Home.APP) return
+    val context = LocalContext.current
+    fun allowAccess() {
+        val pkg = Uri.parse("package:${context.packageName}")
+        runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg)) }
+            .recoverCatching { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+    }
+    val locked = data.home == AppData.Home.LOCKED
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 10.dp).panel(RoundedCornerShape(14.dp))
+        .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(ReedIcons.get("shield"), null, Modifier.size(24.dp), tint = Reed.secondary)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(if (locked) "reed can't reach your library" else "Keep your library safe", style = Reed.body.copy(fontWeight = FontWeight.SemiBold))
+            Text(if (locked) "It's in Documents/reed. Allow “All files access” for reed to open it again."
+                 else "It lives inside reed's app storage, so uninstalling reed would delete it — with your pen notes and reading positions. " +
+                      "Move it to Documents/reed (reed needs “All files access” for that).", style = Reed.small)
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.clip(RoundedCornerShape(10.dp)).background(Reed.secondary(0.35f)).clickable {
+            if (locked) allowAccess()
+            else { data.askedForSafeHome(); if (data.canUseSafeHome()) data.moveToSafeHome() else allowAccess() }
+        }.padding(horizontal = 14.dp, vertical = 9.dp)) {
+            Text(if (locked) "Allow access" else "Keep it safe", style = Reed.body)
+        }
+        if (!locked) IconBtn("close", "Not now", { hidden = true }, size = 36.dp, tint = Reed.dim)
     }
 }
 

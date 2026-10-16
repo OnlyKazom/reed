@@ -24,6 +24,7 @@ object ReedIcons {
         "contrast" to listOf(circle(12f, 12f, 9f), "M12 3a9 9 0 0 0 0 18z"),
         "folder-plus" to listOf("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "M12 10v6M9 13h6"),
         "import" to listOf("M12 3v12M7 10l5 5 5-5M5 21h14"),
+        "shield" to listOf("M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6z", "M9 12l2 2 4-4"),
         "file" to listOf("M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z", "M14 3v5h5"),
         "columns" to listOf("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M9 4v16M15 4v16"),
         "group-plus" to listOf("M4 6h12M4 12h12M4 18h7M18 15v6M15 18h6"),

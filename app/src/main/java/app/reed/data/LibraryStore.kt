@@ -22,7 +22,13 @@ import java.util.UUID
  *
  * The structure is one JSON file, written atomically with the previous version kept as .bak.
  */
-class LibraryStore(val root: File, private val file: File) {
+class LibraryStore(root: File, file: File) {
+    /** The library directory (each folder owns a sub-directory) and the structure file. They change
+     *  only when the whole library moves (to Documents/reed) — see [relocate] and [reopen]. */
+    var root: File = root; private set
+    private var file: File = file
+    /** While the library can't be reached (storage permission withdrawn), nothing is written. */
+    var readOnly = false
 
     // Everything is Compose snapshot state, so any screen showing the library redraws the moment it changes.
     class Group(val id: String, title: String, items: List<String>) {
@@ -116,6 +122,7 @@ class LibraryStore(val root: File, private val file: File) {
     }
 
     fun save() {
+        if (readOnly) return
         tidy()
         file.parentFile?.mkdirs()
         val tmp = File(file.path + ".tmp")
@@ -123,6 +130,33 @@ class LibraryStore(val root: File, private val file: File) {
         if (file.exists()) file.renameTo(File(file.path + ".bak"))
         tmp.renameTo(file)
         _revision.value += 1
+    }
+
+    /** Switch to another library directory and structure file, reading it from disk. */
+    fun reopen(newRoot: File, newFile: File) {
+        root = newRoot; file = newFile
+        root.mkdirs()
+        folders.clear()
+        load()
+        _revision.value += 1
+    }
+
+    /** The folders' directories were moved to [newRoot]: point every file at its new place and save the
+     *  structure in [newFile]. [moved] maps old → new paths for files that got a different name; the rest
+     *  simply change their root. Returns the changes, so reading positions and ink can follow. */
+    fun relocate(newRoot: File, newFile: File, moved: Map<String, String> = emptyMap()): List<PathChange> {
+        val oldRoot = root.path + File.separator
+        val changes = mutableListOf<PathChange>()
+        for (f in folders) for (c in f.columns) for (g in c.groups) {
+            for (k in g.items.indices) {
+                val old = g.items[k]
+                val new = moved[old] ?: if (old.startsWith(oldRoot)) File(newRoot, old.removePrefix(oldRoot)).path else continue
+                if (new != old) { g.items[k] = new; changes += PathChange(old, new, false) }
+            }
+        }
+        root = newRoot; file = newFile
+        save()
+        return changes
     }
 
     // ------------------------------------------------------------------ disk helpers

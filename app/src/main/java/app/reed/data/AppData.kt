@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.OpenableColumns
 import android.util.LruCache
 import androidx.documentfile.provider.DocumentFile
@@ -12,7 +14,11 @@ import app.reed.ink.InkDoc
 import app.reed.pdf.DocEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -24,10 +30,31 @@ import java.security.MessageDigest
 class AppData private constructor(context: Context) {
     private val app = context.applicationContext
     val prefs: SharedPreferences = app.getSharedPreferences("reed", Context.MODE_PRIVATE)
-    val libraryRoot: File = File(app.getExternalFilesDir(null) ?: app.filesDir, "library")
-    val store = LibraryStore(libraryRoot, File(app.filesDir, "library.json"))
-    private val inbox = File(app.filesDir, "inbox")          // files opened from other apps
-    private val inkDir = File(app.filesDir, "ink")
+
+    // ---- where the library lives
+    // At first inside reed's own app storage. Uninstalling reed would delete that — books, pen notes,
+    // reading positions and all — so it can move to Documents/reed (like desktop reed's ~/Documents/reed):
+    // the folders there, and reed's own data (structure, ink, a backup of the settings) in Documents/reed/.reed.
+    // That needs Android's "All files access", which the person grants in Settings.
+    private val appRoot = File(app.getExternalFilesDir(null) ?: app.filesDir, "library")
+    private val appJson = File(app.filesDir, "library.json")
+    private val appInk = File(app.filesDir, "ink")
+    private val appInbox = File(app.filesDir, "inbox")
+    /** Documents/reed. Outside the app, so uninstalling reed can't delete it. */
+    val safeHome: File = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "reed")
+    private val safeData get() = File(safeHome, ".reed")
+
+    enum class Home { APP, SAFE, LOCKED }          // LOCKED: in Documents/reed, but reed may not reach it right now
+    private val movedHome = prefs.getString("library_home", null) != null
+    var home by mutableStateOf(if (!movedHome) Home.APP else if (canUseSafeHome()) Home.SAFE else Home.LOCKED); private set
+    /** (files done, files in all) while the library is being moved; null otherwise. */
+    var moving by mutableStateOf<Pair<Int, Int>?>(null); private set
+    var moveError by mutableStateOf<String?>(null)
+
+    val store = if (movedHome) LibraryStore(safeHome, File(safeData, "library.json")).also { it.readOnly = home == Home.LOCKED }
+                else LibraryStore(appRoot, appJson)
+    private var inbox = if (movedHome) File(safeData, "inbox") else appInbox          // files opened from other apps
+    private var inkDir = if (movedHome) File(safeData, "ink") else appInk
     private val thumbDir = File(app.cacheDir, "thumbs")
 
     /** The reader's engine, and a separate one for thumbnails so previews never slow reading down. */
@@ -41,8 +68,154 @@ class AppData private constructor(context: Context) {
 
     init {
         store.onPathsChanged = { changes -> carryOver(changes) }
-        importFromComputer()
-        runCatching { store.sync() }
+        if (home != Home.LOCKED) {
+            importFromComputer()
+            runCatching { store.sync() }
+        }
+    }
+
+    // ------------------------------------------------------------------ the library's safe home
+
+    fun canUseSafeHome() = accessForTests ?: (Build.VERSION.SDK_INT >= 30 && runCatching { Environment.isExternalStorageManager() }.getOrDefault(false))
+
+    /** reed came back to the front (perhaps from the "All files access" settings page). */
+    fun onResume() {
+        if (home == Home.LOCKED && canUseSafeHome()) {           // access given back: open the library again
+            store.readOnly = false
+            store.reopen(safeHome, File(safeData, "library.json"))
+            home = Home.SAFE
+            runCatching { store.sync() }
+        } else if (home == Home.APP && moving == null && canUseSafeHome() && prefs.getBoolean("safe_home_asked", false)) {
+            moveToSafeHome()
+        }
+    }
+
+    /** The person asked for the library to be kept safe: remember it (the move starts once access is given). */
+    fun askedForSafeHome() = prefs.edit().putBoolean("safe_home_asked", true).apply()
+
+    /**
+     * Move the library to Documents/reed, on a background thread (1.4 GB took about a minute on the tablet).
+     * Files are copied, checked, and only then removed from app storage. If Documents/reed already holds a
+     * reed library (reed was reinstalled), that one is taken back instead — with its notes and positions —
+     * as long as this one is still empty.
+     */
+    fun moveToSafeHome(done: () -> Unit = {}) {
+        if (home != Home.APP || moving != null) return
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        val existing = File(safeData, "library.json")
+        if (existing.exists()) {
+            if (store.folders.any { store.files(it).isNotEmpty() }) {
+                moveError = "Documents/reed already has a reed library, and this one isn't empty — left both as they are."
+                return
+            }
+            restoreState()
+            store.reopen(safeHome, existing)
+            inbox = File(safeData, "inbox"); inkDir = File(safeData, "ink")
+            prefs.edit().putString("library_home", safeHome.path).apply()
+            home = Home.SAFE
+            _recents.value = loadRecents()
+            runCatching { store.sync() }
+            done(); return
+        }
+        // everything to move: each folder's directory, the ink files and the inbox
+        val jobs = ArrayList<Pair<File, File>>()          // (from, to)
+        for (f in store.folders) {
+            val from = store.folderDir(f)
+            from.listFiles().orEmpty().filter { it.isFile }.forEach { jobs += it to File(File(safeHome, f.dir), it.name) }
+        }
+        appInk.listFiles().orEmpty().filter { it.isFile }.forEach { jobs += it to File(File(safeData, "ink"), it.name) }
+        appInbox.listFiles().orEmpty().filter { it.isFile }.forEach { jobs += it to File(File(safeData, "inbox"), it.name) }
+        moving = 0 to jobs.size
+        moveError = null
+        Thread {
+            val renamed = HashMap<String, String>()        // a name already taken in Documents/reed: kept both
+            val result = runCatching {
+                jobs.forEachIndexed { k, (from, to) ->
+                    var dst = to
+                    if (dst.exists() && !(dst.length() == from.length())) {
+                        var n = 2
+                        while (dst.exists()) { dst = File(to.parentFile, "${to.nameWithoutExtension} ($n).${to.extension}"); n++ }
+                        renamed[from.path] = dst.path
+                    }
+                    dst.parentFile?.mkdirs()
+                    if (!dst.exists()) {
+                        if (!from.renameTo(dst)) {
+                            val tmp = File(dst.parentFile, ".${dst.name}.part")
+                            from.inputStream().use { i -> FileOutputStream(tmp).use { o -> i.copyTo(o, 1 shl 20) } }
+                            if (tmp.length() != from.length() || !tmp.renameTo(dst)) { tmp.delete(); error("Couldn't copy ${from.name}") }
+                        }
+                    }
+                    main.post { moving = (k + 1) to jobs.size }
+                }
+            }
+            main.post {
+                moving = null
+                result.onFailure { moveError = "Moving stopped: ${it.message}. Your library is still where it was."; return@post }
+                // switch over: the structure, ink and inbox now live in Documents/reed
+                val oldInbox = appInbox.path + File.separator
+                inkDir = File(safeData, "ink"); inbox = File(safeData, "inbox")
+                val changes = store.relocate(safeHome, File(safeData, "library.json"), renamed)
+                store.folders.forEach { store.folderDir(it).mkdirs() }        // empty folders too
+                val inboxChanges = _recents.value.filter { it.startsWith(oldInbox) }
+                    .map { LibraryStore.PathChange(it, File(inbox, it.removePrefix(oldInbox)).path, false) }
+                carryOver(changes + inboxChanges)
+                prefs.edit().putString("library_home", safeHome.path).apply()
+                home = Home.SAFE
+                backupState()
+                // only now clear out app storage (every file was copied and checked)
+                jobs.forEach { (from, _) -> from.delete() }
+                appRoot.listFiles().orEmpty().forEach { if (it.isDirectory && it.listFiles().isNullOrEmpty()) it.delete() }
+                appJson.renameTo(File(appJson.path + ".moved"))
+                File(appJson.path + ".bak").delete()
+                done()
+            }
+        }.start()
+    }
+
+    // ---- a copy of the settings (reading positions, check marks, recents…) next to the library,
+    //      so a reinstalled reed gets them back along with the books and notes
+
+    private val backupHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val backupSoon = Runnable { backupState() }
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        if (home == Home.SAFE) { backupHandler.removeCallbacks(backupSoon); backupHandler.postDelayed(backupSoon, 2000) }
+    }
+    init { prefs.registerOnSharedPreferenceChangeListener(prefsListener) }
+
+    private fun backupState() {
+        if (home != Home.SAFE) return
+        val o = JSONObject()
+        for ((k, v) in prefs.all) when (v) {
+            is Int -> o.put(k, JSONObject().put("i", v)); is Long -> o.put(k, JSONObject().put("l", v))
+            is Float -> o.put(k, JSONObject().put("f", v.toDouble())); is Boolean -> o.put(k, JSONObject().put("b", v))
+            is String -> o.put(k, JSONObject().put("s", v))
+        }
+        val text = o.toString(1)
+        Thread {
+            runCatching {
+                safeData.mkdirs()
+                val tmp = File(safeData, "state.json.tmp")
+                tmp.writeText(text)
+                tmp.renameTo(File(safeData, "state.json"))
+            }
+        }.start()
+    }
+
+    /** Settings from the backup next to the library, for keys this (fresh) install doesn't have yet. */
+    private fun restoreState() {
+        val o = runCatching { JSONObject(File(safeData, "state.json").readText()) }.getOrNull() ?: return
+        val e = prefs.edit()
+        for (k in o.keys()) {
+            if (prefs.contains(k)) continue
+            val v = o.getJSONObject(k)
+            when {
+                v.has("i") -> e.putInt(k, v.getInt("i")); v.has("l") -> e.putLong(k, v.getLong("l"))
+                v.has("f") -> e.putFloat(k, v.getDouble("f").toFloat()); v.has("b") -> e.putBoolean(k, v.getBoolean("b"))
+                v.has("s") -> e.putString(k, v.getString("s"))
+            }
+        }
+        e.commit()
+        prefs.all.forEach { (key, v) -> if (key.startsWith("doc_") && key.endsWith("_done") && v == true) doneKeys[key.removeSuffix("_done")] = true }
     }
 
     /** A computer can copy files into the library over USB and leave import/library.json (desktop reed's
@@ -276,6 +449,10 @@ class AppData private constructor(context: Context) {
     companion object {
         @Volatile private var instance: AppData? = null
         fun get(context: Context): AppData = instance ?: synchronized(this) { instance ?: AppData(context).also { instance = it } }
+        /** Tests: pretend "All files access" is (or isn't) given. */
+        internal var accessForTests: Boolean? = null
+        /** Tests: start over as if the app had just been launched (e.g. after a reinstall). */
+        internal fun forgetForTests() { instance?.let { it.prefs.unregisterOnSharedPreferenceChangeListener(it.prefsListener) }; instance = null }
 
         /** Tests start each run with a fresh app (and stop the old engines). */
         fun resetForTests() = synchronized(this) {
