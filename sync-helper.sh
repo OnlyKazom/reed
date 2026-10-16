@@ -34,8 +34,8 @@ cat > "$UNITS/reed-sync.service" <<UNIT
 Description=reed: sync the library with your tablet
 
 [Service]
-Environment=PYTHONPATH=$DIR
-ExecStart=$DIR/.venv/bin/python -m reed.syncd
+Environment="PYTHONPATH=$DIR"
+ExecStart="$DIR/.venv/bin/python" -m reed.syncd
 UNIT
 cat > "$UNITS/reed-sync-announce.service" <<UNIT
 [Unit]
