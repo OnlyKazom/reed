@@ -3,20 +3,36 @@ package app.reed.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/** Same palette as desktop reed: dark, calm, one soft-blue accent. */
+/** Same palette as desktop reed: a calm dark background, and one "frame colour" (picked in Settings)
+ *  that frames and tints the columns, panels and menus and marks what's selected or active. */
 object Reed {
-    val accent = Color(0xFF8AB4FF)
+    /** The frame colour. Compose state, so everything drawn with it follows a change at once. */
+    var secondary by mutableStateOf(Color(0xFFF0A35E))
+    val accent get() = secondary            // selected / active things use the frame colour too
+    fun secondary(alpha: Float) = secondary.copy(alpha = alpha)
+    val frameColors = listOf("Amber" to 0xFFF0A35E, "Peach" to 0xFFF4B08A, "Terracotta" to 0xFFDF7B5B, "Coral" to 0xFFEE8579,
+        "Rose" to 0xFFE3909E, "Plum" to 0xFFC58FB6, "Honey" to 0xFFE3C06B, "Sage" to 0xFFA7BB8C)
+
     val text = Color(0xFFEEF0F6)
     val dim = Color(0xFFA3A8B8)
     val backdrop = Color(0xFF10121A)
-    val panel = Color(0xF2181A24)          // floating panels (slightly see-through)
+    /** Floating panels (slightly see-through), tinted with the frame colour. */
+    val panel get() = mix(Color(0xFF181A24), secondary, 0.30f).copy(alpha = 0.95f)
+    /** Menus and sheets. */
+    val menu get() = mix(Color(0xFF1E212D), secondary, 0.24f)
     val panelSolid = Color(0xFF1E212D)
-    val card = Color(0x0FFFFFFF)            // columns, side panel
+    val frame get() = secondary(0.8f)        // the outline of panels, columns and menus
+    val card get() = secondary(0.14f)        // columns, side panel
+    val groupCard get() = secondary(0.12f)   // a group inside a column
     val border = Color(0x17FFFFFF)
     val hover = Color(0x14FFFFFF)
     val danger = Color(0xFFFF8A8A)
@@ -40,11 +56,16 @@ object Reed {
 
 fun hexColor(hex: String): Color = Color(android.graphics.Color.parseColor(hex))
 
+fun mix(a: Color, b: Color, t: Float) = Color(a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t)
+
+/** Text drawn on a solid patch of the frame colour. */
+fun onSecondary(): Color = if (Reed.secondary.luminance() > 0.35f) Color(0xFF1B140F) else Color.White
+
 @Composable
 fun ReedTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Reed.accent, onPrimary = Color(0xFF0D1020), background = Reed.backdrop, surface = Reed.panelSolid,
+            primary = Reed.accent, onPrimary = onSecondary(), background = Reed.backdrop, surface = Reed.panelSolid,
             onSurface = Reed.text, onBackground = Reed.text, surfaceVariant = Color(0xFF272A38), onSurfaceVariant = Reed.dim,
             surfaceContainerHigh = Reed.panelSolid, surfaceContainer = Reed.panelSolid, outline = Color(0x40FFFFFF),
         ),

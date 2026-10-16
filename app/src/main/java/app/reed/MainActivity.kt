@@ -39,6 +39,7 @@ import app.reed.data.AppData
 import app.reed.ui.DragController
 import app.reed.ui.LibraryScreen
 import app.reed.ui.ReaderScreen
+import androidx.compose.ui.graphics.toArgb
 import app.reed.ui.Reed
 import app.reed.ui.ReedTheme
 import app.reed.ui.panel
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val data = AppData.get(this)
+        Reed.secondary = androidx.compose.ui.graphics.Color(data.int("secondary", Reed.secondary.toArgb()))
         applyBackdrop(data)
         handleIntent(intent)
         setContent {

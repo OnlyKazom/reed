@@ -15,11 +15,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -35,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -75,7 +78,7 @@ fun IconBtn(
 ) {
     Box(
         modifier.size(size).clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Reed.accent.copy(alpha = 0.24f) else Color.Transparent)
+            .background(if (selected) Reed.secondary(0.38f) else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -83,9 +86,15 @@ fun IconBtn(
     }
 }
 
-/** Rounded translucent floating panel, like the overlays in desktop reed. */
+/** Rounded translucent floating panel, like the overlays in desktop reed: tinted and outlined in the frame colour. */
 fun Modifier.panel(shape: RoundedCornerShape = RoundedCornerShape(16.dp)) =
-    this.clip(shape).background(Reed.panel).border(1.dp, Reed.border, shape)
+    this.clip(shape).background(Reed.panel).border(2.dp, Reed.frame, shape)
+
+/** A dropdown menu in reed's look: tinted with the frame colour, with a rounded frame-colour outline. */
+@Composable
+fun ReedMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+    DropdownMenu(expanded, onDismissRequest, shape = RoundedCornerShape(12.dp), containerColor = Reed.menu,
+        border = BorderStroke(2.dp, Reed.secondary(0.85f)), content = content)
 
 /** The folder artwork: tinted folder with a sheet of paper peeking out and the folder's emoji. */
 @Composable
@@ -219,7 +228,7 @@ fun FolderDialog(title: String, name: String, color: String, emoji: String, onDo
 @Composable
 fun ReedAlert(
     onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: (@Composable () -> Unit)? = null,
-    title: @Composable () -> Unit, text: @Composable () -> Unit, containerColor: Color = Reed.panelSolid,
+    title: @Composable () -> Unit, text: @Composable () -> Unit, containerColor: Color = Reed.menu,
 ) {
     Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
@@ -230,7 +239,7 @@ fun ReedAlert(
             .pointerInput(Unit) { detectTapGestures { onDismissRequest() } }.imePadding().padding(24.dp),
             contentAlignment = Alignment.Center) {
             Column(Modifier.widthIn(min = 280.dp, max = 600.dp).clip(RoundedCornerShape(24.dp)).background(containerColor)
-                .border(1.dp, Reed.border, RoundedCornerShape(24.dp))
+                .border(2.dp, Reed.frame, RoundedCornerShape(24.dp))
                 .pointerInput(Unit) { detectTapGestures { } }          // taps on the card don't close it
                 .padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 12.dp)) {
                 title()

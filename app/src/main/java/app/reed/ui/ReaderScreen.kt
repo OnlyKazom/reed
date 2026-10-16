@@ -225,10 +225,10 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         AndroidView({ view }, Modifier.fillMaxSize())
 
         // the only thing visible while reading
-        Box(Modifier.padding(start = 14.dp, top = 14.dp).size(44.dp).clip(CircleShape)
-            .background(if (ui) Reed.accent.copy(alpha = 0.35f) else Color(0x8C1E212D))
-            .border(1.dp, Reed.border, CircleShape)
-            .alpha(if (ui) 1f else 0.75f)
+        val btnShape = RoundedCornerShape(13.dp)
+        Box(Modifier.padding(start = 14.dp, top = 14.dp).size(44.dp).alpha(if (ui) 1f else 0.75f).clip(btnShape)
+            .background(if (ui) Reed.secondary(0.55f) else Reed.panel)
+            .border(2.dp, Reed.secondary(0.85f), btnShape)
             .clickable { ui = !ui }, contentAlignment = Alignment.Center) {
             Icon(ReedIcons.get("menu"), "Controls", Modifier.size(20.dp), tint = Reed.text)
         }
