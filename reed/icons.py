@@ -43,7 +43,7 @@ _TEMPLATE = (
 
 
 @lru_cache(maxsize=None)
-def icon(name: str, color: str = "#ece5de", width: float = 1.8) -> QIcon:
+def icon(name: str, color: str = "#e6e8f0", width: float = 1.8) -> QIcon:
     svg = _TEMPLATE.format(color=color, width=width, body=_PATHS[name].replace("currentColor", color))
     renderer = QSvgRenderer(QByteArray(svg.encode()))
     result = QIcon()

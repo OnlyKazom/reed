@@ -35,7 +35,7 @@ def set_done(settings, path: str, done: bool):
 
 def _button(name, tip, slot=None, checkable=False, color=None):
     b = QToolButton()
-    b.setIcon(icons.icon(name, color or theme.ICON))
+    b.setIcon(icons.icon(name, color or "#e6e8f0"))
     b.setIconSize(QSize(19, 19))
     b.setToolTip(tip)
     b.setCheckable(checkable)
@@ -123,7 +123,7 @@ class ReaderView(QWidget):
 
         # --- the only thing visible while reading
         self.menu_btn = QToolButton(self, objectName="menuButton")
-        self.menu_btn.setIcon(icons.icon("menu", "#d8cfc7"))
+        self.menu_btn.setIcon(icons.icon("menu", "#c9cdd8"))
         self.menu_btn.setIconSize(QSize(18, 18))
         self.menu_btn.setFixedSize(38, 38)
         self.menu_btn.setCheckable(True)

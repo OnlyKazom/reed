@@ -603,16 +603,16 @@ def tool_button(name, tip, slot=None):
     return b
 
 
-class AccentPicker(QWidget):
-    """Round colour swatches for the app's accent; the last one opens a colour chooser."""
+class ColourPicker(QWidget):
+    """Round colour swatches for the second colour; the last one opens a colour chooser."""
     picked = Signal(str)
     customRequested = Signal()
     SIZE, GAP = 24, 9
 
     def __init__(self, current: str):
         super().__init__()
-        self.colors = [c for _, c in theme.ACCENTS]
-        self.names = [n for n, _ in theme.ACCENTS] + ["Choose any colour…"]
+        self.colors = [c for _, c in theme.SECONDARIES]
+        self.names = [n for n, _ in theme.SECONDARIES] + ["Choose any colour…"]
         self.current = QColor(current).name()
         self._hover = -1
         n = len(self.names)
@@ -687,7 +687,7 @@ class AccentPicker(QWidget):
 class LibraryView(QWidget):
     openRequested = Signal(str)
     opacityChanged = Signal(float)
-    accentChanged = Signal(str)
+    secondaryChanged = Signal(str)
     helpRequested = Signal()
 
     def __init__(self, settings, parent=None):
@@ -1063,11 +1063,11 @@ class LibraryView(QWidget):
 
     # ------------------------------------------------------------------ settings
 
-    def _choose_accent(self, picker):
-        color = QColorDialog.getColor(QColor(theme.ACCENT), self, "Choose a colour")
+    def _choose_secondary(self, picker):
+        color = QColorDialog.getColor(QColor(theme.SECONDARY), self, "Frame colour")
         if color.isValid():
             picker.set_current(color.name())
-            self.accentChanged.emit(color.name())
+            self.secondaryChanged.emit(color.name())
 
     def _settings_menu(self):
         menu = QMenu(self)
@@ -1087,10 +1087,10 @@ class LibraryView(QWidget):
         slider.valueChanged.connect(lambda v: self.opacityChanged.emit(1 - v / 100))
         lay.addWidget(slider)
         lay.addSpacing(10)
-        lay.addWidget(QLabel("Colour", objectName="dim"))
-        picker = AccentPicker(str(self.settings.value("accent", theme.DEFAULT_ACCENT)))
-        picker.picked.connect(self.accentChanged.emit)
-        picker.customRequested.connect(lambda: (menu.close(), QTimer.singleShot(0, lambda: self._choose_accent(picker))))
+        lay.addWidget(QLabel("Frame colour", objectName="dim"))
+        picker = ColourPicker(theme.SECONDARY.name())
+        picker.picked.connect(self.secondaryChanged.emit)
+        picker.customRequested.connect(lambda: (menu.close(), QTimer.singleShot(0, lambda: self._choose_secondary(picker))))
         lay.addWidget(picker)
         wa = QWidgetAction(menu)
         wa.setDefaultWidget(box)

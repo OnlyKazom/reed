@@ -101,7 +101,7 @@ class HelpOverlay(QWidget):
         self.setFocus()
 
     def paintEvent(self, event):
-        QPainter(self).fillRect(self.rect(), QColor(8, 6, 5, 150))
+        QPainter(self).fillRect(self.rect(), QColor(5, 6, 10, 150))
 
     def mousePressEvent(self, event):
         self.hide()

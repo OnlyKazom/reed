@@ -226,7 +226,9 @@ class ColumnHeader(_Draggable):
         p.setFont(font)
         p.setPen(theme.TEXT if self.title else theme.TEXT_DIM)
         p.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, self.title or f"Column {self.ci + 1}")
-        p.setPen(QColor(255, 255, 255, 30))
+        line = QColor(theme.SECONDARY)
+        line.setAlphaF(0.4)
+        p.setPen(line)
         p.drawLine(int(r.left()), self.height() - 1, int(r.right()), self.height() - 1)
 
 
