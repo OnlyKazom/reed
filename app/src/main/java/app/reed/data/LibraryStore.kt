@@ -172,6 +172,18 @@ class LibraryStore(root: File, file: File) {
         if (f.exists() && insideRoot(path)) f.deleteRecursively()
     }
 
+    /** When the layout last changed (syncing: the more recent side wins a conflict). */
+    fun changedAt(): Long = file.lastModified()
+
+    /** Syncing: the whole layout at once (the merged one). */
+    fun replaceFolders(list: List<Folder>) {
+        folders.clear(); folders.addAll(list)
+        save()
+    }
+
+    /** A free directory name for a new folder. */
+    fun freeDirName(name: String, folder: Folder?) = dirName(name, folder)
+
     private fun dirName(name: String, folder: Folder?): String {
         val base = name.replace('/', '-').trim().trim('.').ifEmpty { "Folder" }
         val taken = folders.filter { it !== folder }.map { it.dir }.toSet()

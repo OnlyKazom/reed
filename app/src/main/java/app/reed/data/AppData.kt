@@ -12,6 +12,7 @@ import android.util.LruCache
 import androidx.documentfile.provider.DocumentFile
 import app.reed.ink.InkDoc
 import app.reed.pdf.DocEngine
+import app.reed.sync.SyncManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.runtime.getValue
@@ -71,7 +72,26 @@ class AppData private constructor(context: Context) {
         if (home != Home.LOCKED) {
             importFromComputer()
             runCatching { store.sync() }
+            emptyOldTrash()
         }
+    }
+
+    // ------------------------------------------------------------------ syncing with the computer
+
+    val sync by lazy { SyncManager(this, app) }
+
+    /** reed's own trash (Documents/reed/.reed/trash): books a sync removes go here first, kept for 30 days. */
+    private val trashDir get() = File(if (home == Home.APP) app.filesDir else safeData, "trash")
+
+    fun trash(f: File) {
+        val dst = File(trashDir, "${System.currentTimeMillis()}-${f.name}")
+        dst.parentFile?.mkdirs()
+        if (!f.renameTo(dst)) { f.copyTo(dst, overwrite = true); f.delete() }
+    }
+
+    private fun emptyOldTrash() = runCatching {
+        val cutoff = System.currentTimeMillis() - 30L * 24 * 3600 * 1000
+        trashDir.listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
     }
 
     // ------------------------------------------------------------------ the library's safe home
@@ -264,9 +284,33 @@ class AppData private constructor(context: Context) {
 
     fun savePosition(path: String, pos: Position, pages: Int) {
         val k = "doc_${docKey(path)}"
-        prefs.edit().putInt("${k}_page", pos.page).putFloat("${k}_frac", pos.frac).putFloat("${k}_zoom", pos.zoom)
+        val e = prefs.edit()
+        // time-stamped only when you really moved on (syncing goes by this, so just opening a book changes nothing)
+        val moved = prefs.getInt("${k}_page", -1) != pos.page ||
+            Math.round(prefs.getFloat("${k}_frac", -1f) * 1000) != Math.round(pos.frac * 1000)
+        if (moved) e.putLong("${k}_t", System.currentTimeMillis())
+        e.putInt("${k}_page", pos.page).putFloat("${k}_frac", pos.frac).putFloat("${k}_zoom", pos.zoom)
             .putString("${k}_fit", pos.fit).putInt("${k}_pages", pages).apply()
         _progressRevision.value += 1
+    }
+
+    /** The reading position as syncing sees it (t = when you last moved on; 0 = never stamped). */
+    fun positionStamp(path: String): Long = prefs.getLong("doc_${docKey(path)}_t", 0L)
+    fun doneStamp(path: String): Long = prefs.getLong("doc_${docKey(path)}_done_t", 0L)
+    fun hasDoneMark(path: String) = prefs.contains("doc_${docKey(path)}_done")
+
+    /** A position or check mark that came from the other device (with its own time stamp). */
+    fun putSyncedPosition(path: String, pos: Position, pages: Int, t: Long) {
+        val k = "doc_${docKey(path)}"
+        prefs.edit().putInt("${k}_page", pos.page).putFloat("${k}_frac", pos.frac).putFloat("${k}_zoom", pos.zoom)
+            .putString("${k}_fit", pos.fit).putInt("${k}_pages", pages).putLong("${k}_t", t).apply()
+        _progressRevision.value += 1
+    }
+
+    fun putSyncedDone(path: String, done: Boolean, t: Long) {
+        val k = "doc_${docKey(path)}"
+        if (done) doneKeys[k] = true else doneKeys.remove(k)
+        prefs.edit().putBoolean("${k}_done", done).putLong("${k}_done_t", t).apply()
     }
 
     // ------------------------------------------------------------------ check marks
@@ -280,9 +324,10 @@ class AppData private constructor(context: Context) {
     fun isDone(path: String) = doneKeys["doc_${docKey(path)}"] == true
 
     fun setDone(path: String, done: Boolean) {
+        // ticking and unticking are both kept with the time, so syncing knows which change was the latest
         val k = "doc_${docKey(path)}"
-        if (done) { doneKeys[k] = true; prefs.edit().putBoolean("${k}_done", true).apply() }
-        else { doneKeys.remove(k); prefs.edit().remove("${k}_done").apply() }
+        if (done) doneKeys[k] = true else doneKeys.remove(k)
+        prefs.edit().putBoolean("${k}_done", done).putLong("${k}_done_t", System.currentTimeMillis()).apply()
     }
 
     // ------------------------------------------------------------------ ink
@@ -303,18 +348,19 @@ class AppData private constructor(context: Context) {
     // ------------------------------------------------------------------ files moving around
 
     /** Files were copied / renamed / deleted: reading positions, ink and recents follow them. */
-    private fun carryOver(changes: List<LibraryStore.PathChange>) {
+    internal fun carryOver(changes: List<LibraryStore.PathChange>) {
         val edit = prefs.edit()
         for (c in changes) {
             val oldK = "doc_${docKey(c.old)}"
-            val suffixes = listOf("_page", "_frac", "_zoom", "_fit", "_pages", "_done")
+            val suffixes = listOf("_page", "_frac", "_zoom", "_fit", "_pages", "_done", "_t", "_done_t")
             if (c.new != null) {
                 val newK = "doc_${docKey(c.new)}"
                 prefs.all.forEach { (key, v) ->
                     if (key.startsWith(oldK)) {
                         val s = key.removePrefix(oldK)
                         if (s in suffixes) when (v) {
-                            is Int -> edit.putInt(newK + s, v); is Float -> edit.putFloat(newK + s, v); is String -> edit.putString(newK + s, v)
+                            is Int -> edit.putInt(newK + s, v); is Long -> edit.putLong(newK + s, v)
+                            is Float -> edit.putFloat(newK + s, v); is String -> edit.putString(newK + s, v)
                             is Boolean -> edit.putBoolean(newK + s, v)
                         }
                     }

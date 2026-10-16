@@ -63,6 +63,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         AppData.get(this).onResume()        // back from the "All files access" page: move / reopen the library
+        AppData.get(this).sync.onForeground()    // sync now, then every minute while reed is in front
+    }
+
+    override fun onPause() {
+        super.onPause()
+        AppData.get(this).sync.onBackground()
     }
 
     override fun onNewIntent(intent: Intent) {

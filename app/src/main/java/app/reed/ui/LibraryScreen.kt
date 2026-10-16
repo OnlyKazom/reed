@@ -60,6 +60,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.graphicsLayer
 import android.content.Intent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -180,6 +185,12 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
         }
     }
 
+    // changes made here go to the computer a few seconds later
+    val firstRev = remember { rev }
+    val firstProgress = remember { progressRev }
+    LaunchedEffect(rev, progressRev) { if (rev != firstRev || progressRev != firstProgress) data.sync.libraryChanged() }
+    data.sync.question?.let { SyncQuestion(it) }
+
     // moving the library to Documents/reed
     data.moving?.let { (done, all) ->
         ReedAlert(onDismissRequest = {}, confirmButton = {}, title = { Text("Keeping your library safe", style = Reed.heading) }, text = {
@@ -248,6 +259,8 @@ private fun Header(
     var settings by remember { mutableStateOf(false) }
     var customColour by remember { mutableStateOf(false) }
     if (customColour) CustomColourDialog(data) { customColour = false }
+    var syncDialog by remember { mutableStateOf(false) }
+    if (syncDialog) SyncDialog(data) { syncDialog = false }
     Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
         if (folder != null) {
             IconBtn("back", "All folders", onBack)
@@ -281,6 +294,7 @@ private fun Header(
             IconBtn("folder-plus", "New folder", onNewFolder)
             IconBtn("import", "Import a folder", onImportFolder)
         }
+        if (data.sync.paired) SyncButton(data) { syncDialog = true }
         if (!wide) IconBtn("clock", "Recently opened", onRecents)
         Box {
             IconBtn("sliders", "Settings", { settings = true })
@@ -291,10 +305,130 @@ private fun Header(
                 Text("Frame colour", style = Reed.small, modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 6.dp))
                 FrameColourPicker(data, onCustom = { settings = false; customColour = true })
                 HorizontalDivider(color = Reed.secondary(0.45f), modifier = Modifier.padding(top = 8.dp))
+                DropdownMenuItem({ Text("Sync with computer…", color = Reed.text) }, { settings = false; syncDialog = true })
                 DropdownMenuItem({ Text("Gestures & pen", color = Reed.text) }, { settings = false; onHelp() })
             }
         }
     }
+}
+
+// ====================================================================== syncing with the computer
+
+/** In the header once paired: shows the sync state; turns while syncing; tap for details. */
+@Composable
+private fun SyncButton(data: AppData, onClick: () -> Unit) {
+    val s = data.sync
+    val spin by androidx.compose.animation.core.rememberInfiniteTransition(label = "sync").animateFloat(0f, 360f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.LinearEasing)), label = "spin")
+    val tint = when (s.state) {
+        app.reed.sync.SyncManager.State.SYNCING -> Reed.secondary
+        app.reed.sync.SyncManager.State.ERROR -> Reed.danger
+        else -> Reed.dim
+    }
+    IconBtn("sync", s.message.ifEmpty { "Sync" }, onClick, tint = tint,
+        modifier = Modifier.graphicsLayer { rotationZ = if (s.state == app.reed.sync.SyncManager.State.SYNCING) spin else 0f })
+}
+
+private fun ago(t: Long): String {
+    if (t == 0L) return "not yet"
+    val m = (System.currentTimeMillis() - t) / 60000
+    return when { m < 1 -> "just now"; m < 60 -> "$m min ago"; m < 48 * 60 -> "${m / 60} h ago"; else -> "${m / 1440} days ago" }
+}
+
+/** Pair with reed on the computer (it shows a code), or see how syncing is going. */
+@Composable
+private fun SyncDialog(data: AppData, onClose: () -> Unit) {
+    val s = data.sync
+    var found by remember { mutableStateOf<List<app.reed.sync.SyncManager.Found>?>(null) }
+    var pick by remember { mutableStateOf<app.reed.sync.SyncManager.Found?>(null) }
+    var manual by remember { mutableStateOf(false) }
+    var address by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var pairing by remember { mutableStateOf(false) }
+    var askUnpair by remember { mutableStateOf(false) }
+    LaunchedEffect(s.paired) { if (!s.paired) s.discover { found = it } }
+    ReedAlert(onDismissRequest = onClose,
+        confirmButton = {
+            if (s.paired) androidx.compose.material3.TextButton({ s.syncNow() }, enabled = s.state != app.reed.sync.SyncManager.State.SYNCING) {
+                Text("Sync now", color = Reed.text) }
+            else if (pick != null || manual) androidx.compose.material3.TextButton({
+                val target = pick ?: app.reed.sync.SyncManager.Found(address.trim(), address.trim(), app.reed.sync.SYNC_PORT)
+                pairing = true; error = null
+                s.pair(target.host, target.port, code) { e -> pairing = false; error = e }
+            }, enabled = code.count(Char::isDigit) == 6 && !pairing && (pick != null || address.isNotBlank())) {
+                Text(if (pairing) "Pairing…" else "Pair", color = if (code.count(Char::isDigit) == 6 && !pairing) Reed.text else Reed.dim) }
+        },
+        dismissButton = {
+            Row {
+                if (s.paired) androidx.compose.material3.TextButton({ askUnpair = true }) { Text("Unpair", color = Reed.dim) }
+                androidx.compose.material3.TextButton(onClose) { Text("Close", color = Reed.dim) }
+            }
+        },
+        title = { Text("Sync with computer", style = Reed.heading) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.widthIn(max = 460.dp)) {
+                if (s.paired) {
+                    Text("Paired with ${s.computerName ?: "your computer"}. Books, folders and groups, reading positions and check marks " +
+                         "sync by themselves whenever both are on the same Wi-Fi. Pen notes and highlights stay on this tablet.", style = Reed.body)
+                    Text(when (s.state) {
+                        app.reed.sync.SyncManager.State.SYNCING -> "Syncing…"
+                        else -> (s.message.ifEmpty { "Waiting for the next sync" }) + " · last synced ${ago(s.lastSync)}"
+                    }, style = Reed.small.copy(color = if (s.state == app.reed.sync.SyncManager.State.ERROR) Reed.danger else Reed.dim))
+                } else {
+                    Text("On the computer, open reed → Settings → Sync with a tablet. It shows a code; pick the computer here and type it.", style = Reed.body)
+                    val list = found
+                    when {
+                        list == null -> Text("Looking for computers on your Wi-Fi…", style = Reed.small)
+                        list.isEmpty() && !manual -> Text("No computer found. Is it on, on the same Wi-Fi, with reed's sync helper installed?", style = Reed.small)
+                    }
+                    list.orEmpty().forEach { f ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .background(if (pick == f) Reed.secondary(0.3f) else Reed.secondary(0.08f))
+                            .clickable { pick = f; manual = false }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(ReedIcons.get("sync"), null, Modifier.size(18.dp), tint = Reed.secondary)
+                            Spacer(Modifier.width(10.dp))
+                            Text(f.name, style = Reed.body, modifier = Modifier.weight(1f))
+                            Text(f.host, style = Reed.small)
+                        }
+                    }
+                    if (!manual) Text("Type its address instead", style = Reed.small.copy(color = Reed.secondary),
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { manual = true; pick = null }.padding(4.dp))
+                    else LabeledField("Computer's address (e.g. 192.168.10.115)", address, { address = it }, KeyboardType.Uri)
+                    if (pick != null || manual) LabeledField("Code shown on the computer", code, { code = it.filter(Char::isDigit).take(6) }, KeyboardType.Number)
+                    error?.let { Text(it, style = Reed.small.copy(color = Reed.danger)) }
+                }
+            }
+        })
+    if (askUnpair) Confirm("Unpair", "Stop syncing with ${s.computerName ?: "the computer"}? Nothing is deleted on either side.", "Unpair", danger = false) { ok ->
+        askUnpair = false; if (ok) s.unpair()
+    }
+}
+
+@Composable
+private fun LabeledField(label: String, value: String, onChange: (String) -> Unit, type: KeyboardType) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = Reed.small)
+        BasicTextField(value, onChange, singleLine = true, textStyle = Reed.heading, cursorBrush = SolidColor(Reed.secondary),
+            keyboardOptions = KeyboardOptions(keyboardType = type),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0x14FFFFFF))
+                .border(1.dp, Reed.secondary(0.5f), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp))
+    }
+}
+
+/** The computer would delete a lot at once (maybe a library failed to load): ask before anything goes. */
+@Composable
+private fun SyncQuestion(q: app.reed.sync.SyncManager.Question) {
+    val lines = buildList {
+        if (q.deleteComputer.isNotEmpty()) add("On the computer: " + q.deleteComputer.take(8).joinToString(", ") + if (q.deleteComputer.size > 8) " … (${q.deleteComputer.size} in all)" else "")
+        if (q.deleteTablet.isNotEmpty()) add("On this tablet: " + q.deleteTablet.take(8).joinToString(", ") + if (q.deleteTablet.size > 8) " … (${q.deleteTablet.size} in all)" else "")
+    }
+    ReedAlert(onDismissRequest = {},
+        confirmButton = { androidx.compose.material3.TextButton({ q.answer(false) }) { Text("Keep them all", color = Reed.text) } },
+        dismissButton = { androidx.compose.material3.TextButton({ q.answer(true) }) { Text("Delete them", color = Reed.danger) } },
+        title = { Text("Delete these books?", style = Reed.heading) },
+        text = { Text("This sync would delete a lot of books at once:\n\n" + lines.joinToString("\n\n") +
+            "\n\nIf you didn't delete them on purpose, keep them all — they'll be on both again.", style = Reed.body) })
 }
 
 /**

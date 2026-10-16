@@ -1,0 +1,492 @@
+package app.reed.sync
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.reed.data.AppData
+import app.reed.data.LibraryStore
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.Closeable
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+/*
+ * Syncing the library with reed on the computer, over the home network — the tablet's side.
+ * The computer's helper (reed/syncd.py) does the merging; see there for the whole conversation.
+ * Books are known by a fingerprint of their contents; pen notes and highlights stay on the tablet.
+ */
+
+const val SYNC_PORT = 47121
+private const val SERVICE_TYPE = "_reed._tcp."
+
+/** Messages: 4-byte big-endian length + JSON; a file's bytes follow its header. */
+class SyncConn(private val sock: Socket) : Closeable {
+    private val input = DataInputStream(BufferedInputStream(sock.getInputStream(), 1 shl 16))
+    private val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 1 shl 16))
+
+    fun send(msg: JSONObject) {
+        val b = msg.toString().toByteArray(Charsets.UTF_8)
+        output.writeInt(b.size); output.write(b); output.flush()
+    }
+
+    fun recv(): JSONObject {
+        val n = input.readInt()
+        if (n < 0 || n > (64 shl 20)) throw IOException("message too large")
+        val b = ByteArray(n); input.readFully(b)
+        return JSONObject(String(b, Charsets.UTF_8))
+    }
+
+    fun sendFile(fp: String, f: File) {
+        send(JSONObject().put("op", "file").put("fp", fp).put("size", f.length()))
+        f.inputStream().use { it.copyTo(output, 1 shl 16) }
+        output.flush()
+    }
+
+    fun recvFileInto(size: Long, dst: File) {
+        dst.parentFile?.mkdirs()
+        dst.outputStream().use { out ->
+            var left = size
+            val buf = ByteArray(1 shl 16)
+            while (left > 0) {
+                val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                if (n < 0) throw IOException("the computer went away")
+                out.write(buf, 0, n); left -= n
+            }
+        }
+    }
+
+    override fun close() = sock.close()
+}
+
+/** Size + first and last MiB (the whole file when small), exactly like reed.syncengine.fingerprint. */
+object Fingerprint {
+    private const val CHUNK = 1 shl 20
+    fun of(f: File): String {
+        val size = f.length()
+        val md = MessageDigest.getInstance("SHA-1")
+        md.update(size.toString().toByteArray())
+        RandomAccessFile(f, "r").use { r ->
+            if (size <= 2L * CHUNK) { val b = ByteArray(size.toInt()); r.readFully(b); md.update(b) }
+            else { val b = ByteArray(CHUNK); r.readFully(b); md.update(b); r.seek(size - CHUNK); r.readFully(b); md.update(b) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+}
+
+/** Fingerprints remembered by path + size + modification time, so a sync doesn't re-read every book. */
+class Fingerprints(private val file: File) {
+    private val known: JSONObject = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+    private var dirty = false
+
+    @Synchronized fun of(f: File): String {
+        val k = known.optJSONArray(f.path)
+        if (k != null && k.optLong(0) == f.length() && k.optLong(1) == f.lastModified()) return k.getString(2)
+        val fp = Fingerprint.of(f)
+        known.put(f.path, JSONArray().put(f.length()).put(f.lastModified()).put(fp)); dirty = true
+        return fp
+    }
+
+    @Synchronized fun save() {
+        if (!dirty) return
+        runCatching { file.parentFile?.mkdirs(); file.writeText(known.toString()) }
+        dirty = false
+    }
+}
+
+class SyncManager(private val data: AppData, private val context: Context) {
+    enum class State { OFF, IDLE, SYNCING, OK, ERROR }
+    class Found(val name: String, val host: String, val port: Int)
+    /** The computer would delete a lot at once (perhaps a library failed to load): ask first. */
+    class Question(val deleteComputer: List<String>, val deleteTablet: List<String>) {
+        internal val latch = CountDownLatch(1)
+        internal var delete = false
+        fun answer(delete: Boolean) { this.delete = delete; latch.countDown() }
+    }
+
+    private val prefs = data.prefs
+    private val main = Handler(Looper.getMainLooper())
+    val deviceId: String = prefs.getString("sync_device", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("sync_device", it).apply() }
+    var state by mutableStateOf(if (prefs.getString("sync_token", null) == null) State.OFF else State.IDLE); private set
+    var message by mutableStateOf(""); private set
+    var lastSync by mutableLongStateOf(prefs.getLong("sync_last", 0L)); private set
+    var question by mutableStateOf<Question?>(null); private set
+    val computerName get() = prefs.getString("sync_server_name", null)
+    val paired get() = prefs.getString("sync_token", null) != null
+    /** Not while a book is open (a sync could move or remove it); the sync waits until it's closed. */
+    var reading = false
+    private var applying = false
+    @Volatile private var busy = false
+    private val fps by lazy { Fingerprints(File(context.cacheDir, "fingerprints.json")) }
+
+    // ---------------------------------------------------------------- when to sync
+
+    private val soon = Runnable { syncNow() }
+    private val every = object : Runnable { override fun run() { syncNow(); main.postDelayed(this, 60_000) } }
+
+    /** Sync a moment from now (calls close together make one sync). */
+    fun syncSoon(delayMs: Long = 1500) {
+        if (!paired) return
+        main.removeCallbacks(soon); main.postDelayed(soon, delayMs)
+    }
+
+    fun onForeground() { syncSoon(800); main.removeCallbacks(every); main.postDelayed(every, 60_000) }
+    fun onBackground() { main.removeCallbacks(every); main.removeCallbacks(soon) }
+    /** The library changed here (not by a sync): share it soon. */
+    fun libraryChanged() { if (!applying) syncSoon(4000) }
+
+    // ---------------------------------------------------------------- finding the computer
+
+    /** Computers running reed's sync helper on this network (looks for a few seconds). */
+    fun discover(timeoutMs: Long = 4000, found: (List<Found>) -> Unit) {
+        val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+        val out = LinkedHashMap<String, Found>()
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(t: String) {}
+            override fun onDiscoveryStopped(t: String) {}
+            override fun onStartDiscoveryFailed(t: String, e: Int) {}
+            override fun onStopDiscoveryFailed(t: String, e: Int) {}
+            override fun onServiceLost(s: NsdServiceInfo) {}
+            override fun onServiceFound(s: NsdServiceInfo) {
+                @Suppress("DEPRECATION")
+                nsd.resolveService(s, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(s: NsdServiceInfo, e: Int) {}
+                    override fun onServiceResolved(s: NsdServiceInfo) {
+                        val host = (if (Build.VERSION.SDK_INT >= 34) s.hostAddresses.firstOrNull() else @Suppress("DEPRECATION") s.host)?.hostAddress ?: return
+                        synchronized(out) { out[host] = Found(s.serviceName.removePrefix("reed on "), host, s.port) }
+                    }
+                })
+            }
+        }
+        runCatching { nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener) }
+        main.postDelayed({
+            runCatching { nsd.stopServiceDiscovery(listener) }
+            found(synchronized(out) { out.values.toList() })
+        }, timeoutMs)
+    }
+
+    private fun connect(host: String, port: Int) = SyncConn(Socket().apply { connect(InetSocketAddress(host, port), 4000); soTimeout = 120_000 })
+
+    // ---------------------------------------------------------------- pairing
+
+    /** Pair with a computer using the code reed shows there. Calls back on the main thread with an error, or null. */
+    fun pair(host: String, port: Int, code: String, done: (String?) -> Unit) {
+        Thread {
+            val err = runCatching {
+                connect(host, port).use { c ->
+                    val hello = c.recv()
+                    val name = (runCatching { android.provider.Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull() ?: Build.MODEL)
+                    c.send(JSONObject().put("op", "pair").put("device", deviceId).put("name", name).put("code", code.filter(Char::isDigit)))
+                    val r = c.recv()
+                    if (r.optString("op") != "paired") return@runCatching r.optString("msg", "Pairing didn't work.")
+                    prefs.edit().putString("sync_token", r.getString("token")).putString("sync_server", hello.getString("server"))
+                        .putString("sync_server_name", hello.optString("name")).putString("sync_host", host).putInt("sync_port", port).apply()
+                    null
+                }
+            }.getOrElse { "Couldn't reach the computer: ${it.message}" }
+            main.post {
+                if (err == null) { state = State.IDLE; syncNow() }
+                done(err)
+            }
+        }.start()
+    }
+
+    fun unpair() {
+        prefs.edit().remove("sync_token").remove("sync_server").remove("sync_server_name").remove("sync_host").remove("sync_port").apply()
+        state = State.OFF; message = ""
+    }
+
+    // ---------------------------------------------------------------- one sync
+
+    fun syncNow() {
+        if (!paired || busy) return
+        if (reading || data.home == AppData.Home.LOCKED || data.moving != null) { syncSoon(10_000); return }
+        busy = true
+        state = State.SYNCING; message = "Syncing…"
+        Thread {
+            val result = runCatching { syncOnce() }
+            main.post {
+                busy = false
+                result.onSuccess { (ok, note) ->
+                    state = if (ok) State.OK else State.ERROR
+                    message = note
+                    if (ok) { lastSync = System.currentTimeMillis(); prefs.edit().putLong("sync_last", lastSync).apply() }
+                }.onFailure {
+                    state = State.ERROR
+                    message = if (it is java.net.SocketTimeoutException || it is java.net.ConnectException || it is java.net.NoRouteToHostException)
+                        "Can't reach ${computerName ?: "the computer"} — is it on, and on the same Wi-Fi?" else "Sync stopped: ${it.message}"
+                }
+            }
+        }.start()
+    }
+
+    /** Runs on a background thread; library changes happen on the main thread. Returns (ok, message). */
+    private fun syncOnce(): Pair<Boolean, String> {
+        val c = reach() ?: return false to "Can't find ${computerName ?: "the computer"} on this network — is it on, and on the same Wi-Fi?"
+        c.use {
+            val hello = c.recv()
+            if (hello.optString("server") != prefs.getString("sync_server", "")) return false to "That's a different computer — pair again."
+            val token = prefs.getString("sync_token", "")!!
+            val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(hex(token), "HmacSHA256")) }
+                .doFinal(hello.getString("nonce").toByteArray()).joinToString("") { "%02x".format(it) }
+            c.send(JSONObject().put("op", "auth").put("device", deviceId).put("mac", mac))
+            val auth = c.recv()
+            if (auth.optString("op") != "ok") {
+                if (auth.optBoolean("unpaired")) main.post { unpair() }
+                return false to auth.optString("msg", "The computer said no.")
+            }
+            // what this tablet has
+            val layout = onMain { layoutNow() }
+            val (snap, paths) = snapshot(layout)
+            c.send(JSONObject().put("op", "sync").put("state", snap))
+            var r = c.recv()
+            if (r.optString("op") == "confirm") {
+                val q = Question(r.optJSONArray("delete_computer").strings(), r.optJSONArray("delete_tablet").strings())
+                main.post { question = q }
+                q.latch.await(5, TimeUnit.MINUTES)
+                main.post { question = null }
+                c.send(JSONObject().put("op", "decide").put("delete", q.delete))
+                r = c.recv()
+            }
+            // books the computer needs
+            val need = r.getJSONArray("fps")
+            for (i in 0 until need.length()) {
+                val fp = need.getString(i)
+                val f = paths[fp]?.let(::File)
+                if (f != null && f.isFile) c.sendFile(fp, f) else c.send(JSONObject().put("op", "missing").put("fp", fp))
+            }
+            // the merged library, and the books this tablet doesn't have yet
+            r = c.recv()
+            val merged = r.getJSONObject("merged")
+            val idmap = r.optJSONObject("idmap")?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } }.orEmpty()
+            val incoming = File(data.store.root, ".reed-incoming").apply { mkdirs() }
+            val staged = HashMap<String, File>()
+            val send = r.getJSONArray("send")
+            try {
+                for (i in 0 until send.length()) {
+                    val head = c.recv()
+                    val dst = File(incoming, head.getString("fp").replace('#', '-') + ".part")
+                    c.recvFileInto(head.getLong("size"), dst)
+                    staged[head.getString("fp")] = dst
+                }
+                val ok = onMain { apply(merged, idmap, paths, staged) }
+                c.send(JSONObject().put("op", "applied").put("ok", ok))
+                runCatching { c.recv() }
+                fps.save()
+                val n = send.length() + need.length()
+                return true to (if (n == 0) "Up to date" else "Synced ($n book${if (n == 1) "" else "s"} sent or received)")
+            } finally {
+                incoming.listFiles()?.forEach { it.delete() }; incoming.delete()
+            }
+        }
+    }
+
+    /** The paired computer: at its last address, or found again on the network. */
+    private fun reach(): SyncConn? {
+        val host = prefs.getString("sync_host", null)
+        val port = prefs.getInt("sync_port", SYNC_PORT)
+        if (host != null) runCatching { return connect(host, port) }
+        val latch = CountDownLatch(1)
+        var found: List<Found> = emptyList()
+        main.post { discover { found = it; latch.countDown() } }
+        latch.await(8, TimeUnit.SECONDS)
+        val name = computerName
+        val pick = found.firstOrNull { it.name == name } ?: found.singleOrNull() ?: return null
+        prefs.edit().putString("sync_host", pick.host).putInt("sync_port", pick.port).apply()
+        return runCatching { connect(pick.host, pick.port) }.getOrNull()
+    }
+
+    // ---------------------------------------------------------------- snapshot
+
+    /** The layout with file paths (read on the main thread, where the library lives). */
+    private class Layout(val folders: JSONArray, val changed: Long)
+
+    private fun layoutNow(): Layout {
+        val arr = JSONArray()
+        for (f in data.store.folders) {
+            val cols = JSONArray()
+            for (c in f.columns) {
+                val groups = JSONArray()
+                for (g in c.groups) groups.put(JSONObject().put("id", g.id).put("title", g.title).put("items", JSONArray(g.items.toList())))
+                cols.put(JSONObject().put("id", c.id).put("title", c.title).put("groups", groups))
+            }
+            arr.put(JSONObject().put("id", f.id).put("name", f.name).put("color", f.color).put("emoji", f.emoji).put("columns", cols))
+        }
+        return Layout(arr, data.store.changedAt())
+    }
+
+    /** Paths → fingerprints (off the main thread: reading books takes a moment the first time). */
+    private fun snapshot(layout: Layout): Pair<JSONObject, Map<String, String>> {
+        val books = JSONObject()
+        val paths = HashMap<String, String>()
+        val folders = layout.folders
+        for (i in 0 until folders.length()) {
+            val cols = folders.getJSONObject(i).getJSONArray("columns")
+            for (ci in 0 until cols.length()) {
+                val groups = cols.getJSONObject(ci).getJSONArray("groups")
+                for (gi in 0 until groups.length()) {
+                    val g = groups.getJSONObject(gi)
+                    val items = g.getJSONArray("items")
+                    val fpItems = JSONArray()
+                    for (k in 0 until items.length()) {
+                        val f = File(items.getString(k))
+                        if (!f.isFile) continue
+                        val base = fps.of(f)
+                        var fp = base; var n = 2
+                        while (books.has(fp)) fp = "$base#${n++}"
+                        books.put(fp, JSONObject().put("name", f.name).put("size", f.length()))
+                        paths[fp] = f.path
+                        fpItems.put(fp)
+                    }
+                    g.put("items", fpItems)
+                }
+            }
+        }
+        val state = JSONObject()
+        onMain {
+            for ((fp, p) in paths) {
+                val e = JSONObject()
+                data.position(p)?.let { pos ->
+                    e.put("pos", JSONObject().put("page", pos.page).put("frac", pos.frac.toDouble()).put("pages", data.int("doc_${data.docKey(p)}_pages", 0))
+                        .put("t", data.positionStamp(p)))
+                }
+                if (data.hasDoneMark(p)) e.put("done", JSONObject().put("v", data.isDone(p)).put("t", data.doneStamp(p)))
+                if (e.length() > 0) state.put(fp, e)
+            }
+        }
+        return JSONObject().put("changed", layout.changed).put("folders", folders).put("books", books).put("state", state) to paths
+    }
+
+    // ---------------------------------------------------------------- applying the merged library (main thread)
+
+    private fun apply(merged: JSONObject, idmap: Map<String, String>, paths: Map<String, String>, staged: Map<String, File>): Boolean {
+        applying = true
+        try {
+            val store = data.store
+            val old = store.folders.associateBy { idmap[it.id] ?: it.id }
+            val books = merged.getJSONObject("books")
+            val changes = ArrayList<LibraryStore.PathChange>()
+            val where = HashMap<String, String>()
+            var complete = true
+            val takenDirs = HashSet<String>()
+            val newFolders = ArrayList<LibraryStore.Folder>()
+            val mf = merged.getJSONArray("folders")
+            for (i in 0 until mf.length()) {
+                val o = mf.getJSONObject(i)
+                val id = o.getString("id")
+                val prev = old[id]
+                var dir = prev?.dir?.takeIf { it.isNotEmpty() } ?: store.freeDirName(o.getString("name"), null)
+                if (prev == null) { var n = 2; val b = dir; while (dir in takenDirs) dir = "$b (${n++})" }
+                takenDirs += dir
+                val fdir = File(store.root, dir).apply { mkdirs() }
+                val cols = ArrayList<LibraryStore.Column>()
+                val ca = o.getJSONArray("columns")
+                for (ci in 0 until ca.length()) {
+                    val co = ca.getJSONObject(ci)
+                    val groups = ArrayList<LibraryStore.Group>()
+                    val ga = co.getJSONArray("groups")
+                    for (gi in 0 until ga.length()) {
+                        val go = ga.getJSONObject(gi)
+                        val items = ArrayList<String>()
+                        val ia = go.getJSONArray("items")
+                        for (k in 0 until ia.length()) {
+                            val fp = ia.getString(k)
+                            var target = File(fdir, books.getJSONObject(fp).getString("name"))
+                            var cur = paths[fp]?.let(::File)?.takeIf { it.exists() }
+                            if (cur == null && target.isFile && runCatching { fps.of(target) }.getOrNull() == fp.substringBefore('#')) cur = target
+                            when {
+                                cur != null -> if (cur.canonicalPath != target.canonicalPath) {
+                                    target = free(target); move(cur, target)
+                                    changes += LibraryStore.PathChange(cur.path, target.path, false)
+                                } else target = cur
+                                staged[fp]?.exists() == true -> { target = free(target); move(staged.getValue(fp), target) }
+                                else -> { complete = false; continue }        // not here yet: next time
+                            }
+                            where[fp] = target.path
+                            items += target.path
+                        }
+                        groups += LibraryStore.Group(go.getString("id"), go.optString("title"), items)
+                    }
+                    cols += LibraryStore.Column(co.getString("id"), co.optString("title"), groups)
+                }
+                newFolders += LibraryStore.Folder(id, o.getString("name"), o.optString("color", prev?.color ?: LibraryStore.COLORS[0]),
+                    o.optString("emoji"), dir, cols)
+            }
+            // books deleted on the computer: into reed's trash (Documents/reed/.reed/trash), not gone for good
+            for ((fp, p) in paths) if (!books.has(fp)) {
+                val f = File(p)
+                if (f.exists()) { data.trash(f); changes += LibraryStore.PathChange(p, null, false) }
+            }
+            for ((id, f) in old) if (newFolders.none { it.id == id }) {
+                val d = store.folderDir(f)
+                if (d.isDirectory && d.listFiles().isNullOrEmpty()) d.delete()
+            }
+            store.replaceFolders(newFolders)
+            data.carryOver(changes)
+            // reading positions and check marks newer than this tablet's
+            merged.optJSONObject("state")?.let { st ->
+                for (fp in st.keys()) {
+                    val p = where[fp] ?: continue
+                    val e = st.getJSONObject(fp)
+                    e.optJSONObject("pos")?.let { pos ->
+                        val t = pos.optLong("t")
+                        if (t > data.positionStamp(p)) {
+                            val mine = data.position(p)
+                            data.putSyncedPosition(p, AppData.Position(pos.optInt("page"), pos.optDouble("frac").toFloat(),
+                                mine?.zoom ?: 1f, mine?.fit ?: "width"), pos.optInt("pages"), t)     // zoom stays this tablet's own
+                        }
+                    }
+                    e.optJSONObject("done")?.let { d -> val t = d.optLong("t"); if (t > data.doneStamp(p)) data.putSyncedDone(p, d.optBoolean("v"), t) }
+                }
+            }
+            return complete
+        } finally {
+            main.postDelayed({ applying = false }, 500)
+        }
+    }
+
+    private fun free(f: File): File {
+        if (!f.exists()) return f
+        var n = 2
+        while (true) { val c = File(f.parentFile, "${f.nameWithoutExtension} ($n)${if (f.extension.isEmpty()) "" else "." + f.extension}"); if (!c.exists()) return c; n++ }
+    }
+
+    private fun move(from: File, to: File) {
+        to.parentFile?.mkdirs()
+        if (!from.renameTo(to)) { from.copyTo(to); from.delete() }
+    }
+
+    // ---------------------------------------------------------------- bits
+
+    private fun <T> onMain(block: () -> T): T {
+        if (Looper.myLooper() == Looper.getMainLooper()) return block()
+        val latch = CountDownLatch(1)
+        var out: Result<T>? = null
+        main.post { out = runCatching(block); latch.countDown() }
+        latch.await()
+        return out!!.getOrThrow()
+    }
+
+    private fun hex(s: String) = ByteArray(s.length / 2) { s.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+    private fun JSONArray?.strings() = if (this == null) emptyList() else List(length()) { getString(it) }
+}

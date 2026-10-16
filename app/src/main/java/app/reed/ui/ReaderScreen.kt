@@ -184,6 +184,12 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             .putInt("marker_color", markerColor).putFloat("marker_width", markerWidth).apply()
     }
 
+    // ---- no syncing while a book is open (it could move the book); a sync follows once it's closed
+    DisposableEffect(Unit) {
+        data.sync.reading = true
+        onDispose { data.sync.reading = false; data.sync.syncSoon(1000) }
+    }
+
     // ---- full screen while reading; save when the app goes to the background or the screen closes
     val hostView = LocalView.current
     DisposableEffect(Unit) {
