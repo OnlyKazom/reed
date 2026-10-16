@@ -41,7 +41,17 @@ class AppData private constructor(context: Context) {
 
     init {
         store.onPathsChanged = { changes -> carryOver(changes) }
+        importFromComputer()
         runCatching { store.sync() }
+    }
+
+    /** A computer can copy files into the library over USB and leave import/library.json (desktop reed's
+     *  folders and groups) next to it; it's applied once, the next time reed starts. */
+    private fun importFromComputer() {
+        val plan = File(app.getExternalFilesDir(null) ?: return, "import/library.json")
+        if (!plan.isFile) return
+        runCatching { store.importLayout(org.json.JSONObject(plan.readText())) }
+            .onSuccess { plan.renameTo(File(plan.parentFile, "library.imported.json")) }
     }
 
     // ------------------------------------------------------------------ recents

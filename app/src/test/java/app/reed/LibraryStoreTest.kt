@@ -102,4 +102,33 @@ class LibraryStoreTest {
         assertEquals(listOf("handmade.pdf"), s.files(s.folder(f.id)!!).map { File(it).name })
         assertEquals(listOf("A", "Surgery"), s.folders.map { it.name })
     }
+
+    /** Desktop reed's folders and groups, sent over by a computer, rearrange the tablet's library. */
+    @Test fun importLayoutFromDesktop() {
+        val s = store()
+        val f = s.addFolder("Internal medicine", emoji = "🫀")
+        s.placeFiles(f.id, listOf(lecture(1), lecture(2)))
+        s.renameGroup(f.id, 0, 0, "cardio")
+        s.renameColumn(f.id, 0, "Column 1")
+        val kept = s.files(f)
+        // the computer copied lectures 3 and 4 straight into the folder, plus an extra folder's file
+        File(root, "Internal medicine/Lecture 3.pdf").writeText("pdf 3")
+        File(root, "Internal medicine/Lecture 4.pdf").writeText("pdf 4")
+        File(root, "surgery").mkdirs(); File(root, "surgery/thyroid.pdf").writeText("x")
+        val plan = org.json.JSONObject("""{"folders": [
+            {"name": "Internal medicine", "dir": "Internal medicine", "columns": [
+                {"title": "theory", "groups": [{"title": "cardio", "items": ["Lecture 1.pdf", "Lecture 2.pdf", "Lecture 3.pdf", "Lecture 4.pdf"]},
+                                               {"title": "endocrine", "items": []}]},
+                {"title": "practical", "groups": [{"title": "files", "items": ["missing.pdf"]}]}]},
+            {"name": "surgery", "dir": "surgery", "emoji": "🔧", "columns": [{"title": "theory", "groups": [{"title": "", "items": ["thyroid.pdf"]}]}]}]}""")
+        s.importLayout(plan)
+        assertEquals(listOf(listOf("cardio" to listOf("L1", "L2", "L3", "L4"), "endocrine" to listOf()), listOf("files" to listOf())), names(s, f.id))
+        assertEquals(listOf("theory", "practical"), s.folder(f.id)!!.columns.map { it.title })
+        assertEquals("the tablet's own name and emoji stay", "🫀", s.folder(f.id)!!.emoji)
+        assertEquals("files already there keep their exact paths", kept, s.files(f).take(2))
+        val surgery = s.folders.first { it.name == "surgery" }
+        assertEquals(1, s.files(surgery).size)
+        // and it's all saved
+        assertEquals(names(s, f.id), names(store(), f.id))
+    }
 }

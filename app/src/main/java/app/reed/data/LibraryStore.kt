@@ -214,6 +214,60 @@ class LibraryStore(val root: File, private val file: File) {
         if (dirty) save()
     }
 
+    /**
+     * Arrange folders the way desktop reed has them (sent over by a computer):
+     * {"folders": [{"name", "dir", "color", "emoji", "columns": [{"title", "groups": [{"title", "items": [file names]}]}]}]}.
+     * Item names are files already in that folder's directory. A folder found by name gets the plan's
+     * columns and groups (its own name, colour and emoji stay); a new one is created. Files of a folder
+     * the plan doesn't mention keep their groups, after the planned ones. Nothing is deleted, and files
+     * already in the library keep their paths (so reading positions, ink and check marks stay with them).
+     */
+    fun importLayout(plan: JSONObject) {
+        val arr = plan.getJSONArray("folders")
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val name = o.getString("name")
+            val f = folders.firstOrNull { it.name == name } ?: folders.firstOrNull { it.name.equals(name, ignoreCase = true) }
+                ?: Folder(newId(), name, o.optString("color", COLORS[0]), o.optString("emoji"), o.optString("dir").ifEmpty { name },
+                    mutableListOf()).also { folders += it }
+            val dir = folderDir(f).apply { mkdirs() }
+            val existing = files(f)
+            fun pathFor(fileName: String): String? {
+                val file = File(dir, fileName)
+                if (!file.isFile) return null
+                return existing.firstOrNull { File(it).canonicalPath == file.canonicalPath } ?: file.path
+            }
+            val used = HashSet<String>()
+            val cols = mutableListOf<Column>()
+            val ca = o.getJSONArray("columns")
+            for (c in 0 until ca.length()) {
+                val co = ca.getJSONObject(c)
+                val groups = mutableListOf<Group>()
+                val ga = co.getJSONArray("groups")
+                for (g in 0 until ga.length()) {
+                    val go = ga.getJSONObject(g)
+                    val items = mutableListOf<String>()
+                    val ia = go.getJSONArray("items")
+                    for (k in 0 until ia.length()) pathFor(ia.getString(k))?.let { if (used.add(it)) items += it }
+                    groups += Group(newId(), go.optString("title"), items)
+                }
+                if (groups.isEmpty()) groups += newGroup()
+                cols += Column(newId(), co.optString("title"), groups)
+            }
+            // what this device had that the plan doesn't mention stays, in its own groups, after the planned ones
+            for (oc in f.columns) for (og in oc.groups) {
+                val rest = og.items.filter { it !in used }
+                if (rest.isEmpty()) continue
+                if (cols.isEmpty()) cols += newColumn()
+                cols.last().groups += Group(newId(), og.title, rest)
+                used += rest
+            }
+            if (cols.isEmpty()) cols += newColumn()
+            f.columns.clear(); f.columns.addAll(cols)
+        }
+        save()
+    }
+
     // ------------------------------------------------------------------ folders
 
     fun folder(id: String?) = folders.firstOrNull { it.id == id }
