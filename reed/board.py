@@ -2,12 +2,13 @@
 import json
 import os
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import (QEasingCurve, QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl,
+                            QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QInputDialog, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QMessageBox, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
-from reed import frames, theme
+from reed import anim, frames, theme
 from reed.formats import display_name, is_supported
 from reed.frames import Menu
 from reed.thumbs import paint_thumb
@@ -95,21 +96,55 @@ class _Draggable(QWidget):
 CHECK_W = 34          # the check-mark spot at the right end of a file row
 
 
-def paint_check(p: QPainter, r: QRectF, done: bool, hover: bool):
-    """A small check mark for files marked done; on hover an empty ring shows where to click to mark one."""
+def _tick(p, c, fraction=1.0, scale=1.0, alpha=1.0):
+    pts = [(c.x() - 5.5, c.y() + 0.5), (c.x() - 1.5, c.y() + 4.5), (c.x() + 6, c.y() - 4.5)]
+    part = anim.polyline_part(pts, fraction)
+    if len(part) < 2:
+        return
+    color = QColor(theme.ACCENT)
+    color.setAlphaF(alpha)
+    p.save()
+    p.translate(c)
+    p.scale(scale, scale)
+    p.translate(-c)
+    p.setPen(QPen(color, 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    path = QPainterPath(QPointF(*part[0]))
+    for pt in part[1:]:
+        path.lineTo(*pt)
+    p.drawPath(path)
+    p.restore()
+
+
+def paint_check(p: QPainter, r: QRectF, done: bool, hover: bool, path: str = None) -> bool:
+    """A small check mark for files marked done; on hover an empty ring shows where to click to mark one.
+    Just ticked, it draws itself in with a little pop and a ring bursting outward; unticked, it fades.
+    Returns True while it's animating (the caller repaints)."""
     c = r.center()
-    if done:
-        pen = QPen(theme.ACCENT, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        p.setPen(pen)
+    prog = anim.check_progress(path) if path else None
+    if prog and prog[1] and done:
+        t = prog[0]
+        ring = anim.out_cubic(t)
+        p.setPen(QPen(theme.secondary(0.6 * (1 - ring)), 0.5 + 2.0 * (1 - ring)))
         p.setBrush(Qt.NoBrush)
-        path = QPainterPath(QPointF(c.x() - 5.5, c.y() + 0.5))
-        path.lineTo(c.x() - 1.5, c.y() + 4.5)
-        path.lineTo(c.x() + 6, c.y() - 4.5)
-        p.drawPath(path)
+        p.drawEllipse(c, 6 + 11 * ring, 6 + 11 * ring)
+        pop = anim.out_back(min(1.0, t / 0.5))
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme.secondary(0.24 * (1 - max(0.0, (t - 0.55) / 0.45))))
+        p.drawEllipse(c, 10 * pop, 10 * pop)
+        _tick(p, c, anim.out_cubic((t - 0.06) / 0.5), 1 + 0.22 * (1 - anim.out_cubic(t / 0.7)))
+        return True
+    if prog and not prog[1] and not done:
+        t = prog[0]
+        _tick(p, c, 1.0, 1 - 0.35 * anim.out_cubic(t), 1 - anim.out_cubic(t))
+        return True
+    if done:
+        _tick(p, c)
     elif hover:
         p.setPen(QPen(theme.secondary(0.7), 1.3))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(c, 7, 7)
+    return False
 
 
 class FileRow(_Draggable):
@@ -152,7 +187,8 @@ class FileRow(_Draggable):
         p.drawText(QRectF(0, 0, num_w, r.height()), Qt.AlignRight | Qt.AlignVCenter, f"{self.number}")
         paint_thumb(p, QRectF(num_w + 10, 4, 28, r.height() - 8), self.board.thumbs.get(self.path))
         right = r.width() - CHECK_W - 6
-        paint_check(p, QRectF(right, 0, CHECK_W, r.height()), self.done, self.underMouse())
+        if paint_check(p, QRectF(right, 0, CHECK_W, r.height()), self.done, self.underMouse(), self.path):
+            QTimer.singleShot(16, self.update)
         right -= 4
         x = num_w + 10 + 28 + 12
         font = QFont(self.font())
@@ -164,12 +200,39 @@ class FileRow(_Draggable):
 
 
 class GroupHeader(_Draggable):
-    def __init__(self, board, ci, gi, title, count, color):
+    BAR_W = 58
+
+    def __init__(self, board, ci, gi, title, count, color, done=0, gid=None):
         super().__init__(board)
         self.ci, self.gi, self.title, self.count, self.color = ci, gi, title, count, color
+        self.done, self.gid = done, gid
         self.setFixedHeight(HEADER_H)
         self.setCursor(Qt.OpenHandCursor)
         self.setToolTip("Drag to move this group · double-click to rename")
+        # the progress bar: how much of the group is marked done. It slides in with the first finished
+        # file and fills smoothly; where it was is remembered across the board's rebuilds (anim.bars).
+        target = (done / count if count else 0.0, 1.0 if done else 0.0)
+        start = anim.bars.get(gid, (0.0, 0.0))
+        self._fill, self._vis = start
+        if start != target:
+            a = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=760)
+            a.valueChanged.connect(lambda v, s=start, e=target: self._bar_step(v, s, e))
+            a.start()
+        else:
+            anim.bars[gid] = target
+
+    def _bar_step(self, v, start, end):
+        (f0, v0), (f1, v1) = start, end
+        if v1 > v0:                       # appearing: slide in, then fill
+            vis, fill = anim.out_back(min(1.0, v / 0.4), 1.4), anim.out_cubic((v - 0.22) / 0.78)
+        elif v1 < v0:                     # all unticked: empty, then slide out
+            fill, vis = anim.out_cubic(v / 0.6), anim.out_cubic((v - 0.45) / 0.55)
+        else:
+            vis, fill = 1.0, anim.out_cubic(v)
+        self._vis = anim.lerp(v0, v1, vis)
+        self._fill = anim.lerp(f0, f1, fill)
+        anim.bars[self.gid] = (self._fill, self._vis) if v < 1 else end
+        self.update()
 
     def payload(self):
         return {"kind": "group", "folder": self.board.fid, "ci": self.ci, "gi": self.gi}
@@ -194,11 +257,24 @@ class GroupHeader(_Draggable):
         p.setFont(font)
         p.setPen(QColor(theme.SECONDARY).lighter(112))
         fm = QFontMetrics(font)
-        title = fm.elidedText(self.title, Qt.ElideRight, int(r.width() - 60))
+        bar_room = (self.BAR_W + 14) * max(0.0, min(1.0, self._vis))
+        title = fm.elidedText(self.title, Qt.ElideRight, int(r.width() - 70 - bar_room))
         p.drawText(r.adjusted(10, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, title)
+        if self._vis > 0.01:
+            x = 10 + fm.horizontalAdvance(title) + 12
+            w = self.BAR_W * max(0.0, self._vis)
+            track = QRectF(x, r.center().y() - 3, w, 6)
+            p.setPen(Qt.NoPen)
+            p.setBrush(theme.secondary(0.22 * min(1.0, self._vis)))
+            p.drawRoundedRect(track, 3, 3)
+            if self._fill > 0.001:
+                fill = QRectF(track.left(), track.top(), max(6.0, w * min(1.0, self._fill)), track.height())
+                p.setBrush(QColor(theme.SECONDARY).lighter(110 if self._fill >= 0.999 else 100))
+                p.drawRoundedRect(fill, 3, 3)
         p.setFont(self.font())
         p.setPen(theme.TEXT_DIM)
-        p.drawText(r.adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter, str(self.count))
+        p.drawText(r.adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter,
+                   f"{self.done}/{self.count}" if self.done else str(self.count))
 
 
 class ColumnHeader(_Draggable):
@@ -250,6 +326,45 @@ class EmptyHint(QWidget):
         p.drawText(r, Qt.AlignCenter, self.text)
 
 
+def anim_enabled(widget) -> bool:
+    """Respect the 'Animate…' setting (Settings menu), when the window has one."""
+    s = getattr(widget.window(), "settings", None)
+    return True if s is None else s.value("animations", True, type=bool)
+
+
+def grow(w, what, start, end, fade=False, ms=340):
+    """Animate a widget's width or height from start to end (optionally fading it in)."""
+    effect = None
+    if fade:
+        effect = QGraphicsOpacityEffect(w)
+        effect.setOpacity(0.0)
+        w.setGraphicsEffect(effect)
+    a = QVariantAnimation(w, startValue=0.0, endValue=1.0, duration=ms)
+    a.setEasingCurve(QEasingCurve.OutCubic)
+
+    def step(v):
+        size = round(start + (end - start) * v)
+        if what == "width":
+            w.setFixedWidth(max(1, size))
+        else:
+            w.setMaximumHeight(max(0, size))
+        if effect is not None:
+            effect.setOpacity(min(1.0, v * 1.4))
+
+    def done():
+        if what == "width":
+            w.setFixedWidth(end)
+        else:
+            w.setMaximumHeight(16777215)
+        if effect is not None:
+            w.setGraphicsEffect(None)
+
+    a.valueChanged.connect(step)
+    a.finished.connect(done)
+    step(0.0)
+    a.start()
+
+
 class GroupWidget(QWidget):
     def __init__(self, board, ci, gi, group, color, only_group):
         super().__init__()
@@ -260,7 +375,8 @@ class GroupWidget(QWidget):
         lay.setSpacing(0)
         self.header = None
         if group["title"]:
-            self.header = GroupHeader(board, ci, gi, group["title"], len(group["items"]), color)
+            done = sum(1 for p in group["items"] if board.is_done(p))
+            self.header = GroupHeader(board, ci, gi, group["title"], len(group["items"]), color, done, group.get("id"))
             lay.addWidget(self.header)
         for n, path in enumerate(group["items"], 1):
             row = FileRow(board, path, n, ci, gi)
@@ -357,6 +473,24 @@ class Board(QWidget):
         self._layout.addStretch(1)
         self.indicator.raise_()
         self.thumbs.request(self.store.files(folder))
+        self._animate_new(cols, width)
+
+    def _animate_new(self, cols, width):
+        """A column or group that wasn't there before grows in (the others make room smoothly)."""
+        known = getattr(self, "_known", None)
+        self._known = (self.fid, {c["id"] for c in cols}, {g["id"] for c in cols for g in c["groups"]}, width)
+        if not known or known[0] != self.fid or not anim_enabled(self):
+            return
+        _, old_cols, old_groups, old_width = known
+        new_cols = [w for w, c in zip(self.columns, cols) if c["id"] not in old_cols]
+        if new_cols:
+            for w in self.columns:
+                grow(w, "width", 0 if w in new_cols else old_width, width, fade=w in new_cols)
+            return
+        for w, c in zip(self.columns, cols):
+            for gw, g in zip(w.groups, c["groups"]):
+                if g["id"] not in old_groups:
+                    grow(gw, "height", 0, gw.sizeHint().height(), fade=True)
 
     def _column_width(self, n):
         """Share the visible width between the columns; scroll sideways only when they get too narrow."""

@@ -2,7 +2,8 @@
 import os
 import re
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl,
+                            QVariantAnimation, Signal)
 from PySide6.QtGui import QAction, QColor, QConicalGradient, QDesktopServices, QDrag, QFont, QFontMetrics, \
     QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (QApplication, QColorDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLayout,
@@ -10,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QColorDialog, QFileDialog, QFrame, 
                                QPushButton, QScrollArea, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
                                QWidgetAction)
 
-from reed import frames, icons, theme
+from reed import anim, frames, icons, theme
 from reed.frames import Menu
 from reed.board import CHECK_W, Board, _Draggable, drag_pixmap, make_mime, paint_check, read_mime
 from reed.formats import dialog_filter, display_name, is_supported
@@ -117,6 +118,32 @@ class FolderCard(_Draggable):
         self.drop_target = False
         self.setFixedSize(CARD_W, CARD_H)
         self.setCursor(Qt.PointingHandCursor)
+        self._open = 0.0                        # hover: the folder opens a little (see paint_folder)
+        self._anim = QVariantAnimation(self)
+        self._anim.valueChanged.connect(self._set_open)
+
+    def _set_open(self, v):
+        self._open = v
+        self.update()
+
+    def _animate_open(self, to):
+        self._anim.stop()
+        self._anim.setStartValue(self._open)
+        self._anim.setEndValue(float(to))
+        self._anim.setDuration(460 if to else 260)
+        curve = QEasingCurve(QEasingCurve.OutBack if to else QEasingCurve.OutCubic)
+        if to:
+            curve.setOvershoot(2.2)                  # a small bounce as it opens
+        self._anim.setEasingCurve(curve)
+        self._anim.start()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._animate_open(1)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._animate_open(0)
 
     def payload(self):
         return {"kind": "folder", "id": self.folder["id"]}
@@ -146,7 +173,7 @@ class FolderCard(_Draggable):
             p.setBrush(bg)
             p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 16, 16)
         paint_folder(p, QRectF(14, 12, r.width() - 28, r.height() - 72), self.folder["color"],
-                     self.folder.get("emoji", ""), lifted=hovered or self.drop_target)
+                     self.folder.get("emoji", ""), open_t=1.0 if self.drop_target else self._open)
         fm = QFontMetrics(self.font())
         p.setPen(theme.TEXT)
         name = fm.elidedText(self.folder["name"], Qt.ElideRight, int(r.width() - 16))
@@ -347,7 +374,8 @@ class RecentRow(_Draggable):
         paint_thumb(p, thumb, self.board.view.thumbs.get(self.path))
         x = thumb.right() + 10
         w = r.width() - x - CHECK_W - 4
-        paint_check(p, QRectF(r.width() - CHECK_W - 4, 0, CHECK_W, r.height()), self.done, self.underMouse())
+        if paint_check(p, QRectF(r.width() - CHECK_W - 4, 0, CHECK_W, r.height()), self.done, self.underMouse(), self.path):
+            QTimer.singleShot(16, self.update)
         fm = QFontMetrics(self.font())
         p.setPen(theme.TEXT)
         p.drawText(QRectF(x, 8, w, 20), Qt.AlignLeft | Qt.AlignVCenter,
@@ -920,7 +948,9 @@ class LibraryView(QWidget):
             self.recent_panel.refresh()
 
     def toggle_done(self, path):
-        set_done(self.settings, path, not is_done(self.settings, path))
+        done = not is_done(self.settings, path)
+        set_done(self.settings, path, done)
+        anim.check_toggled(path, done)      # the rebuilt row draws the check mark appearing / fading
         self._refresh_timer.start()       # after the click that asked for it has finished
 
     def forget_recent(self, path):

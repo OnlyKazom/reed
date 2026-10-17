@@ -4,7 +4,7 @@ import time
 import os
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QModelIndex, QObject, QPersistentModelIndex, QPropertyAnimation,
-                            QRectF, QSize, Qt, Signal)
+                            QRect, QRectF, QSize, Qt, QVariantAnimation, Signal)
 from PySide6.QtGui import QAction, QColor, QCursor, QIntValidator, QKeySequence, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit,
@@ -63,30 +63,54 @@ def _separator():
 
 
 class Panel(Frame):
-    """Rounded translucent floating panel that fades in and out."""
+    """Rounded translucent floating panel that fades in and out — and, with slide, also glides in
+    from the left (the contents panel)."""
 
-    def __init__(self, parent):
+    def __init__(self, parent, slide: int = 0):
         super().__init__("panel", parent)
+        self.slide = slide                       # how far it travels (px) while it fades in
+        self._home = None                        # where it rests when fully shown
+        self._shown = 1.0
         self._effect = QGraphicsOpacityEffect(self)
         self._effect.setOpacity(1.0)
         self.setGraphicsEffect(self._effect)
-        self._anim = QPropertyAnimation(self._effect, b"opacity", self)
-        self._anim.setDuration(160)
-        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim = QVariantAnimation(self)
+        self._anim.valueChanged.connect(self._step)
         self._anim.finished.connect(self._done)
         self._target = True
         self.hide()
+
+    def setGeometry(self, *args):
+        r = QRect(*args) if len(args) == 4 else QRect(args[0])
+        self._home = r
+        super().setGeometry(self._placed())
+
+    def _placed(self):
+        r = QRect(self._home)
+        if self.slide:
+            r.translate(-round(self.slide * (1 - self._shown)), 0)
+        return r
+
+    def _step(self, v):
+        self._shown = v
+        self._effect.setOpacity(v)
+        if self.slide and self._home is not None:
+            self.move(self._placed().topLeft())
 
     def fade(self, show: bool):
         if show == self._target and (self.isVisible() == show):
             return
         self._target = show
         self._anim.stop()
+        start = self._shown if self.isVisible() else 0.0        # (asked before show() makes it visible)
         if show:
+            self._step(start)
             self.show()
             self.raise_()
-        self._anim.setStartValue(self._effect.opacity() if self.isVisible() else 0.0)
+        self._anim.setStartValue(start)
         self._anim.setEndValue(1.0 if show else 0.0)
+        self._anim.setDuration(200 if show else 140)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic if show else QEasingCurve.InCubic)
         self._anim.start()
 
     def _done(self):
@@ -264,7 +288,7 @@ class ReaderView(QWidget):
         lay.addWidget(_button("help", "Keyboard shortcuts  (F1)", self.helpRequested.emit))
 
         # --- table of contents
-        self.toc_panel = Panel(self)
+        self.toc_panel = Panel(self, slide=56)                    # glides in from the left
         self.toc = ContentsTree()
         self.toc.setHeaderHidden(True)
         self.toc.setColumnCount(2)                                 # title · page number
