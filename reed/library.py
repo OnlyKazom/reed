@@ -805,11 +805,20 @@ class LibraryView(QWidget):
         main.addWidget(self.pages, 1)
 
         self.recent_panel = RecentPanel(self)
+        # the right side: the planner (deadlines / this folder's to-dos) above, recently opened below
+        from reed.planner import Planner, PlannerPanel
+        self.planner = Planner()
+        self.planner_panel = PlannerPanel(self, self.planner)
+        side = QVBoxLayout()
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(14)
+        side.addWidget(self.planner_panel, 1)
+        side.addWidget(self.recent_panel, 1)
         outer = QHBoxLayout(self)
         outer.setContentsMargins(4, 16, 14, 14)
         outer.setSpacing(14)
         outer.addLayout(main, 1)
-        outer.addWidget(self.recent_panel)
+        outer.addLayout(side)
 
         self._make_shortcuts()
         self.store.sync()            # migrate old link-only folders, pick up files added by hand
@@ -883,6 +892,7 @@ class LibraryView(QWidget):
         self.pages.setCurrentWidget(self.board_scroll)
         self._update_header()
         self.recent_panel.refresh()
+        self.planner_panel.set_folder(fid)
         self.setFocus()
 
     def go_home(self):
@@ -893,6 +903,7 @@ class LibraryView(QWidget):
         self._run_search()
         self._update_header()
         self.recent_panel.refresh()
+        self.planner_panel.set_folder(None)
         self.setFocus()
 
     def go_up(self) -> bool:
@@ -910,6 +921,7 @@ class LibraryView(QWidget):
         for b in self.folder_actions:
             b.setVisible(folder is not None)
         self.title.setText(folder["name"] if folder else "Library")
+        self.planner_panel.refresh_soon()                 # (the to-do list shows the folder's name)
         self.title_emoji.setText(folder.get("emoji", "") if folder else "")
         self.title_emoji.setVisible(bool(folder and folder.get("emoji")))
 
@@ -1047,6 +1059,8 @@ class LibraryView(QWidget):
         msg += f"\n\nThis moves {self.store.folder_dir(folder)} to the trash."
         if QMessageBox.question(self, "Delete folder", msg) == QMessageBox.Yes:
             self.store.delete_folder(fid)
+            if self.planner.data["todos"].pop(fid, None) is not None:      # its to-do list goes with it
+                self.planner.save()
             self._report_trash_failures()
 
     def add_files(self):

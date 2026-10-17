@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 TEXT = QColor("#eef0f6")
 TEXT_DIM = QColor("#a3a8b8")
+DANGER = QColor("#ff8a8a")
 BACKDROP = QColor(16, 18, 26)        # alpha is applied from settings
 PANEL_SOLID = "#1e212d"
 HOVER = "rgba(255, 255, 255, 0.08)"
@@ -169,6 +170,17 @@ QLineEdit {{
 }}
 QLineEdit:focus {{ border: 1px solid {accent_rgba(0.7)}; background: rgba(255, 255, 255, 0.09); }}
 QLineEdit#pageField {{ padding: 4px 4px; }}
+QDateEdit {{
+    background: rgba(255, 255, 255, 0.06); border: 1px solid {BORDER}; border-radius: 9px; padding: 5px 8px;
+}}
+QDateEdit:focus {{ border: 1px solid {accent_rgba(0.7)}; }}
+QDateEdit::drop-down {{ width: 0; border: none; }}
+QCalendarWidget QWidget {{ alternate-background-color: {MENU}; }}
+QCalendarWidget QToolButton {{ color: {TEXT.name()}; padding: 4px 8px; }}
+QCalendarWidget QAbstractItemView {{
+    background: {MENU}; selection-background-color: {SECONDARY.name()}; selection-color: #1b140f; outline: none;
+}}
+QCalendarWidget QWidget#qt_calendar_navigationbar {{ background: {MENU}; }}
 
 /* Breadcrumb */
 QPushButton#crumb {{

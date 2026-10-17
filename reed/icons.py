@@ -8,6 +8,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 _PATHS = {
     "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    "plus": '<path d="M12 5v14M5 12h14"/>',
     "back": '<path d="M19 12H5M11 18l-6-6 6-6"/>',
     "zoom-in": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M11 8v6M8 11h6"/>',
     "zoom-out": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M8 11h6"/>',
