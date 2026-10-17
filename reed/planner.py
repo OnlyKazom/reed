@@ -48,6 +48,18 @@ class Planner(QObject):
         except (OSError, ValueError):
             pass
 
+    def reload(self):
+        """Read the file again (a sync changed it)."""
+        self.data = {"deadlines": [], "todos": {}}
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                self.data.update(d)
+        except (OSError, ValueError):
+            pass
+        self.changed.emit()
+
     def save(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         tmp = self.path + ".tmp"

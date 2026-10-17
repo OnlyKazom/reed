@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from reed.syncengine import adopt_ids, mass_deletion, merge
+from reed.syncengine import adopt_ids, mass_deletion, merge, merge_planner
 
 
 def lib(changed, folders, state=None, names=None):
@@ -129,6 +129,38 @@ class MergeTest(unittest.TestCase):
         one = lib(200, IM([("G1", "cardio", [f"b{i}" for i in range(29)])]))
         m, rep = merge(big, copy.deepcopy(big), one)
         self.assertFalse(mass_deletion(rep, big, one, big))
+
+
+class PlannerMergeTest(unittest.TestCase):
+    def plan(self, changed, deadlines=(), todos=None):
+        return {"changed": changed, "deadlines": [dict(id=i, title=t, date=d, done=done, done_at=0) for i, t, d, done in deadlines],
+                "todos": {fid: [dict(id=i, text=t, done=False, done_at=0) for i, t in lst] for fid, lst in (todos or {}).items()}}
+
+    def test_first_time_everything_is_kept(self):
+        a = self.plan(100, [("d1", "Exam", "2026-11-01", False)], {"f1": [("t1", "Revise")]})
+        b = self.plan(200, [("d2", "OSCE", "2026-10-20", False)], {"f1": [("t2", "Read")]})
+        m = merge_planner(None, a, b)
+        self.assertEqual({"d1", "d2"}, {d["id"] for d in m["deadlines"]})
+        self.assertEqual({"t1", "t2"}, {t["id"] for t in m["todos"]["f1"]})
+
+    def test_changes_deletions_and_order(self):
+        base = self.plan(100, [("d1", "Exam", "2026-11-01", False), ("d2", "OSCE", "2026-10-20", False)],
+                         {"f1": [("t1", "Revise"), ("t2", "Read"), ("t3", "Practice")]})
+        a = self.plan(300, [("d1", "Cardio exam", "2026-11-02", False)],                       # renamed d1, deleted d2
+                      {"f1": [("t3", "Practice"), ("t1", "Revise"), ("t2", "Read")]})           # moved t3 to the top
+        b = self.plan(200, [("d1", "Exam", "2026-11-01", True), ("d2", "OSCE", "2026-10-20", False)],   # ticked d1
+                      {"f1": [("t1", "Revise"), ("t3", "Practice")]})                           # deleted t2
+        m = merge_planner(base, a, b)
+        d1 = next(d for d in m["deadlines"] if d["id"] == "d1")
+        self.assertEqual(("Cardio exam", "2026-11-02", True), (d1["title"], d1["date"], d1["done"]))
+        self.assertNotIn("d2", {d["id"] for d in m["deadlines"]})
+        self.assertEqual(["t3", "t1"], [t["id"] for t in m["todos"]["f1"]])
+
+    def test_edit_beats_delete(self):
+        base = self.plan(100, [("d1", "Exam", "2026-11-01", False)])
+        a = self.plan(300, [])
+        b = self.plan(200, [("d1", "Exam", "2026-11-05", False)])
+        self.assertEqual(["d1"], [d["id"] for d in merge_planner(base, a, b)["deadlines"]])
 
 
 if __name__ == "__main__":

@@ -212,7 +212,7 @@ class Helper:
             self._sync(c, device, msg)
 
     def _sync(self, c, device, msg):
-        from reed.syncengine import adopt_ids, mass_deletion, merge
+        from reed.syncengine import adopt_ids, mass_deletion, merge, merge_planner, remap_planner
         base_path = os.path.join(self.dir, f"base-{device}.json")
         app = AppBridge()
         staging = None
@@ -239,6 +239,10 @@ class Helper:
                     return
                 if not answer.get("delete"):
                     merged, report = merge(None, sa, sb)       # keep everything: whatever was deleted comes back
+            # deadlines and to-dos (only when the tablet sends them: an older reed there leaves them alone)
+            if sb.get("planner") is not None:
+                merged["planner"] = merge_planner((base or {}).get("planner"), sa.get("planner"),
+                                                  remap_planner(sb["planner"], idmap))
             # books the computer doesn't have yet come from the tablet
             need = [fp for fp in merged["books"] if fp not in paths]
             c.send({"op": "need", "fps": need})

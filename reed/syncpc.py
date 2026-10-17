@@ -100,7 +100,31 @@ class PcLibrary:
             if st:
                 state[fp] = st
         changed = int(os.path.getmtime(self.store.path) * 1000) if os.path.exists(self.store.path) else 0
-        return {"changed": changed, "folders": folders, "books": books, "state": state}, paths
+        return {"changed": changed, "folders": folders, "books": books, "state": state, "planner": self.planner()}, paths
+
+    # ------------------------------------------------------------------ the planner (deadlines, to-dos)
+
+    @property
+    def planner_path(self):
+        return os.path.join(os.path.dirname(self.store.path), "planner.json")
+
+    def planner(self):
+        p = {"deadlines": [], "todos": {}}
+        try:
+            with open(self.planner_path, encoding="utf-8") as f:
+                p.update(json.load(f))
+            p["changed"] = int(os.path.getmtime(self.planner_path) * 1000)
+        except (OSError, ValueError):
+            p["changed"] = 0
+        return p
+
+    def write_planner(self, p):
+        data = {"deadlines": p.get("deadlines", []), "todos": p.get("todos", {})}
+        os.makedirs(os.path.dirname(self.planner_path), exist_ok=True)
+        tmp = self.planner_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, self.planner_path)
 
     def _state(self, path):
         key = f"docs/{doc_key(path)}"
@@ -182,6 +206,8 @@ class PcLibrary:
 
         self._carry(moved, trashed)
         self._write_state(merged, where)
+        if "planner" in merged:
+            self.write_planner(merged["planner"])
         self.settings.sync()
         return {"moved": moved, "trashed": trashed, "where": where}
 

@@ -254,6 +254,7 @@ class MainWindow(QMainWindow):
         """A sync changed the library on disk: show it."""
         self.settings.sync()
         self.library.store.reload()
+        self.library.planner.reload()
         path = self.reader.path
         if path and self.stack.currentWidget() is self.reader:
             if path in trashed:

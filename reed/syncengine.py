@@ -298,6 +298,60 @@ def _match_children(a_list, b_list, child_key, idmap):
             _match_children(m.get(child_key, []), b_list[i].get(child_key, []), None, idmap)
 
 
+# ---------------------------------------------------------------------- the planner (deadlines, to-dos)
+
+def _planner_records(p):
+    recs = {}
+    for d in (p or {}).get("deadlines", []):
+        recs[("D", d["id"])] = {"title": d.get("title", ""), "date": d.get("date", ""),
+                                "done": (bool(d.get("done")), d.get("done_at", 0) or 0)}
+    for fid, lst in (p or {}).get("todos", {}).items():
+        for k, t in enumerate(lst):
+            recs[("T", t["id"])] = {"text": t.get("text", ""), "done": (bool(t.get("done")), t.get("done_at", 0) or 0),
+                                    "place": (fid, k)}
+    return recs
+
+
+def merge_planner(base, a, b):
+    """Deadlines and to-dos, merged like the library: one-sided changes are taken, both-sided ones go to the
+    side whose planner changed more recently, deletions carry over unless the other side edited the item,
+    and the first time (no base) nothing is deleted. To-dos keep their order within each folder."""
+    first = not base
+    a_newer = (a or {}).get("changed", 0) >= (b or {}).get("changed", 0)
+    R0, RA, RB = _planner_records(base), _planner_records(a), _planner_records(b)
+    out_d, out_t = [], {}
+    for key in sorted(set(R0) | set(RA) | set(RB), key=lambda k: (k[0], k[1])):
+        r0, ra, rb = R0.get(key), RA.get(key), RB.get(key)
+        if first or r0 is None:
+            alive = ra is not None or rb is not None
+        elif ra is not None and rb is not None:
+            alive = True
+        elif ra is None and rb is None:
+            alive = False
+        else:
+            alive = _core(rb if ra is None else ra) != _core(r0)
+        if not alive:
+            continue
+        ra = ra if ra is not None else (r0 if r0 is not None else rb)
+        rb = rb if rb is not None else (r0 if r0 is not None else ra)
+        rec = {f: _pick(r0.get(f) if r0 else None, ra.get(f), rb.get(f), a_newer) for f in ra}
+        done, done_at = rec["done"]
+        if key[0] == "D":
+            out_d.append({"id": key[1], "title": rec["title"], "date": rec["date"], "done": done, "done_at": done_at})
+        else:
+            fid, k = rec["place"]
+            out_t.setdefault(fid, []).append((k, key[1], {"id": key[1], "text": rec["text"], "done": done, "done_at": done_at}))
+    return {"changed": max((a or {}).get("changed", 0), (b or {}).get("changed", 0)), "deadlines": out_d,
+            "todos": {fid: [t for _, _, t in sorted(lst, key=lambda x: (x[0], x[1]))] for fid, lst in out_t.items()}}
+
+
+def remap_planner(p, idmap):
+    """First sync: the tablet's to-do lists follow its folders to the computer's ids."""
+    if not p or not idmap:
+        return p
+    return dict(p, todos={idmap.get(fid, fid): lst for fid, lst in p.get("todos", {}).items()})
+
+
 def mass_deletion(report, a, b, base):
     """Something looks wrong (a library that failed to load looks like everything was deleted):
     a side would lose a lot of its books at once."""

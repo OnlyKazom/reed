@@ -165,6 +165,29 @@ class HelperTest(unittest.TestCase):
         self.assertNotIn("L2.pdf", names(self.pc))
         self.assertFalse(os.path.exists(os.path.join(self.pc.store.root, "Internal medicine", "L2.pdf")))
 
+        # deadlines and to-dos sync both ways (the stand-in tablet keeps them next to its library, like reed does)
+        import json as _j
+        def write_plan(lib, plan):
+            with open(lib.planner_path, "w") as f:
+                _j.dump(plan, f)
+        fid = self.pc.store.folders[0]["id"]
+        write_plan(self.pc, {"deadlines": [{"id": "d1", "title": "Cardiology exam", "date": "2026-11-01"}], "todos": {}})
+        write_plan(self.tab, {"deadlines": [{"id": "d2", "title": "OSCE", "date": "2026-10-20"}],
+                              "todos": {fid: [{"id": "t1", "text": "Revise ECG"}]}})
+        self.assertEqual("bye", self.tablet.sync()["op"])
+        for lib in (self.pc, self.tab):
+            p = lib.planner()
+            self.assertEqual({"Cardiology exam", "OSCE"}, {d["title"] for d in p["deadlines"]})
+            self.assertEqual(["Revise ECG"], [t["text"] for t in p["todos"][fid]])
+        # ticked on the tablet, deleted on the computer
+        p = self.tab.planner(); p["deadlines"] = [dict(d, done=True, done_at=5) if d["id"] == "d2" else d for d in p["deadlines"]]
+        write_plan(self.tab, p)
+        p = self.pc.planner(); p["deadlines"] = [d for d in p["deadlines"] if d["id"] != "d1"]
+        write_plan(self.pc, p)
+        self.assertEqual("bye", self.tablet.sync()["op"])
+        for lib in (self.pc, self.tab):
+            self.assertEqual([("OSCE", True)], [(d["title"], d["done"]) for d in lib.planner()["deadlines"]])
+
         # a wrong token is turned away
         self.tablet.token = "00" * 32
         self.assertEqual("error", self.tablet.sync()["op"])
