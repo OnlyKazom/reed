@@ -15,7 +15,9 @@ from reed.thumbs import paint_thumb
 
 MIME = "application/x-reed-item"
 ROW_H = 46
-MIN_COL_W = 300
+MIN_COL_W = 300       # a column sharing the space never gets narrower than this
+MIN_RESIZE_W = 220    # …and one you resize yourself can go down to this
+MAX_COL_W = 1400
 HEADER_H = 32
 
 
@@ -406,11 +408,63 @@ class GroupWidget(QWidget):
         frames.paint(self, "group")
 
 
+class ColumnGrip(QWidget):
+    """The strip along a column's right edge: drag to resize the column, double-click to reset it."""
+
+    def __init__(self, column, board):
+        super().__init__(column)
+        self.column, self.board = column, board
+        self._start = None
+        self.setCursor(Qt.SizeHorCursor)
+        self.setAttribute(Qt.WA_Hover)
+        self.setToolTip("Drag to resize this column · double-click to make it fit again")
+
+    def place(self):
+        c = self.column
+        self.setGeometry(c.width() - 9, 16, 9, max(c.height() - 32, 10))
+        self.raise_()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._start = (event.globalPosition().x(), self.column.width())
+
+    def mouseMoveEvent(self, event):
+        if self._start is not None:
+            self.board.resize_column(self.column, round(self._start[1] + event.globalPosition().x() - self._start[0]))
+
+    def mouseReleaseEvent(self, event):
+        if self._start is not None:
+            self._start = None
+            self.board.resize_column(self.column, self.column.width(), done=True)
+            self.update()
+
+    def mouseDoubleClickEvent(self, event):
+        self._start = None
+        self.board.reset_column(self.column)
+
+    def event(self, event):
+        if event.type() in (QEvent.HoverEnter, QEvent.HoverLeave):
+            self.update()
+        return super().event(event)
+
+    def paintEvent(self, event):
+        if not (self.underMouse() or self._start is not None):
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme.secondary(0.9 if self._start is not None else 0.6))
+        h = min(56.0, self.height())
+        p.drawRoundedRect(QRectF(self.width() / 2 - 2, (self.height() - h) / 2, 4, h), 2, 2)
+
+
 class ColumnWidget(QFrame):
     def __init__(self, board, ci, column, color, show_header, width):
         super().__init__()
         self.ci = ci
+        self.col_id = column.get("id")
         self.setFixedWidth(width)
+        self.grip = ColumnGrip(self, board)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(2)
@@ -429,6 +483,10 @@ class ColumnWidget(QFrame):
         add.clicked.connect(lambda: board.new_group(ci))
         lay.addWidget(add, 0, Qt.AlignLeft)
         lay.addStretch(1)      # the column runs full height; the empty part is still a drop zone
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.grip.place()
 
     def paintEvent(self, event):
         frames.paint(self, "column")
@@ -482,9 +540,10 @@ class Board(QWidget):
             return
         cols = folder["columns"]
         multi = len(cols) > 1
-        width = self._column_width(len(cols))
+        widths = self._column_widths(cols)
         for ci, col in enumerate(cols):
-            w = ColumnWidget(self, ci, col, folder["color"], multi or bool(col["title"]), width)
+            w = ColumnWidget(self, ci, col, folder["color"], multi or bool(col["title"]), widths[ci])
+            w.col_id = col["id"]
             self.columns.append(w)
             self._layout.addWidget(w)
         self._layout.addStretch(1)
@@ -534,17 +593,49 @@ class Board(QWidget):
             cover.deleteLater()
         cover.run(new, focus, done)
 
-    def _column_width(self, n):
-        """Share the visible width between the columns; scroll sideways only when they get too narrow."""
+    # ------------------------------------------------------------------ column widths
+
+    def _custom_width(self, col_id):
+        """A width you gave this column by dragging its edge (remembered on this computer), or None."""
+        s = getattr(self, "settings", None)
+        w = s.value(f"column_width/{col_id}") if s is not None and col_id else None
+        return int(w) if w else None
+
+    def _column_widths(self, cols):
+        """Columns you resized keep their width; the others share what's left of the visible width
+        (scrolling sideways only when they'd get too narrow)."""
+        n = len(cols)
         m = self._layout.contentsMargins()
         avail = self.scroll.viewport().width() - m.left() - m.right() - self._layout.spacing() * (n - 1)
-        return max(MIN_COL_W, avail // max(n, 1))
+        custom = [self._custom_width(c["id"]) for c in cols]
+        autos = custom.count(None)
+        share = max(MIN_COL_W, (avail - sum(w for w in custom if w)) // autos) if autos else 0
+        return [w if w else share for w in custom]
+
+    def relayout_columns(self):
+        folder = self.store.folder(self.fid) if self.fid else None
+        if folder is None or len(folder["columns"]) != len(self.columns):
+            return
+        for col, w in zip(self.columns, self._column_widths(folder["columns"])):
+            col.setFixedWidth(w)
+
+    def resize_column(self, col, width, done=False):
+        """Dragging a column's right edge."""
+        width = max(MIN_RESIZE_W, min(MAX_COL_W, width))
+        col.setFixedWidth(width)
+        if done and getattr(self, "settings", None) is not None:
+            self.settings.setValue(f"column_width/{col.col_id}", width)
+            self.relayout_columns()                       # the others share what's left
+
+    def reset_column(self, col):
+        """Double-click on the edge: back to sharing the space with the others."""
+        if getattr(self, "settings", None) is not None:
+            self.settings.remove(f"column_width/{col.col_id}")
+        self.relayout_columns()
 
     def eventFilter(self, obj, event):
         if obj is self.scroll.viewport() and event.type() == QEvent.Resize and self.columns:
-            width = self._column_width(len(self.columns))
-            for col in self.columns:
-                col.setFixedWidth(width)
+            self.relayout_columns()
         return super().eventFilter(obj, event)
 
     def _thumb_ready(self, path):

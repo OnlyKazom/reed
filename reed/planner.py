@@ -271,7 +271,6 @@ class PlannerPanel(QFrame):
         self.fid = None
         self.showing_done = False
         self._pending = {}
-        self.setFixedWidth(300)
 
         self.title = QLabel("Deadlines", objectName="panelTitle")
         self.subtitle = QLabel("", objectName="dim")

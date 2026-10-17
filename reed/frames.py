@@ -6,7 +6,7 @@ paint their fill and border as one anti-aliased shape instead. Colours come from
 """
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QMenu, QToolButton
+from PySide6.QtWidgets import QFrame, QMenu, QSplitter, QSplitterHandle, QToolButton
 
 from reed import theme
 
@@ -67,6 +67,50 @@ class FrameButton(QToolButton):
         state = "checked" if self.isChecked() or self.isDown() else ("hover" if self.underMouse() else "")
         paint(self, "button", state)
         super().paintEvent(event)
+
+
+class Splitter(QSplitter):
+    """A splitter whose handle is just the gap between two panels: it shows a slim pill in the frame
+    colour while you point at it or drag it."""
+
+    def __init__(self, orientation, parent=None):
+        super().__init__(orientation, parent)
+        self.setHandleWidth(14)
+        self.setChildrenCollapsible(False)
+
+    def createHandle(self):
+        return _SplitterHandle(self.orientation(), self)
+
+
+class _SplitterHandle(QSplitterHandle):
+    def __init__(self, orientation, parent):
+        super().__init__(orientation, parent)
+        self.setAttribute(Qt.WA_Hover)
+        self._down = False
+
+    def mousePressEvent(self, event):
+        self._down = True
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._down = False
+        super().mouseReleaseEvent(event)
+        self.update()
+
+    def paintEvent(self, event):
+        if not (self.underMouse() or self._down):
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme.secondary(0.9 if self._down else 0.6))
+        r = QRectF(self.rect())
+        if self.orientation() == Qt.Horizontal:
+            h = min(56.0, r.height())
+            p.drawRoundedRect(QRectF(r.center().x() - 2, r.center().y() - h / 2, 4, h), 2, 2)
+        else:
+            w = min(56.0, r.width())
+            p.drawRoundedRect(QRectF(r.center().x() - w / 2, r.center().y() - 2, w, 4), 2, 2)
 
 
 class Menu(QMenu):

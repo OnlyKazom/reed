@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QColorDialog, QFileDialog, QFrame, 
                                QWidgetAction)
 
 from reed import anim, frames, icons, theme
-from reed.frames import Menu
+from reed.frames import Menu, Splitter
 from reed.board import CHECK_W, Board, _Draggable, drag_pixmap, make_mime, paint_check, read_mime
 from reed.formats import dialog_filter, display_name, is_supported
 from reed.folderstyle import FolderDialog, emoji_font, paint_folder
@@ -392,7 +392,6 @@ class RecentPanel(DragHost, QFrame):
     def __init__(self, view):
         super().__init__()
         self.view = view
-        self.setFixedWidth(300)
         view.thumbs.ready.connect(self._thumb_ready)
 
         title = QLabel("Recently opened", objectName="panelTitle")
@@ -780,6 +779,7 @@ class LibraryView(QWidget):
         self.home_scroll.viewport().setAutoFillBackground(False)
         self.board_scroll = QScrollArea()
         self.board = Board(self.store, lambda p: is_done(self.settings, p), self.board_scroll, self.thumbs)
+        self.board.settings = settings                    # remembers the widths you give columns
         self.board.openRequested.connect(self.openRequested)
         self.board.renameRequested.connect(self.rename_file)
         self.board.doneToggled.connect(self.toggle_done)
@@ -798,7 +798,8 @@ class LibraryView(QWidget):
         self.pages.addWidget(self.board_scroll)
         self.pages.addWidget(self.results_scroll)
 
-        main = QVBoxLayout()
+        main_box = QWidget()
+        main = QVBoxLayout(main_box)
         main.setContentsMargins(0, 0, 0, 0)
         main.setSpacing(14)
         main.addLayout(header)
@@ -809,16 +810,28 @@ class LibraryView(QWidget):
         from reed.planner import Planner, PlannerPanel
         self.planner = Planner()
         self.planner_panel = PlannerPanel(self, self.planner)
-        side = QVBoxLayout()
-        side.setContentsMargins(0, 0, 0, 0)
-        side.setSpacing(14)
-        side.addWidget(self.planner_panel, 1)
-        side.addWidget(self.recent_panel, 1)
+        # both gaps can be dragged: how wide the right side is, and where the two panels meet
+        self.side_split = Splitter(Qt.Vertical)
+        self.side_split.addWidget(self.planner_panel)
+        self.side_split.addWidget(self.recent_panel)
+        self.main_split = Splitter(Qt.Horizontal)
+        self.main_split.addWidget(main_box)
+        self.main_split.addWidget(self.side_split)
+        self.main_split.setStretchFactor(0, 1)
+        self.main_split.setStretchFactor(1, 0)
+        main_box.setMinimumWidth(420)
+        for panel in (self.planner_panel, self.recent_panel):      # (a splitter takes its limits from what's in it)
+            panel.setMinimumSize(240, 150)
+            panel.setMaximumWidth(620)
+        if not self.main_split.restoreState(settings.value("split_main", b"")):
+            self.main_split.setSizes([1000, 300])
+        if not self.side_split.restoreState(settings.value("split_side", b"")):
+            self.side_split.setSizes([1, 1])
+        self.main_split.splitterMoved.connect(lambda *_: settings.setValue("split_main", self.main_split.saveState()))
+        self.side_split.splitterMoved.connect(lambda *_: settings.setValue("split_side", self.side_split.saveState()))
         outer = QHBoxLayout(self)
         outer.setContentsMargins(4, 16, 14, 14)
-        outer.setSpacing(14)
-        outer.addLayout(main, 1)
-        outer.addLayout(side)
+        outer.addWidget(self.main_split)
 
         self._make_shortcuts()
         self.store.sync()            # migrate old link-only folders, pick up files added by hand
