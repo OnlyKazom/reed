@@ -52,6 +52,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -264,7 +267,11 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         }
 
 
-        AnimatedVisibility(tocOpen, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.padding(start = 14.dp, top = 74.dp, bottom = 14.dp)) {
+        // the contents glide in from the left
+        AnimatedVisibility(tocOpen,
+            enter = fadeIn(tween(200)) + slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 5 },
+            exit = fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { -it / 6 },
+            modifier = Modifier.padding(start = 14.dp, top = 74.dp, bottom = 14.dp)) {
             Contents(info?.toc.orEmpty(), page, Modifier.onGloballyPositioned { popups["toc-panel"] = it.boundsInRoot() },
                 width = tocWidth.dp, onWidth = { w, done ->
                     tocWidth = w.value.coerceIn(240f, maxOf(260f, screenW * 0.8f))

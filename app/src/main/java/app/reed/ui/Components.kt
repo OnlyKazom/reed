@@ -59,6 +59,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -96,29 +110,73 @@ fun ReedMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composab
     DropdownMenu(expanded, onDismissRequest, shape = RoundedCornerShape(12.dp), containerColor = Reed.menu,
         border = BorderStroke(2.dp, Reed.secondary(0.85f)), content = content)
 
-/** The folder artwork: tinted folder with a sheet of paper peeking out and the folder's emoji. */
+/**
+ * The folder artwork, like desktop reed: a see-through folder — a lightly tinted back with a faint edge
+ * and a glass front with a crisp edge in the folder's colour (nothing but the tint shows through it).
+ * [open] (0..1, may overshoot a little) opens it: a sheet of paper slides up and the front tips forward.
+ */
 @Composable
-fun FolderArt(color: Color, emoji: String, modifier: Modifier = Modifier, lifted: Boolean = false) {
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = minOf(size.width, size.height * 1.3f); val h = w * 0.78f
-            val x = (size.width - w) / 2; val y = (size.height - h) / 2 + if (lifted) -3.dp.toPx() else 0f
-            val r = CornerRadius(w * 0.08f)
-            drawRoundRect(Color.Black.copy(alpha = 0.18f), Offset(x - 2, y + h * 0.22f + 6), Size(w + 4, h * 0.8f), r)
-            val back = Color(color.red * 0.6f, color.green * 0.6f, color.blue * 0.6f)
-            drawRoundRect(back, Offset(x, y), Size(w * 0.42f, h * 0.3f), r)
-            drawRoundRect(back, Offset(x, y + h * 0.1f), Size(w, h * 0.9f), r)
-            drawRoundRect(Color(0xEBF0F2F8), Offset(x + w * 0.08f, y + h * 0.17f), Size(w * 0.84f, h * 0.5f), CornerRadius(w * 0.05f))
-            drawRoundRect(
-                Brush.verticalGradient(listOf(lerp(color, Color.White, 0.08f), lerp(color, Color.Black, 0.18f)), y + h * 0.3f, y + h),
-                Offset(x, y + h * 0.3f), Size(w, h * 0.7f), r,
-            )
+fun FolderArt(color: Color, emoji: String, modifier: Modifier = Modifier, lifted: Boolean = false, open: Float = if (lifted) 1f else 0f) {
+    val measurer = rememberTextMeasurer()
+    Canvas(modifier) {
+        val t = open
+        val w = minOf(size.width, size.height * 1.3f); val h = w * 0.76f
+        val x = (size.width - w) / 2; val y = (size.height - h) / 2 - 2.dp.toPx() * t
+        val r = CornerRadius(w * 0.10f)
+        fun tint(alpha: Float, light: Float = 0f) = lerp(color, Color.White, light).copy(alpha = alpha.coerceIn(0f, 1f))
+        val tab = Path().apply { addRoundRect(RoundRect(Rect(x, y, x + w * 0.40f, y + h * 0.28f), r)) }
+        val body = Path().apply { addRoundRect(RoundRect(Rect(x, y + h * 0.1f, x + w, y + h), r)) }
+        val back = Path.combine(PathOperation.Union, tab, body)
+        val drop = h * 0.07f * t
+        val frontRect = Rect(x, y + h * 0.3f + drop, x + w, y + h)
+        val front = Path().apply { addRoundRect(RoundRect(frontRect, r)) }
+        clipPath(front, ClipOp.Difference) {           // the back and the sheet only where the glass doesn't cover them
+            drawPath(back, lerp(color, Color.Black, 0.1f).copy(alpha = 0.22f))
+            drawPath(back, tint(0.5f, 0.2f), style = Stroke(maxOf(1.2f, w * 0.011f)))
+            if (t > 0.01f) drawRoundRect(Color(0xFFF5F6FA).copy(alpha = (0.92f * minOf(1f, t * 1.5f))),
+                Offset(x + w * 0.12f, y + h * 0.32f - h * 0.24f * t), Size(w * 0.76f, h * 0.42f), CornerRadius(w * 0.05f))
         }
+        drawPath(front, Brush.verticalGradient(listOf(tint(0.40f + 0.06f * t, 0.08f), tint(0.24f + 0.04f * t)), frontRect.top, frontRect.bottom))
+        drawPath(front, tint(0.95f, 0.25f), style = Stroke(maxOf(1.4f, w * 0.013f)))
         if (emoji.isNotEmpty()) {
-            Text(emoji, fontSize = 30.sp, modifier = Modifier.padding(top = 14.dp))
+            val layout = measurer.measure(emoji, TextStyle(fontSize = (frontRect.height * 0.46f / density / fontScale).sp))
+            drawText(layout, topLeft = Offset(frontRect.center.x - layout.size.width / 2f, frontRect.center.y - layout.size.height / 2f))
         }
     }
 }
+
+/**
+ * A check mark that draws itself in: [progress] goes 0 → 1 when a file is marked done (a soft disc pops,
+ * a ring bursts outward, the tick is drawn), and 1 → 0 when the mark is removed (it shrinks and fades).
+ */
+@Composable
+fun CheckMark(progress: Float, appearing: Boolean, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(34.dp)) {
+        val c = center
+        val u = size.minDimension / 34f
+        val tick = Path().apply { moveTo(c.x - 5.5f * u, c.y + 0.5f * u); lineTo(c.x - 1.5f * u, c.y + 4.5f * u); lineTo(c.x + 6f * u, c.y - 4.5f * u) }
+        val stroke = Stroke(2.4f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        if (appearing && progress < 1f) {
+            val t = progress
+            val ring = 1 - (1 - t) * (1 - t) * (1 - t)
+            drawCircle(Reed.secondary(0.6f * (1 - ring)), (6 + 11 * ring) * u, c, style = Stroke((0.5f + 2f * (1 - ring)) * u))
+            val pop = backOut(minOf(1f, t / 0.5f))
+            drawCircle(Reed.secondary(0.24f * (1 - maxOf(0f, (t - 0.55f) / 0.45f))), 10 * pop * u, c)
+            val drawn = PathMeasure().apply { setPath(tick, false) }
+            val part = Path()
+            val f = ((t - 0.06f) / 0.5f).coerceIn(0f, 1f).let { 1 - (1 - it) * (1 - it) * (1 - it) }
+            drawn.getSegment(0f, drawn.length * f, part, true)
+            val scale = 1 + 0.22f * (1 - minOf(1f, t / 0.7f))
+            withTransform({ scale(scale, scale, c) }) { drawPath(part, Reed.accent, style = stroke) }
+        } else {
+            val k = if (appearing) 1f else progress
+            withTransform({ scale(0.65f + 0.35f * k, 0.65f + 0.35f * k, c) }) { drawPath(tick, Reed.accent.copy(alpha = k), style = stroke) }
+        }
+    }
+}
+
+/** Overshoots a little and settles. */
+fun backOut(t: Float, s: Float = 1.9f): Float { val u = t.coerceIn(0f, 1f) - 1; return 1 + u * u * ((s + 1) * u + s) }
 
 private fun lerp(a: Color, b: Color, t: Float) = Color(a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t)
 

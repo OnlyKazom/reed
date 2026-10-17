@@ -60,6 +60,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.runtime.key
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -585,13 +597,18 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
         items(store.folders, key = { it.id }) { f ->
             val target = drag.highlight == f.id
             var menu by remember { mutableStateOf(false) }
+            val press = remember { MutableInteractionSource() }
+            val pressed by press.collectIsPressedAsState()
+            // the folder opens while you press it (a sheet pops up with a little bounce)
+            val open by animateFloatAsState(if (pressed || target) 1f else 0f,
+                spring(dampingRatio = 0.42f, stiffness = 380f), label = "open")
             Box(Modifier.height(206.dp).clip(RoundedCornerShape(18.dp))
                 .background(if (target) Reed.accent.copy(alpha = 0.3f) else Color.Transparent)
                 .trackBounds(cardRects, f.id)
                 .dragSource(drag) { DragItem.Folder(f.id, f.name) }
-                .clickable { onOpenFolder(f.id) }) {
+                .clickable(press, LocalIndication.current) { onOpenFolder(f.id) }) {
                 Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    FolderArt(hexColor(f.color), f.emoji, Modifier.fillMaxWidth().height(130.dp), lifted = target)
+                    FolderArt(hexColor(f.color), f.emoji, Modifier.fillMaxWidth().height(130.dp), open = open)
                     Gap(8.dp)
                     Text(f.name, style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 26.dp))
                     val n = store.files(f).size
@@ -742,23 +759,29 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
         onDispose { }
     }
 
+    val knownColumns = remember(folder.id) { folder.columns.map { it.id }.toMutableSet() }
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { geo.viewport = it.boundsInRoot() }) {
         val n = folder.columns.size
         val colWidth = if (n == 1) maxWidth else maxOf(300.dp, (maxWidth - 12.dp * (n - 1)) / n)
         Row(Modifier.fillMaxSize().horizontalScroll(hs), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            folder.columns.forEachIndexed { ci, col ->
+            folder.columns.forEachIndexed { ci, col -> key(col.id) {
                 val list = rememberLazyListState()
                 geo.lists[ci] = list
-                Column(Modifier.width(colWidth).fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(Reed.card)
+                // a column that wasn't there a moment ago fades and glides in (moving pixels only: smooth)
+                val appear = remember { Animatable(if (col.id in knownColumns) 1f else 0f) }
+                LaunchedEffect(Unit) { knownColumns += col.id; appear.animateTo(1f, tween(340, easing = FastOutSlowInEasing)) }
+                Column(Modifier.width(colWidth).fillMaxHeight()
+                    .graphicsLayer { alpha = appear.value; translationX = (1 - appear.value) * 40.dp.toPx() }
+                    .clip(RoundedCornerShape(16.dp)).background(Reed.card)
                     .border(2.dp, Reed.frame, RoundedCornerShape(16.dp)).trackBounds(geo.columns, ci).padding(8.dp)) {
                     if (multi || col.title.isNotEmpty()) ColumnHeader(store, folder, ci, col, drag, onDialog)
                     LazyColumn(Modifier.weight(1f), state = list) {
                         col.groups.forEachIndexed { gi, g ->
                             val headed = g.title.isNotEmpty() || g.items.isEmpty()
                             item(key = "g-${g.id}") {
-                                Column(Modifier.trackBounds(geo.groups, ci to gi)
+                                Column(Modifier.animateItem(fadeInSpec = tween(280), fadeOutSpec = tween(160)).trackBounds(geo.groups, ci to gi)
                                     .then(if (headed) Modifier.groupCard(top = true, bottom = g.items.isEmpty()) else Modifier)) {
-                                    if (g.title.isNotEmpty()) GroupHeader(store, folder, ci, gi, g, color, drag, onDialog)
+                                    if (g.title.isNotEmpty()) GroupHeader(data, store, folder, ci, gi, g, color, drag, onDialog)
                                     if (g.items.isEmpty()) Hint(if (col.groups.size == 1) "Long-press a file and drop it here" else "Empty group — drop files here")
                                 }
                             }
@@ -767,17 +790,18 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
                                 val key = Triple(ci, gi, k)
                                 DisposableEffect(key, path) { onDispose { geo.rows.remove(key) } }
                                 FileRow(data, folder, ci, gi, k, path, drag, onOpen, onDialog,
-                                    Modifier.groupCard(top = k == 0 && !headed, bottom = k == g.items.size - 1).trackBounds(geo.rows, key))
+                                    Modifier.animateItem(fadeInSpec = tween(280), fadeOutSpec = tween(160))
+                                        .groupCard(top = k == 0 && !headed, bottom = k == g.items.size - 1).trackBounds(geo.rows, key))
                             }
-                            item(key = "gap-${g.id}") { Gap(6.dp) }
+                            item(key = "gap-${g.id}") { Box(Modifier.animateItem()) { Gap(6.dp) } }
                         }
                         item(key = "add-$ci") {
-                            Text("+  New group", style = Reed.small, modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                            Text("+  New group", style = Reed.small, modifier = Modifier.animateItem().clip(RoundedCornerShape(8.dp))
                                 .clickable { onDialog(LibDialog.NewGroup(ci)) }.padding(horizontal = 10.dp, vertical = 10.dp))
                         }
                     }
                 }
-            }
+            } }
         }
     }
 }
@@ -810,12 +834,16 @@ private fun ColumnHeader(store: LibraryStore, folder: LibraryStore.Folder, ci: I
 }
 
 @Composable
-private fun GroupHeader(store: LibraryStore, folder: LibraryStore.Folder, ci: Int, gi: Int, g: LibraryStore.Group, color: Color, drag: DragController, onDialog: (LibDialog) -> Unit) {
+private fun GroupHeader(data: AppData, store: LibraryStore, folder: LibraryStore.Folder, ci: Int, gi: Int, g: LibraryStore.Group, color: Color, drag: DragController, onDialog: (LibDialog) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(42.dp).dragSource(drag) { DragItem.Group(ci, gi, g.title) }
         .clickable { onDialog(LibDialog.RenameGroup(ci, gi, g.title)) }.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(g.title, style = Reed.body.copy(fontWeight = FontWeight.Bold, color = mix(Reed.secondary, Color.White, 0.12f)), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text("${g.items.size}", style = Reed.small)
+        val done = g.items.count { data.isDone(it) }
+        Text(g.title, style = Reed.body.copy(fontWeight = FontWeight.Bold, color = mix(Reed.secondary, Color.White, 0.12f)), maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        GroupProgress(done, g.items.size)
+        Spacer(Modifier.weight(1f))
+        Text(if (done > 0) "$done/${g.items.size}" else "${g.items.size}", style = Reed.small)
         Box {
             IconBtn("more", "Group options", { menu = true }, size = 34.dp, tint = Reed.dim)
             ReedMenu(menu, { menu = false }) {
@@ -848,7 +876,7 @@ private fun FileRow(
         Spacer(Modifier.width(12.dp))
         Text(Formats.displayName(path), style = Reed.body.copy(color = if (missing) Reed.dim else Reed.text,
             textDecoration = if (missing) TextDecoration.LineThrough else null), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (done) DoneMark { data.setDone(path, false) }
+        DoneMark(done) { data.setDone(path, false) }
         Box {
             IconBtn("more", "File options", { menu = true }, size = 34.dp, tint = Reed.dim)
             ReedMenu(menu, { menu = false }) {
@@ -935,7 +963,7 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
                         Text(Formats.displayName(p), style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(where[p]?.joinToString(" · ") ?: "not in a folder", style = Reed.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (done) DoneMark { data.setDone(p, false) }
+                    DoneMark(done) { data.setDone(p, false) }
                     Box {
                         IconBtn("more", "Options", { menu = true }, size = 34.dp, tint = Reed.dim)
                         ReedMenu(menu, { menu = false }) {
@@ -991,9 +1019,27 @@ private fun HelpDialog(onClose: () -> Unit) {
 }
 
 /** The check mark on a file marked done; tapping it takes the mark off. */
+/** Next to a group's name: how much of it is marked done. Slides in with the first finished file, fills smoothly. */
 @Composable
-private fun DoneMark(onClear: () -> Unit) {
-    Box(Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onClear), contentAlignment = Alignment.Center) {
-        Icon(ReedIcons.get("check"), "Done — tap to remove the check mark", Modifier.size(20.dp), tint = Reed.accent)
+private fun GroupProgress(done: Int, total: Int) {
+    val shown by animateFloatAsState(if (done > 0) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 420f), label = "bar")
+    val fill by animateFloatAsState(if (total == 0) 0f else done / total.toFloat(), tween(700), label = "fill")
+    if (shown <= 0.01f) return
+    Box(Modifier.padding(start = 12.dp).width(58.dp * shown.coerceAtLeast(0f)).height(6.dp).clip(RoundedCornerShape(3.dp))
+        .background(Reed.secondary(0.22f * shown.coerceIn(0f, 1f)))) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(fill.coerceIn(0f, 1f)).clip(RoundedCornerShape(3.dp))
+            .background(if (fill >= 0.999f) mix(Reed.secondary, Color.White, 0.12f) else Reed.secondary))
+    }
+}
+
+@Composable
+private fun DoneMark(done: Boolean, onClear: () -> Unit) {
+    // drawn in when a file is marked done, fading out when the mark is removed (not when the row first shows)
+    val tick = remember { Animatable(if (done) 1f else 0f) }
+    LaunchedEffect(done) { tick.animateTo(if (done) 1f else 0f, tween(if (done) 620 else 260, easing = LinearEasing)) }
+    if (!done && tick.value == 0f) return
+    Box(Modifier.size(34.dp).clip(CircleShape).clickable(enabled = done, onClick = onClear)
+        .semantics { contentDescription = "Done — tap to remove the check mark" }, contentAlignment = Alignment.Center) {
+        CheckMark(tick.value, appearing = done)
     }
 }
