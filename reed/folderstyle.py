@@ -18,82 +18,57 @@ def emoji_font(px: float) -> QFont:
 
 
 def paint_folder(p: QPainter, r: QRectF, color: str, emoji: str = "", lifted: bool = False, open_t: float = None):
-    """Draw a see-through glass folder filling r (keeps its own aspect ratio, centred): the panels are
-    tinted glass with edges in the folder's colour. open_t (0..1, may overshoot a little) opens it:
-    the front tips forward, the papers inside rise, the edges glow."""
+    """Draw a see-through folder filling r (keeps its own aspect ratio, centred): a lightly tinted back
+    with a faint edge, and a glass front with a crisp edge in the folder's colour. Nothing shows through
+    the glass but the tint, so it stays clean. open_t (0..1, may overshoot a little) opens it on hover:
+    a sheet of paper slides up out of it and the front tips forward a touch."""
     t = (1.0 if lifted else 0.0) if open_t is None else open_t
     base = QColor(color)
     w = min(r.width(), r.height() * 1.3)
-    h = w * 0.78
+    h = w * 0.76
     x = r.center().x() - w / 2
     y = r.center().y() - h / 2 - 2 * t
-    radius = w * 0.08
-    edge = QColor(base).lighter(125)
-    pen_w = max(1.6, w * 0.018)
+    radius = w * 0.10
 
-    def glass(alpha):
-        c = QColor(base)
-        c.setAlphaF(min(1.0, alpha))
+    def tint(alpha, light=100):
+        c = QColor(base).lighter(light)
+        c.setAlphaF(max(0.0, min(1.0, alpha)))
         return c
+
+    tab = QPainterPath()
+    tab.addRoundedRect(QRectF(x, y, w * 0.40, h * 0.28), radius, radius)
+    body = QPainterPath()
+    body.addRoundedRect(QRectF(x, y + h * 0.1, w, h * 0.9), radius, radius)
+    back = tab.united(body)
+    drop = h * 0.07 * t
+    front = QPainterPath()
+    front.addRoundedRect(QRectF(x, y + h * 0.3 + drop, w, h * 0.7 - drop), radius, radius)
 
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
-    # soft shadow, spreading as it lifts
-    p.setPen(Qt.NoPen)
-    for k, a in ((10, 12), (5, 20), (2, 30)):
-        k2 = k + 3 * t
-        p.setBrush(QColor(0, 0, 0, a))
-        p.drawRoundedRect(QRectF(x - k2 / 2, y + h * 0.24 + k2 + 2 * t, w + k2, h * 0.78), radius + k2, radius + k2)
-    # back panel with its tab: one outline
-    back = QPainterPath()
-    back.addRoundedRect(QRectF(x, y, w * 0.42, h * 0.3), radius, radius)
-    back.addRoundedRect(QRectF(x, y + h * 0.1, w, h * 0.9), radius, radius)
-    back = back.simplified()
-    p.setBrush(glass(0.20 + 0.06 * t))
-    p.setPen(QPen(glass(0.75), pen_w))
+    # the back and the sheet only where the glass front doesn't cover them
+    around = QPainterPath()
+    around.addRect(r.adjusted(-w, -h, w, h))
+    p.setClipPath(around.subtracted(front))
+    p.setPen(QPen(tint(0.5, 125), max(1.2, w * 0.011)))
+    p.setBrush(tint(0.22, 90))
     p.drawPath(back)
-    # papers inside: they rise when it opens
-    rise = h * 0.14 * t
-    for i, (dx, alpha) in enumerate(((0.12, 0.55), (0.08, 0.9))):
-        paper = QRectF(x + w * dx, y + h * (0.16 + 0.05 * i) - rise * (1.0 - 0.35 * i), w * (1 - 2 * dx), h * 0.34)
-        p.setPen(QPen(QColor(255, 255, 255, int(70 * alpha)), 1))
-        p.setBrush(QColor(242, 244, 250, int(235 * alpha)))
-        p.drawRoundedRect(paper, radius * 0.6, radius * 0.6)
-        if i == 1:                                     # a few lines of "text"
-            p.setPen(QPen(QColor(150, 155, 170, 120), max(1.0, w * 0.012), Qt.SolidLine, Qt.RoundCap))
-            for k in range(3):
-                ly = paper.top() + paper.height() * (0.22 + 0.2 * k)
-                p.drawLine(QPointF(paper.left() + paper.width() * 0.12, ly),
-                           QPointF(paper.right() - paper.width() * (0.12 + 0.18 * (k == 2)), ly))
-    # front panel: tinted glass that tips forward (its top edge drops and widens) as it opens
-    drop = h * 0.09 * t
-    spread = w * 0.035 * t
-    top = y + h * 0.3 + drop
-    front = QPainterPath()
-    front.moveTo(x - spread + radius, top)
-    front.lineTo(x + w + spread - radius, top)
-    front.quadTo(x + w + spread, top, x + w + spread * 0.6, top + radius)
-    front.lineTo(x + w, y + h - radius)
-    front.quadTo(x + w, y + h, x + w - radius, y + h)
-    front.lineTo(x + radius, y + h)
-    front.quadTo(x, y + h, x, y + h - radius)
-    front.lineTo(x - spread * 0.6, top + radius)
-    front.quadTo(x - spread, top, x - spread + radius, top)
-    grad = QLinearGradient(QPointF(0, top), QPointF(0, y + h))
-    grad.setColorAt(0, glass(0.50 + 0.08 * t))
-    grad.setColorAt(1, glass(0.30 + 0.06 * t))
+    if t > 0.01:
+        sheet = QRectF(x + w * 0.12, y + h * 0.32 - h * 0.24 * t, w * 0.76, h * 0.42)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(245, 246, 250, int(235 * min(1.0, t * 1.5))))
+        p.drawRoundedRect(sheet, radius * 0.5, radius * 0.5)
+    p.setClipping(False)
+    fr = front.boundingRect()
+    grad = QLinearGradient(QPointF(0, fr.top()), QPointF(0, fr.bottom()))
+    grad.setColorAt(0, tint(0.40 + 0.06 * t, 110))
+    grad.setColorAt(1, tint(0.24 + 0.04 * t))
     p.setBrush(grad)
-    glow = QColor(edge)
-    glow.setAlphaF(min(1.0, 0.85 + 0.15 * t))
-    p.setPen(QPen(glow, pen_w * (1 + 0.25 * t)))
+    p.setPen(QPen(tint(0.95, 130), max(1.4, w * 0.013)))
     p.drawPath(front)
-    # a glassy highlight along the top edge
-    p.setPen(QPen(QColor(255, 255, 255, int(70 + 60 * t)), 1))
-    p.drawLine(QPointF(x - spread + radius * 1.4, top + pen_w), QPointF(x + w + spread - radius * 1.4, top + pen_w))
     if emoji:
-        fh = (y + h) - top
-        p.setFont(emoji_font(fh * 0.56))
-        p.drawText(QRectF(x, top + fh * 0.06, w, fh), Qt.AlignCenter, emoji)
+        p.setFont(emoji_font(fr.height() * 0.46))
+        p.drawText(fr, Qt.AlignCenter, emoji)
     p.restore()
 
 

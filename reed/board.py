@@ -4,7 +4,7 @@ import os
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
-from PySide6.QtGui import QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QMessageBox, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
@@ -332,37 +332,52 @@ def anim_enabled(widget) -> bool:
     return True if s is None else s.value("animations", True, type=bool)
 
 
-def grow(w, what, start, end, fade=False, ms=340):
-    """Animate a widget's width or height from start to end (optionally fading it in)."""
-    effect = None
-    if fade:
-        effect = QGraphicsOpacityEffect(w)
-        effect.setOpacity(0.0)
-        w.setGraphicsEffect(effect)
-    a = QVariantAnimation(w, startValue=0.0, endValue=1.0, duration=ms)
-    a.setEasingCurve(QEasingCurve.OutCubic)
+class _Crossfade(QWidget):
+    """A picture of the board laid over it while columns or groups come or go: the old picture fades into
+    the new one, and whatever is new glides into place (a column from the right, a group from above)."""
 
-    def step(v):
-        size = round(start + (end - start) * v)
-        if what == "width":
-            w.setFixedWidth(max(1, size))
-        else:
-            w.setMaximumHeight(max(0, size))
-        if effect is not None:
-            effect.setOpacity(min(1.0, v * 1.4))
+    def __init__(self, parent, old):
+        super().__init__(parent)
+        self.old, self.new, self.focus, self.t = old, None, [], 0.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(parent.rect())
+        self.show()
+        self.raise_()
 
-    def done():
-        if what == "width":
-            w.setFixedWidth(end)
-        else:
-            w.setMaximumHeight(16777215)
-        if effect is not None:
-            w.setGraphicsEffect(None)
+    def run(self, new, focus, done):
+        self.new, self.focus = new, focus
+        a = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=320)
+        a.setEasingCurve(QEasingCurve.OutCubic)
+        a.valueChanged.connect(self._step)
+        a.finished.connect(done)
+        a.start()
 
-    a.valueChanged.connect(step)
-    a.finished.connect(done)
-    step(0.0)
-    a.start()
+    def _step(self, v):
+        self.t = v
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        if self.new is None:
+            p.drawPixmap(0, 0, self.old)
+            return
+        t = self.t
+        p.setOpacity(max(0.0, 1 - t * 1.8))            # quick handover: little time with both pictures showing
+        p.drawPixmap(0, 0, self.old)
+        rest = QRegion(self.rect())
+        for r, _ in self.focus:
+            rest -= QRegion(r)
+        p.setClipRegion(rest)
+        p.setOpacity(min(1.0, t * 1.6))
+        p.drawPixmap(0, 0, self.new)
+        p.setClipping(False)
+        dpr = self.new.devicePixelRatio()
+        for r, kind in self.focus:
+            shift = QPoint(round(36 * (1 - t)), 0) if kind == "col" else QPoint(0, -round(14 * (1 - t)))
+            src = QRectF(r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr)
+            p.setOpacity(min(1.0, t * 1.2))
+            p.drawPixmap(QRectF(r.translated(shift)), self.new, src)
 
 
 class GroupWidget(QWidget):
@@ -454,6 +469,8 @@ class Board(QWidget):
         self.rebuild()
 
     def rebuild(self):
+        folder_now = self.store.folder(self.fid) if self.fid else None
+        fade = self._start_crossfade(folder_now)
         while self._layout.count():
             item = self._layout.takeAt(0)
             if item.widget():
@@ -473,24 +490,49 @@ class Board(QWidget):
         self._layout.addStretch(1)
         self.indicator.raise_()
         self.thumbs.request(self.store.files(folder))
-        self._animate_new(cols, width)
-
-    def _animate_new(self, cols, width):
-        """A column or group that wasn't there before grows in (the others make room smoothly)."""
         known = getattr(self, "_known", None)
-        self._known = (self.fid, {c["id"] for c in cols}, {g["id"] for c in cols for g in c["groups"]}, width)
-        if not known or known[0] != self.fid or not anim_enabled(self):
-            return
-        _, old_cols, old_groups, old_width = known
-        new_cols = [w for w, c in zip(self.columns, cols) if c["id"] not in old_cols]
-        if new_cols:
-            for w in self.columns:
-                grow(w, "width", 0 if w in new_cols else old_width, width, fade=w in new_cols)
-            return
-        for w, c in zip(self.columns, cols):
-            for gw, g in zip(w.groups, c["groups"]):
-                if g["id"] not in old_groups:
-                    grow(gw, "height", 0, gw.sizeHint().height(), fade=True)
+        self._known = (self.fid, {c["id"] for c in cols}, {g["id"] for c in cols for g in c["groups"]})
+        if fade is not None:
+            # once the new layout is in place: the picture of it, and what's new in it
+            new_cols = [w for w, c in zip(self.columns, cols) if c["id"] not in known[1]]
+            new_groups = [gw for w, c in zip(self.columns, cols) if w not in new_cols
+                          for gw, g in zip(w.groups, c["groups"]) if g["id"] not in known[2]]
+            QTimer.singleShot(0, lambda: self._finish_crossfade(fade, new_cols, new_groups))
+
+    # ------------------------------------------------------------------ columns / groups appearing
+
+    def _start_crossfade(self, folder):
+        """When columns or groups come or go, cover the board with a picture of how it looked, so the change
+        can be shown as a quick fade (two still pictures: smooth, unlike re-laying out the board each frame)."""
+        known = getattr(self, "_known", None)
+        if folder is None or not known or known[0] != self.fid or not self.isVisible() or not anim_enabled(self):
+            return None
+        cols = {c["id"] for c in folder["columns"]}
+        groups = {g["id"] for c in folder["columns"] for g in c["groups"]}
+        if cols == known[1] and not (groups - known[2]):
+            return None
+        vp = self.scroll.viewport()
+        old = self.grab(QRect(-self.x(), -self.y(), vp.width(), vp.height()))
+        cover = _Crossfade(vp, old)
+        self._hidden = QGraphicsOpacityEffect(self)
+        self._hidden.setOpacity(0.0)                     # the real board stays out of sight meanwhile
+        self.setGraphicsEffect(self._hidden)
+        return cover
+
+    def _finish_crossfade(self, cover, new_cols, new_groups):
+        vp = self.scroll.viewport()
+        self.setGraphicsEffect(None)
+        new = self.grab(QRect(-self.x(), -self.y(), vp.width(), vp.height()))
+        hidden = QGraphicsOpacityEffect(self)
+        hidden.setOpacity(0.0)
+        self.setGraphicsEffect(hidden)
+        focus = [(QRect(w.mapTo(vp, QPoint(0, 0)), w.size()), "col") for w in new_cols] + \
+                [(QRect(w.mapTo(vp, QPoint(0, 0)), w.size()), "group") for w in new_groups]
+
+        def done():
+            self.setGraphicsEffect(None)
+            cover.deleteLater()
+        cover.run(new, focus, done)
 
     def _column_width(self, n):
         """Share the visible width between the columns; scroll sideways only when they get too narrow."""
