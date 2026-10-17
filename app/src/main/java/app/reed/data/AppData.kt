@@ -80,6 +80,9 @@ class AppData private constructor(context: Context) {
 
     val sync by lazy { SyncManager(this, app) }
 
+    /** Deadlines and to-dos, next to the library (Documents/reed/.reed once it's kept safe there). */
+    val planner by lazy { Planner(if (home == Home.SAFE) File(safeData, "planner.json") else File(app.filesDir, "planner.json")) }
+
     /** reed's own trash (Documents/reed/.reed/trash): books a sync removes go here first, kept for 30 days. */
     private val trashDir get() = File(if (home == Home.APP) app.filesDir else safeData, "trash")
 
@@ -130,6 +133,7 @@ class AppData private constructor(context: Context) {
             }
             restoreState()
             store.reopen(safeHome, existing)
+            planner.reopen(File(safeData, "planner.json"))
             inbox = File(safeData, "inbox"); inkDir = File(safeData, "ink")
             prefs.edit().putString("library_home", safeHome.path).apply()
             home = Home.SAFE
@@ -176,6 +180,8 @@ class AppData private constructor(context: Context) {
                 inkDir = File(safeData, "ink"); inbox = File(safeData, "inbox")
                 val changes = store.relocate(safeHome, File(safeData, "library.json"), renamed)
                 store.folders.forEach { store.folderDir(it).mkdirs() }        // empty folders too
+                File(app.filesDir, "planner.json").let { f -> if (f.exists()) runCatching { f.copyTo(File(safeData, "planner.json"), overwrite = true); f.delete() } }
+                planner.reopen(File(safeData, "planner.json"))
                 val inboxChanges = _recents.value.filter { it.startsWith(oldInbox) }
                     .map { LibraryStore.PathChange(it, File(inbox, it.removePrefix(oldInbox)).path, false) }
                 carryOver(changes + inboxChanges)

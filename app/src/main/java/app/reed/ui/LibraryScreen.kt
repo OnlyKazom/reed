@@ -130,6 +130,7 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
     var search by rememberSaveable { mutableStateOf("") }
     var dialog by remember { mutableStateOf<LibDialog?>(null) }
     var showRecents by remember { mutableStateOf(false) }
+    var showPlanner by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -175,7 +176,7 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
                     onNewColumn = { folder?.let { store.addColumn(it.id) } },
                     onCustomize = { folder?.let { dialog = LibDialog.Customize(it.id) } },
                     onHelp = { dialog = LibDialog.Help },
-                    onRecents = { showRecents = true }, data = data)
+                    onRecents = { showRecents = true }, onPlanner = { showPlanner = true }, data = data)
                 Gap(10.dp)
                 if (folder == null && search.isBlank()) SafeHomeCard(data)
                 when {
@@ -186,7 +187,17 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
             }
             if (wide) {
                 Spacer(Modifier.width(12.dp))
-                RecentPanel(data, recents, drag, onOpen, { pickOne.launch(Formats.MIME_TYPES) }, Modifier.width(310.dp).fillMaxHeight())
+                // the right side: deadlines / this folder's to-dos above, recently opened below
+                Column(Modifier.width(310.dp).fillMaxHeight()) {
+                    PlannerPanel(data, folder?.id, Modifier.weight(1f).fillMaxWidth())
+                    Spacer(Modifier.height(12.dp))
+                    RecentPanel(data, recents, drag, onOpen, { pickOne.launch(Formats.MIME_TYPES) }, Modifier.weight(1f).fillMaxWidth())
+                }
+            }
+        }
+        if (!wide && showPlanner) {
+            ModalBottomSheet(onDismissRequest = { showPlanner = false }, containerColor = Reed.menu) {
+                PlannerPanel(data, folder?.id, Modifier.fillMaxWidth().height(560.dp).padding(horizontal = 12.dp))
             }
         }
         if (!wide && showRecents) {
@@ -229,7 +240,7 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
         is LibDialog.DeleteFolder -> store.folder(d.id)?.let { f ->
             val n = store.files(f).size
             Confirm("Delete folder", "Delete “${f.name}”" + (if (n > 0) " and its $n file${if (n == 1) "" else "s"}?" else "?") +
-                "\n\nThis can't be undone.", "Delete") { ok -> dialog = null; if (ok) { store.deleteFolder(f.id); if (folderId == f.id) openFolder(null) } }
+                "\n\nThis can't be undone.", "Delete") { ok -> dialog = null; if (ok) { store.deleteFolder(f.id); data.planner.forgetFolder(f.id); if (folderId == f.id) openFolder(null) } }
         }
         is LibDialog.Rename -> TextPrompt("Rename file", Formats.displayName(d.path), "Rename") { name ->
             dialog = null
@@ -265,7 +276,7 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
 private fun Header(
     folder: LibraryStore.Folder?, search: String, onSearch: (String) -> Unit, wide: Boolean,
     onBack: () -> Unit, onNewFolder: () -> Unit, onImportFolder: () -> Unit, onAddFiles: () -> Unit,
-    onNewGroup: () -> Unit, onNewColumn: () -> Unit, onCustomize: () -> Unit, onHelp: () -> Unit, onRecents: () -> Unit,
+    onNewGroup: () -> Unit, onNewColumn: () -> Unit, onCustomize: () -> Unit, onHelp: () -> Unit, onRecents: () -> Unit, onPlanner: () -> Unit,
     data: AppData,
 ) {
     var settings by remember { mutableStateOf(false) }
@@ -307,6 +318,7 @@ private fun Header(
             IconBtn("import", "Import a folder", onImportFolder)
         }
         if (data.sync.paired) SyncButton(data) { syncDialog = true }
+        if (!wide) IconBtn("checklist", if (folder == null) "Deadlines" else "To-do", onPlanner)
         if (!wide) IconBtn("clock", "Recently opened", onRecents)
         Box {
             IconBtn("sliders", "Settings", { settings = true })
