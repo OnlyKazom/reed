@@ -146,6 +146,17 @@ class SyncIntegrationTest {
         assertEquals("cardiology", after.columns[0].groups[0].title)
         assertTrue(data.store.files(after).any { it.endsWith("L4.pdf") && File(it).isFile })
 
+        // deadlines and to-dos travel both ways
+        data.planner.addDeadline("OSCE", java.time.LocalDate.now().plusDays(3))
+        data.planner.addTodo(after.id, "Revise ECG")
+        File(box, "data/reed/planner.json").writeText("""{"deadlines": [{"id": "pc1", "title": "Cardiology exam", "date": "2026-11-01", "done": false}], "todos": {}}""")
+        syncAndWait(data)
+        val pcPlan = JSONObject(File(box, "data/reed/planner.json").readText())
+        val pcTitles = pcPlan.getJSONArray("deadlines").let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("title") } }.toSet()
+        assertEquals(setOf("OSCE", "Cardiology exam"), pcTitles)
+        assertEquals("Revise ECG", pcPlan.getJSONObject("todos").getJSONArray(after.id).getJSONObject(0).getString("text"))
+        assertEquals(setOf("OSCE", "Cardiology exam"), data.planner.deadlines(false).map { it.title }.toSet())
+
         // nothing changed: a sync changes nothing
         val before = data.store.files(after).toList()
         syncAndWait(data)

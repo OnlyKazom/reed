@@ -377,7 +377,9 @@ class SyncManager(private val data: AppData, private val context: Context) {
                 if (e.length() > 0) state.put(fp, e)
             }
         }
-        return JSONObject().put("changed", layout.changed).put("folders", folders).put("books", books).put("state", state) to paths
+        val planner = onMain { data.planner.toJson() }                // deadlines and to-dos travel along
+        return JSONObject().put("changed", layout.changed).put("folders", folders).put("books", books).put("state", state)
+            .put("planner", planner) to paths
     }
 
     // ---------------------------------------------------------------- applying the merged library (main thread)
@@ -446,6 +448,7 @@ class SyncManager(private val data: AppData, private val context: Context) {
             }
             store.replaceFolders(newFolders)
             data.carryOver(changes)
+            merged.optJSONObject("planner")?.let { data.planner.replaceFrom(it) }
             // reading positions and check marks newer than this tablet's
             merged.optJSONObject("state")?.let { st ->
                 for (fp in st.keys()) {

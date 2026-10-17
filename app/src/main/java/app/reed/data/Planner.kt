@@ -52,6 +52,36 @@ class Planner(file: File) {
         }
     }
 
+    /** Syncing: what this planner holds (+ when it last changed), and taking the merged one. */
+    fun toJson(): JSONObject = buildJson().put("changed", if (file.exists()) file.lastModified() else 0L)
+
+    fun replaceFrom(o: JSONObject) {
+        deadlineList.clear(); todoLists.clear()
+        o.optJSONArray("deadlines")?.let { a ->
+            for (i in 0 until a.length()) a.getJSONObject(i).let {
+                deadlineList += Deadline(it.getString("id"), it.optString("title"), it.optString("date"), it.optBoolean("done"), it.optLong("done_at"))
+            }
+        }
+        o.optJSONObject("todos")?.let { t ->
+            for (fid in t.keys()) {
+                val a = t.getJSONArray(fid)
+                todoLists[fid] = MutableList(a.length()) { i -> a.getJSONObject(i).let {
+                    Todo(it.getString("id"), it.optString("text"), it.optBoolean("done"), it.optLong("done_at")) } }
+            }
+        }
+        save()
+    }
+
+    private fun buildJson(): JSONObject {
+        val d = JSONArray()
+        deadlineList.forEach { d.put(JSONObject().put("id", it.id).put("title", it.title).put("date", it.date).put("done", it.done).put("done_at", it.doneAt)) }
+        val t = JSONObject()
+        todoLists.forEach { (fid, list) ->
+            t.put(fid, JSONArray().apply { list.forEach { put(JSONObject().put("id", it.id).put("text", it.text).put("done", it.done).put("done_at", it.doneAt)) } })
+        }
+        return JSONObject().put("deadlines", d).put("todos", t)
+    }
+
     fun save() {
         val d = JSONArray()
         deadlineList.forEach { d.put(JSONObject().put("id", it.id).put("title", it.title).put("date", it.date).put("done", it.done).put("done_at", it.doneAt)) }

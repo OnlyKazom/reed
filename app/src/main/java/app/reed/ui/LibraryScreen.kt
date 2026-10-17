@@ -211,7 +211,11 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
     // changes made here go to the computer a few seconds later
     val firstRev = remember { rev }
     val firstProgress = remember { progressRev }
-    LaunchedEffect(rev, progressRev) { if (rev != firstRev || progressRev != firstProgress) data.sync.libraryChanged() }
+    val planRev = data.planner.revision
+    val firstPlan = remember { planRev }
+    LaunchedEffect(rev, progressRev, planRev) {
+        if (rev != firstRev || progressRev != firstProgress || planRev != firstPlan) data.sync.libraryChanged()   // (deadlines and to-dos too)
+    }
     data.sync.question?.let { SyncQuestion(it) }
 
     // moving the library to Documents/reed
