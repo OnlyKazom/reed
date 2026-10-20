@@ -3,6 +3,7 @@ package app.reed
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.RectF
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -25,6 +26,8 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /** The reading surface with real pages, driven by simulated finger and pen input on a tablet-sized view. */
@@ -268,6 +271,62 @@ class PageViewTest {
         shadowOf(Looper.getMainLooper()).idleFor(400, TimeUnit.MILLISECONDS)
         assertEquals(null, view.pickedOnScreen())
         assertEquals("that tap only let go: the controls didn't toggle", 0, taps)
+    }
+
+    /** Dragging a corner handle resizes picked ink round the opposite corner, lines and all. */
+    @Test fun aCornerHandleResizesPickedInk() {
+        penPath(*Array(20) { 600f + 20f * it to 700f })
+        val before = view.ink.pages[0]!!.strokes[0]
+        longPress(150f to 600f, 1100f to 600f, 1100f to 800f, 150f to 800f, 150f to 610f)
+        val box = view.pickedOnScreen()!!
+        val h = view.pickedHandles()!!
+        shot("pageview-ink-handles.png")
+        drag(h[2].x to h[2].y, box.left + (h[2].x - box.left) * 2 to box.top + (h[2].y - box.top) * 2)     // bottom-right corner, twice as far out
+        val after = view.ink.pages[0]!!.strokes[0]
+        fun span(s: Stroke) = s.points.filterIndexed { i, _ -> i % 3 == 0 }.let { it.max() - it.min() }
+        assertEquals(span(before) * 2, span(after), 0.05f)
+        val now = view.pickedOnScreen()!!
+        assertEquals("the top-left corner stayed put", box.left, now.left, 0.5f); assertEquals(box.top, now.top, 0.5f)
+        assertEquals(before.width * 2, after.width, 1e-3f)
+        assertEquals("showing the handles left the line's own box alone", RectF(before.bounds), RectF(Stroke(before.tool, 0, before.width, before.points).bounds))
+        view.undo()
+        assertTrue(view.ink.pages[0]!!.strokes[0] === before)
+    }
+
+    /** The handle above picked ink turns it round its middle; close to a quarter turn, it settles exactly on its side. */
+    @Test fun theTurnHandleTurnsPickedInk() {
+        penPath(*Array(20) { 600f + 20f * it to 700f })
+        val before = view.ink.pages[0]!!.strokes[0]
+        longPress(150f to 600f, 1100f to 600f, 1100f to 800f, 150f to 800f, 150f to 610f)
+        val box = view.pickedOnScreen()!!
+        val knob = view.pickedHandles()!![4]
+        val d = hypot(knob.x - box.centerX(), knob.y - box.centerY())
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+        downTime = SystemClock.uptimeMillis()
+        finger(MotionEvent.ACTION_DOWN, knob.x, knob.y)
+        for (deg in 1..88) {                                                          // round from straight up to 88° clockwise
+            val a = Math.toRadians(deg - 90.0)
+            finger(MotionEvent.ACTION_MOVE, box.centerX() + d * cos(a).toFloat(), box.centerY() + d * sin(a).toFloat())
+            if (deg == 35) shot("pageview-ink-turning.png")
+        }
+        finger(MotionEvent.ACTION_UP, box.centerX() + d * cos(Math.toRadians(-2.0)).toFloat(), box.centerY() + d * sin(Math.toRadians(-2.0)).toFloat())
+        val xs = view.ink.pages[0]!!.strokes[0].points.filterIndexed { i, _ -> i % 3 == 0 }
+        val ys = view.ink.pages[0]!!.strokes[0].points.filterIndexed { i, _ -> i % 3 == 1 }
+        val oldXs = before.points.filterIndexed { i, _ -> i % 3 == 0 }
+        assertEquals("upright now (it snapped to the quarter turn)", 0f, xs.max() - xs.min(), 0.01f)
+        assertEquals(oldXs.max() - oldXs.min(), ys.max() - ys.min(), 0.05f)
+    }
+
+    /** On a short pick, the corners don't swallow the box: a drag inside it (off the knobs) still moves it. */
+    @Test fun aSmallPickStillMoves() {
+        penPath(*Array(6) { 700f + 12f * it to 700f })                               // a short dash
+        val before = view.ink.pages[0]!!.strokes[0].points.copyOf()
+        longPress(150f to 600f, 1100f to 600f, 1100f to 800f, 150f to 800f, 150f to 610f)
+        val box = view.pickedOnScreen()!!
+        drag(box.centerX() + box.width() / 4 to box.centerY(), box.centerX() + box.width() / 4 + 100f to box.centerY() + 100f)
+        val after = view.ink.pages[0]!!.strokes[0].points
+        assertEquals(before[0] + 100f / view.zoom, after[0], 0.01f)
+        assertEquals("moved, not resized", before[before.size - 3] - before[0], after[after.size - 3] - after[0], 0.01f)
     }
 
     @Test fun aLassoRoundNothingPicksNothing() {

@@ -88,6 +88,31 @@ class InkTest {
         assertEquals(14f, back.size)
     }
 
+    /** Picked-up ink resized and turned: points, line widths, typed text (size, angle, where it can be hit), all undone in one step. */
+    @Test fun transformResizesAndTurnsInOneUndo() {
+        val f = File(TestSupport.createTempDir(), "ink.json")
+        val doc = InkDoc(f)
+        val s = Stroke(Tool.PEN, 0, 2f, floatArrayOf(10f, 0f, 0.5f, 20f, 0f, 0.5f))
+        doc.addStroke(0, s)
+        val note = TextNote("hi", 0, 10f, RectF(0f, 0f, 20f, 10f))
+        doc.page(0).texts += note
+        val m = android.graphics.Matrix().apply { setScale(2f, 2f); postRotate(90f) }        // twice the size, a quarter turn
+        val (ss, tt) = doc.transform(0, listOf(s), listOf(note), m)
+        assertEquals(listOf(0f, 20f, 0.5f, 0f, 40f, 0.5f), ss[0].points.map { Math.round(it * 1000) / 1000f })
+        assertEquals("lines get thicker with the size", 4f, ss[0].width, 1e-4f)
+        val t = tt[0]
+        assertEquals(20f, t.size, 1e-4f); assertEquals(90f, t.angle, 1e-3f)
+        assertEquals(-10f, t.box.centerX(), 1e-3f); assertEquals(20f, t.box.centerY(), 1e-3f)
+        assertEquals("upright box of the turned text", 20f, t.bounds.width(), 1e-3f)
+        assertTrue("hit where it is now (turned)", t.contains(-10f, 35f, 0f))
+        assertFalse(t.contains(5f, 20f, 0f))
+        doc.save()
+        assertEquals(90f, InkDoc.load(f).pages[0]!!.texts.single().angle, 1e-3f)
+        doc.undo()
+        assertEquals(listOf(s), doc.pages[0]!!.strokes)
+        assertEquals(listOf(note), doc.pages[0]!!.texts)
+    }
+
     /** The bug seen on the tablet: white holes at sharp turns and stroke tips. Every centre-line point must be inked. */
     @Test fun noHolesAtSharpTurnsOrTips() {
         val shapes = mapOf(

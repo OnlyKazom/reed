@@ -1,5 +1,6 @@
 package app.reed.ink
 
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -61,12 +62,25 @@ class TextMark(val color: Int, val rects: List<RectF>, val text: String) {
     }
 }
 
-/** Typed text on the page (handwriting turned into text): its box in page points, font size and colour. */
-class TextNote(val text: String, val color: Int, val size: Float, val box: RectF) {
+/**
+ * Typed text on the page (handwriting turned into text): its box in page points, font size and colour, and how far
+ * it's turned (degrees, clockwise, about the box's centre).
+ */
+class TextNote(val text: String, val color: Int, val size: Float, val box: RectF, val angle: Float = 0f) {
     fun toJson(): JSONObject = JSONObject().put("s", text).put("c", color).put("z", size.toDouble())
         .put("r", JSONArray(listOf(box.left, box.top, box.right, box.bottom).map { it.toDouble() }))
+        .apply { if (angle != 0f) put("a", angle.toDouble()) }
 
-    fun contains(x: Float, y: Float, slop: Float) = x in box.left - slop..box.right + slop && y in box.top - slop..box.bottom + slop
+    /** The upright box round it (turned text takes more room). */
+    val bounds: RectF get() = if (angle == 0f) box else RectF(box).also { turn(angle).mapRect(it) }
+
+    fun contains(x: Float, y: Float, slop: Float): Boolean {
+        val p = floatArrayOf(x, y)
+        if (angle != 0f) turn(-angle).mapPoints(p)
+        return p[0] in box.left - slop..box.right + slop && p[1] in box.top - slop..box.bottom + slop
+    }
+
+    private fun turn(degrees: Float) = Matrix().apply { setRotate(degrees, box.centerX(), box.centerY()) }
 
     companion object {
         /** The paint that measures and draws typed text (the system font; Arabic is shaped and runs right to left). */
@@ -84,7 +98,8 @@ class TextNote(val text: String, val color: Int, val size: Float, val box: RectF
         fun fromJson(o: JSONObject): TextNote {
             val r = o.getJSONArray("r")
             return TextNote(o.getString("s"), o.getInt("c"), o.getDouble("z").toFloat(),
-                RectF(r.getDouble(0).toFloat(), r.getDouble(1).toFloat(), r.getDouble(2).toFloat(), r.getDouble(3).toFloat()))
+                RectF(r.getDouble(0).toFloat(), r.getDouble(1).toFloat(), r.getDouble(2).toFloat(), r.getDouble(3).toFloat()),
+                o.optDouble("a", 0.0).toFloat())
         }
     }
 }
@@ -111,7 +126,7 @@ class InkDoc(private val file: File?) {
         class RemoveMarks(page: Int, val marks: List<Pair<Int, TextMark>>) : Edit(page)
         class ToText(page: Int, val strokes: List<Pair<Int, Stroke>>, val text: TextNote) : Edit(page)
         class RemoveTexts(page: Int, val texts: List<Pair<Int, TextNote>>) : Edit(page)
-        class Move(page: Int, val strokes: List<Pair<Stroke, Stroke>>, val texts: List<Pair<TextNote, TextNote>>) : Edit(page)   // (before, after)
+        class Reshape(page: Int, val strokes: List<Pair<Stroke, Stroke>>, val texts: List<Pair<TextNote, TextNote>>) : Edit(page)   // (before, after)
         class Delete(page: Int, val strokes: List<Pair<Int, Stroke>>, val texts: List<Pair<Int, TextNote>>) : Edit(page)
     }
 
@@ -133,11 +148,26 @@ class InkDoc(private val file: File?) {
         return true
     }
 
-    /** Move strokes and typed text by (dx, dy) page points, as one undo step. Returns them where they are now. */
-    fun move(page: Int, strokes: List<Stroke>, texts: List<TextNote>, dx: Float, dy: Float): Pair<List<Stroke>, List<TextNote>> {
-        val moved = strokes.map { s -> s to Stroke(s.tool, s.color, s.width, s.points.copyOf().also { p -> for (i in p.indices step 3) { p[i] += dx; p[i + 1] += dy } }) }
-        val movedTexts = texts.map { t -> t to TextNote(t.text, t.color, t.size, RectF(t.box).apply { offset(dx, dy) }) }
-        Edit.Move(page, moved, movedTexts).let { apply(it); record(it) }
+    /**
+     * Move, resize and turn strokes and typed text, as one undo step. `m` maps page points: a move, an even scale and
+     * a turn (lines get thicker or thinner with the scale). Returns them as they are now.
+     */
+    fun transform(page: Int, strokes: List<Stroke>, texts: List<TextNote>, m: Matrix): Pair<List<Stroke>, List<TextNote>> {
+        val v = FloatArray(9).also { m.getValues(it) }
+        val scale = hypot(v[Matrix.MSCALE_X], v[Matrix.MSKEW_Y])
+        val angle = Math.toDegrees(atan2(v[Matrix.MSKEW_Y], v[Matrix.MSCALE_X]).toDouble()).toFloat()
+        val xy = FloatArray(2)
+        val moved = strokes.map { s ->
+            s to Stroke(s.tool, s.color, s.width * scale, s.points.copyOf().also { p ->
+                for (i in p.indices step 3) { xy[0] = p[i]; xy[1] = p[i + 1]; m.mapPoints(xy); p[i] = xy[0]; p[i + 1] = xy[1] }
+            })
+        }
+        val movedTexts = texts.map { t ->
+            val c = floatArrayOf(t.box.centerX(), t.box.centerY()).also { m.mapPoints(it) }
+            val w = t.box.width() * scale / 2; val h = t.box.height() * scale / 2
+            t to TextNote(t.text, t.color, t.size * scale, RectF(c[0] - w, c[1] - h, c[0] + w, c[1] + h), t.angle + angle)
+        }
+        Edit.Reshape(page, moved, movedTexts).let { apply(it); record(it) }
         return moved.map { it.second } to movedTexts.map { it.second }
     }
 
@@ -177,7 +207,7 @@ class InkDoc(private val file: File?) {
             is Edit.RemoveMarks -> e.marks.map { it.second }.toSet().let { gone -> ink.marks.removeAll { it in gone } }
             is Edit.ToText -> { e.strokes.map { it.second }.toSet().let { gone -> ink.strokes.removeAll { it in gone } }; ink.texts += e.text }
             is Edit.RemoveTexts -> e.texts.map { it.second }.toSet().let { gone -> ink.texts.removeAll { it in gone } }
-            is Edit.Move -> { swap(ink.strokes, e.strokes); swap(ink.texts, e.texts) }
+            is Edit.Reshape -> { swap(ink.strokes, e.strokes); swap(ink.texts, e.texts) }
             is Edit.Delete -> {
                 e.strokes.map { it.second }.toSet().let { gone -> ink.strokes.removeAll { it in gone } }
                 e.texts.map { it.second }.toSet().let { gone -> ink.texts.removeAll { it in gone } }
@@ -199,7 +229,7 @@ class InkDoc(private val file: File?) {
             is Edit.RemoveMarks -> e.marks.sortedBy { it.first }.forEach { (i, m) -> ink.marks.add(min(i, ink.marks.size), m) }
             is Edit.ToText -> { ink.texts.remove(e.text); e.strokes.sortedBy { it.first }.forEach { (i, s) -> ink.strokes.add(min(i, ink.strokes.size), s) } }
             is Edit.RemoveTexts -> e.texts.sortedBy { it.first }.forEach { (i, t) -> ink.texts.add(min(i, ink.texts.size), t) }
-            is Edit.Move -> { swap(ink.strokes, e.strokes.map { it.second to it.first }); swap(ink.texts, e.texts.map { it.second to it.first }) }
+            is Edit.Reshape -> { swap(ink.strokes, e.strokes.map { it.second to it.first }); swap(ink.texts, e.texts.map { it.second to it.first }) }
             is Edit.Delete -> {
                 e.strokes.sortedBy { it.first }.forEach { (i, s) -> ink.strokes.add(min(i, ink.strokes.size), s) }
                 e.texts.sortedBy { it.first }.forEach { (i, t) -> ink.texts.add(min(i, ink.texts.size), t) }
