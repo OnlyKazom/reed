@@ -17,7 +17,8 @@ works on phones too.
   (a pop-up panel on phones). Search, rename, delete, import a whole folder, add files.
   "Open with reed" / "Share to reed" from other apps.
 - **Reader** — clean screen: a tap on the page shows the controls (contents, find, share, zoom, night
-  pages, black background, page scrubber) and the ink palette on the right. Back closes one layer at a time.
+  pages, black background, page scrubber), the ink palette on the right and the system's navigation bar (so its
+  handle works for Circle to Search). Back closes one layer at a time.
   Reading position is remembered for every file.
 - **Pen** — draws with pressure (smooth, tapered strokes), highlighter blends like a real marker,
   eraser. The pen's eraser end or side button always erases. While the pen is drawing, a resting palm is

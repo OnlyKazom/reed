@@ -205,9 +205,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
 
     // ---- full screen while reading; save when the app goes to the background or the screen closes
     val hostView = LocalView.current
+    val controller = remember { (hostView.context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, hostView) } }
     DisposableEffect(Unit) {
-        val window = (hostView.context as? Activity)?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, hostView) }
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
         onDispose {
@@ -215,6 +214,10 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             view.close()
             controller?.show(WindowInsetsCompat.Type.systemBars())
         }
+    }
+    // the navigation bar (its handle: long-press for Circle to Search) comes and goes with the controls
+    LaunchedEffect(ui) {
+        if (ui) controller?.show(WindowInsetsCompat.Type.navigationBars()) else controller?.hide(WindowInsetsCompat.Type.navigationBars())
     }
     val lifecycle = LocalLifecycleOwner.current
     DisposableEffect(lifecycle) {

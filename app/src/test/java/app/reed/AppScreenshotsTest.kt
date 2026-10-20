@@ -14,12 +14,15 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import app.reed.data.AppData
 import app.reed.pdf.DocEngine
 import app.reed.reader.PageView
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -82,6 +85,12 @@ class AppScreenshotsTest {
         return find(compose.activity.window.decorView)!!
     }
 
+    /** Whether the system's navigation bar (with its handle) is on screen. */
+    private fun navBar(): Boolean {
+        shadowOf(Looper.getMainLooper()).idle()
+        return ViewCompat.getRootWindowInsets(compose.activity.window.decorView)!!.isVisible(WindowInsetsCompat.Type.navigationBars())
+    }
+
     private fun pen(view: PageView, x0: Float, y0: Float, len: Float, wave: Float) {
         val down = SystemClock.uptimeMillis()
         fun ev(action: Int, x: Float, y: Float, p: Float): MotionEvent {
@@ -121,9 +130,11 @@ class AppScreenshotsTest {
         pen(view, 640f, 760f, 980f, 6f)
         view.tool = app.reed.ink.Tool.PEN
         compose.onAllNodesWithContentDescription("Contents").assertCountEquals(0)     // no controls while reading
+        assertFalse("no navigation bar while reading", navBar())
         tap(view, 1280f, 1200f)
         compose.mainClock.advanceTimeBy(600)
         shot("04-reader-controls-and-ink")
+        assertTrue("the navigation bar (Circle to Search) comes with the controls", navBar())
         // Share hands the book itself to the app picked in the system's share sheet
         compose.onNodeWithContentDescription("Share").performClick()
         val chooser = shadowOf(compose.activity).nextStartedActivity
@@ -143,6 +154,7 @@ class AppScreenshotsTest {
         tap(view, 1280f, 1200f)                    // another tap hides them again
         compose.mainClock.advanceTimeBy(600)
         compose.onAllNodesWithContentDescription("Contents").assertCountEquals(0)
+        assertFalse("…and goes with them", navBar())
 
         // select a word: the copy bar sits just above it; scroll it out of view and the bar goes too
         val page = view.currentPage()
