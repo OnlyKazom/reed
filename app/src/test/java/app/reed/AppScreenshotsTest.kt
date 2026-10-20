@@ -58,6 +58,7 @@ class AppScreenshotsTest {
         data.store.renameGroup(med.id, 0, 0, "anatomy")
         val g = data.store.addGroup(med.id, 0, "physiology")
         data.store.placeFiles(med.id, data.store.files(data.store.folder(med.id)!!).drop(4), 0, g, 0)
+        data.store.files(data.store.folder(med.id)!!).take(3).forEach { data.setDone(it, true) }     // anatomy: 3 of 4 done
         val c = data.store.addColumn(med.id, "Exam revision")
         data.store.placeFiles(med.id, listOf(TestSupport.sample("book.epub", dir).path), c)
         data.store.addFolder("Physiology", "#7ad7c4", "🧠")

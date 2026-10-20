@@ -856,14 +856,13 @@ private fun ColumnHeader(store: LibraryStore, folder: LibraryStore.Folder, ci: I
 @Composable
 private fun GroupHeader(data: AppData, store: LibraryStore, folder: LibraryStore.Folder, ci: Int, gi: Int, g: LibraryStore.Group, color: Color, drag: DragController, onDialog: (LibDialog) -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    val done = g.items.count { data.isDone(it) }
+    // the name takes the room; the count and ⋮ sit at the right edge, in line with the files' ⋮
     Row(Modifier.fillMaxWidth().height(42.dp).dragSource(drag) { DragItem.Group(ci, gi, g.title) }
-        .clickable { onDialog(LibDialog.RenameGroup(ci, gi, g.title)) }.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        val done = g.items.count { data.isDone(it) }
+        .clickable { onDialog(LibDialog.RenameGroup(ci, gi, g.title)) }.padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(g.title, style = Reed.body.copy(fontWeight = FontWeight.Bold, color = mix(Reed.secondary, Color.White, 0.12f)), maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        GroupProgress(done, g.items.size)
-        Spacer(Modifier.weight(1f))
-        Text(if (done > 0) "$done/${g.items.size}" else "${g.items.size}", style = Reed.small)
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(if (done > 0) "$done/${g.items.size}" else "${g.items.size}", style = Reed.small, modifier = Modifier.padding(start = 8.dp))
         Box {
             IconBtn("more", "Group options", { menu = true }, size = 34.dp, tint = Reed.dim)
             ReedMenu(menu, { menu = false }) {
@@ -876,6 +875,7 @@ private fun GroupHeader(data: AppData, store: LibraryStore, folder: LibraryStore
             }
         }
     }
+    GroupProgress(done, g.items.size)
 }
 
 @Composable
@@ -1039,19 +1039,25 @@ private fun HelpDialog(onClose: () -> Unit) {
     )
 }
 
-/** The check mark on a file marked done; tapping it takes the mark off. */
-/** Next to a group's name: how much of it is marked done. Slides in with the first finished file, fills smoothly. */
+/**
+ * Under a group's name, across the group: how much of it is marked done. It opens out with the first finished
+ * file and fills smoothly; once everything is done it shines a little brighter.
+ */
 @Composable
 private fun GroupProgress(done: Int, total: Int) {
-    val shown by animateFloatAsState(if (done > 0) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 420f), label = "bar")
-    val fill by animateFloatAsState(if (total == 0) 0f else done / total.toFloat(), tween(700), label = "fill")
+    val shown by animateFloatAsState(if (done > 0) 1f else 0f, tween(320, easing = FastOutSlowInEasing), label = "bar")
+    val fill by animateFloatAsState(if (total == 0) 0f else done / total.toFloat(), tween(700, easing = FastOutSlowInEasing), label = "fill")
     if (shown <= 0.01f) return
-    Box(Modifier.padding(start = 12.dp).width(58.dp * shown.coerceAtLeast(0f)).height(6.dp).clip(RoundedCornerShape(3.dp))
-        .background(Reed.secondary(0.22f * shown.coerceIn(0f, 1f)))) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(fill.coerceIn(0f, 1f)).clip(RoundedCornerShape(3.dp))
-            .background(if (fill >= 0.999f) mix(Reed.secondary, Color.White, 0.12f) else Reed.secondary))
+    val shape = RoundedCornerShape(4.dp)
+    val end = if (fill >= 0.999f) mix(Reed.secondary, Color.White, 0.3f) else mix(Reed.secondary, Color.White, 0.1f)
+    Box(Modifier.fillMaxWidth().height(18.dp * shown).padding(start = 10.dp, end = 12.dp, bottom = 10.dp)
+        .graphicsLayer { alpha = shown }.clip(shape).background(Reed.secondary(0.2f))) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(fill.coerceIn(0f, 1f)).clip(shape)
+            .background(Brush.horizontalGradient(listOf(mix(Reed.secondary, Color.Black, 0.12f), end))))
     }
 }
+
+/** The check mark on a file marked done; tapping it takes the mark off. */
 
 @Composable
 private fun DoneMark(done: Boolean, onClear: () -> Unit) {
