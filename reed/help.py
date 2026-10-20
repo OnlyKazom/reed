@@ -46,7 +46,7 @@ LIBRARY = [
 ]
 
 GENERAL = [
-    ("Full screen", "F11"),
+    ("Full screen  ·  leave it", "F11  ·  Esc"),
     ("This help", "F1"),
     ("Quit", "Ctrl+Q"),
 ]

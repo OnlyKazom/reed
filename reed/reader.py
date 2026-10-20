@@ -630,11 +630,14 @@ class ReaderView(QWidget):
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
-            # peel back one layer at a time: find bar → contents → search highlights → selection → controls → library
+            # peel back one layer at a time: find bar → contents → full screen → search highlights → selection
+            # → controls → library
             if self._find_open:
                 self.hide_find()
             elif self.toc_btn.isChecked():
                 self.close_toc()
+            elif self.window().isFullScreen():
+                self.window().toggle_fullscreen()
             elif self.canvas.has_search():
                 self.canvas.clear_search()
             elif self.canvas.has_selection():

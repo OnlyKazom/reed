@@ -275,6 +275,12 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ events
 
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and self.isFullScreen():      # an Esc nothing else wanted leaves full screen
+            self.toggle_fullscreen()
+            return
+        super().keyPressEvent(event)
+
     def eventFilter(self, obj, event):
         if event.type() == QEvent.MouseButtonPress and self.isActiveWindow():
             if event.button() == Qt.BackButton:
