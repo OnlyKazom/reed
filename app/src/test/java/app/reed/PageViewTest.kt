@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
+import app.reed.ink.Stroke
 import app.reed.ink.Tool
 import app.reed.pdf.DocEngine
 import app.reed.pdf.DocInfo
@@ -92,6 +93,16 @@ class PageViewTest {
         idle()
     }
 
+    /** A pen gesture through the given points, one event each (far-apart points = a quick movement). */
+    private fun penPath(vararg pts: Pair<Float, Float>) {
+        downTime = SystemClock.uptimeMillis()
+        pts.forEachIndexed { k, (x, y) ->
+            val action = when (k) { 0 -> MotionEvent.ACTION_DOWN; pts.size - 1 -> MotionEvent.ACTION_UP; else -> MotionEvent.ACTION_MOVE }
+            view.dispatchTouchEvent(event(action, x, y, 0.5f, MotionEvent.TOOL_TYPE_STYLUS))
+        }
+        idle()
+    }
+
     private fun finger(action: Int, x: Float, y: Float) = view.dispatchTouchEvent(event(action, x, y, 1f, MotionEvent.TOOL_TYPE_FINGER))
 
     @Test fun penDrawsPressureSensitiveInkOnThePage() {
@@ -122,6 +133,28 @@ class PageViewTest {
         assertEquals("side button erased the pen stroke only", listOf(Tool.HIGHLIGHTER), view.ink.pages[0]!!.strokes.map { it.tool })
         view.undo()
         assertEquals(2, view.ink.pages[0]!!.strokes.size)
+    }
+
+    /** Seen on the tablet: a quick scrub with the eraser left lines behind (it only wiped where the pen was sampled). */
+    @Test fun eraserWipesLinesEvenWhenScrubbedQuickly() {
+        penPath(*Array(40) { 500f + 25f * it to 1000f })
+        view.tool = Tool.ERASER
+        penPath(950f to 970f, 950f to 1030f, 950f to 970f, 950f to 1030f)      // samples 30 px either side of the line
+        assertEquals(emptyList<Stroke>(), view.ink.pages[0]!!.strokes)
+    }
+
+    /** An eraser stroke may start in the grey beside the page (it used to scroll the page instead). */
+    @Test fun eraserCanStartBesideThePage() {
+        view.setFit("page")                        // whole pages: grey either side
+        settle()
+        penPath(*Array(20) { 1000f to 600f + 20f * it })
+        val left = 1000f - view.ink.pages[0]!!.strokes[0].points[0] * view.zoom      // the page's left edge on screen
+        assertTrue("a margin beside the page: $left", left > 200)
+        view.undo()
+        penPath(*Array(20) { left + 30f to 600f + 20f * it })                    // a line close to the page's edge
+        view.tool = Tool.ERASER
+        penPath(*Array(26) { left - 150f + 10f * it to 800f })                   // from the margin onto the page
+        assertEquals(emptyList<Stroke>(), view.ink.pages[0]!!.strokes)
     }
 
     @Test fun fingersScrollButAPalmRightAfterThePenIsIgnored() {

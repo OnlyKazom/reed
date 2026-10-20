@@ -279,6 +279,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     private var inkPoints = FloatArrayList()
     private var activePath: Path? = null
     private var lastPressure = -1f
+    private var eraseX = 0f                 // where the eraser last wiped (view pixels)
+    private var eraseY = 0f
     private var lastStylusTime = 0L
     private var hoverX = -1f
     private var hoverY = -1f
@@ -923,13 +925,15 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     }
 
     private fun startInk(e: MotionEvent) {
-        val (i, _, _) = locate(e.x, e.y) ?: return
+        val tool = penTool(e)
+        val i = locate(e.x, e.y)?.first ?: if (tool == Tool.ERASER) pageAtY(e.y + offY) else return    // the eraser may start beside a page
         requestUnbufferedDispatch(e)            // every pen sample as it happens, not once per frame
         scroller.forceFinished(true)
         clearSelection()
         inkGesture = true
-        inkTool = penTool(e)
+        inkTool = tool
         inkPage = i
+        eraseX = e.x; eraseY = e.y
         inkPoints = FloatArrayList()
         lastPressure = -1f
         predictor?.record(e)
@@ -967,20 +971,38 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     }
 
     private fun addSample(sx: Float, sy: Float, pressure: Float) {
+        if (inkTool == Tool.ERASER) { eraseTo(sx, sy); return }
         val r = rects.getOrNull(inkPage) ?: return
         val x = (sx + offX - r.left) / zoom
         val y = (sy + offY - r.top) / zoom
-        if (inkTool == Tool.ERASER) {
-            val hit = locate(sx, sy) ?: return
-            if (ink.erase(hit.first, hit.second, hit.third, ERASER_RADIUS_DP * density / zoom)) { notifyInk(); invalidate() }
-            return
-        }
         // light smoothing of pressure (sensors are a little noisy); skip points that don't move
         val p = if (lastPressure < 0) pressure else lastPressure + (pressure - lastPressure) * 0.5f
         lastPressure = p
         val n = inkPoints.size
         if (n >= 3 && hypot(x - inkPoints[n - 3], y - inkPoints[n - 2]) < 0.12f) { inkPoints[n - 1] = max(inkPoints[n - 1], p); return }
         inkPoints.add(x); inkPoints.add(y); inkPoints.add(p)
+    }
+
+    /**
+     * The eraser wipes the whole way from where it last was, not just at each pen sample (a quick scrub
+     * samples far apart and would skip the lines in between), on every page its circle touches.
+     */
+    private fun eraseTo(vx: Float, vy: Float) {
+        val radius = ERASER_RADIUS_DP * density
+        val steps = (hypot(vx - eraseX, vy - eraseY) / (radius / 2)).toInt() + 1
+        var changed = false
+        for (k in 1..steps) {
+            val cx = eraseX + (vx - eraseX) * k / steps + offX
+            val cy = eraseY + (vy - eraseY) * k / steps + offY
+            val near = pageAtY(cy)
+            for (i in max(0, near - 1)..min(rects.size - 1, near + 1)) {
+                val r = rects[i]
+                if (cx < r.left - radius || cx > r.right + radius || cy < r.top - radius || cy > r.bottom + radius) continue
+                if (ink.erase(i, (cx - r.left) / zoom, (cy - r.top) / zoom, radius / zoom)) changed = true
+            }
+        }
+        eraseX = vx; eraseY = vy
+        if (changed) { notifyInk(); invalidate() }
     }
 
     /** Rebuild the in-progress stroke (plus a short predicted tail, which hides the pen's latency). */
