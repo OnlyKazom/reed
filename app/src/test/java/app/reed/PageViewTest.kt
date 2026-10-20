@@ -244,7 +244,7 @@ class PageViewTest {
     }
 
     /** The grips show as soon as the finger lifts (they used to wait for the next scroll), and the copy bar's
-     *  anchor moves with the selected text while the pages scroll, until it's out of view. */
+     *  anchor moves with the selected text while the pages scroll; scrolled out of view, the selection ends. */
     @Test fun selectionRedrawsOnLiftAndItsBoxFollowsTheText() {
         var shown: android.graphics.RectF? = null
         val moved = mutableListOf<android.graphics.RectF>()
@@ -266,7 +266,9 @@ class PageViewTest {
         drag(x, 1200f, 900f)                                                            // the pages move up 300 px
         assertEquals(box.top - 300, moved.last().top, 2f)
         repeat(4) { drag(x, 1500f, 100f) }
-        assertTrue("scrolled out of view: ${moved.last()}", moved.last().bottom < 0)
+        assertEquals("scrolled out of view: no selection, no bar", null, shown)
+        assertEquals("", view.selectedText())
+        assertTrue("the bar never pointed off screen", moved.all { it.bottom >= 0 })
     }
 
     /** A keyboard's ← / → glide to the next / previous page, zoomed to fit whole and centred. */

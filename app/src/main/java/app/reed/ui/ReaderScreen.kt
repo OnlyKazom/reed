@@ -19,7 +19,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,7 +45,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -489,14 +487,12 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, status: String, 
 
 /**
  * Copy / highlight / find for the selected text. It sits just above the text (below it when there's no room, never
- * above [top]) and moves with it while the pages scroll or zoom; it fades away while the text is out of view.
+ * above [top]) and moves with it while the pages scroll or zoom (scrolled out of view, the selection ends).
  */
 @Composable
 private fun SelectionBar(shown: Boolean, anchor: () -> RectF, top: Dp, onCopy: () -> Unit, onHighlight: (Int) -> Unit, onSearch: () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val h = constraints.maxHeight
-        val inView by remember(h) { derivedStateOf { anchor().let { it.bottom > 0 && it.top < h } } }
-        AnimatedVisibility(shown && inView, enter = fadeIn(tween(150)) + scaleIn(tween(180), initialScale = 0.9f),
+    Box(Modifier.fillMaxSize()) {
+        AnimatedVisibility(shown, enter = fadeIn(tween(150)) + scaleIn(tween(180), initialScale = 0.9f),
             exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.94f),
             modifier = Modifier.layout { m, c ->
                 val bar = m.measure(c.copy(minWidth = 0, minHeight = 0))

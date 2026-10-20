@@ -403,7 +403,10 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             val p = pageAtY(offY + height * 0.3f)
             if (p != currentPage) { currentPage = p; callbacks.onPage(p) }
         }
-        if (selAnchor != null && !selecting && !gripDragging) selectionBox()?.let { callbacks.onSelectionMoved(it) }   // the copy bar follows
+        if (selAnchor != null && !selecting && !gripDragging) selectionBox()?.let { box ->
+            // the copy bar follows the text; once the text is scrolled out of view, the selection ends (bar and all)
+            if (box.bottom < 0 || box.top > height || box.right < 0 || box.left > width) clearSelection() else callbacks.onSelectionMoved(box)
+        }
         scheduleWants()       // ask for newly visible pages now, not only when the next frame is drawn
         invalidate()
     }
