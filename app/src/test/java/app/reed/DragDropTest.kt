@@ -62,6 +62,34 @@ class DragDropTest {
         compose.onAllNodesWithText("Long-press a file and drop it here").assertCountEquals(0)
     }
 
+    /** Dropped between two files of a group, a file lands right there (it used to land at the top of the next group). */
+    @Test fun dropFileBetweenTwoFilesOfAGroup() {
+        val data = AppData.get(ApplicationProvider.getApplicationContext())
+        val dir = TestSupport.createTempDir()
+        val sample = TestSupport.sample("sample.pdf", dir)
+        val files = listOf("a1", "a2", "a3", "b1", "b2").map { n -> File(dir, "$n.pdf").also { sample.copyTo(it) }.path }
+        data.store.placeFiles(folderId, files.take(3))
+        data.store.renameGroup(folderId, 0, 0, "anatomy")
+        val g = data.store.addGroup(folderId, 0, "physiology")
+        data.store.placeFiles(folderId, files.drop(3), 0, g)
+        compose.waitForIdle()
+        val a1 = compose.onNodeWithText("a1").fetchSemanticsNode().boundsInRoot
+        val a2 = compose.onNodeWithText("a2").fetchSemanticsNode().boundsInRoot
+        val drop = Offset(a1.center.x, (a1.center.y + a2.center.y) / 2)
+        val row = compose.onNodeWithText("b2")
+        val from = row.fetchSemanticsNode().boundsInRoot.topLeft
+        row.performTouchInput {
+            down(center)
+            advanceEventTime(1200)                 // hold: long press
+            val target = drop - from
+            for (k in 1..20) moveTo(center + (target - center) * (k / 20f))
+            up()
+        }
+        compose.waitForIdle()
+        val groups = data.store.folder(folderId)!!.columns[0].groups.map { gr -> gr.items.map { File(it).nameWithoutExtension } }
+        assertEquals(listOf(listOf("a1", "b2", "a2", "a3"), listOf("b1")), groups)
+    }
+
     /** Seen on the tablet: two identical folders — a double tap on "Create" must only create one. */
     @Test fun doubleTapOnCreateMakesOneFolder() {
         compose.waitForIdle()

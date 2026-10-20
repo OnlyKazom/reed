@@ -729,14 +729,17 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
         }!!.toPair()
         val col = folder.columns.getOrNull(ci) ?: return null
         if (item is DragItem.Group) {
-            val gr = (col.groups.indices).mapNotNull { gi -> geo.groups[ci to gi]?.let { gi to it } }
-            val index = gr.count { it.second.center.y < p.y }
+            val gr = (col.groups.indices).mapNotNull { gi -> geo.groups[ci to gi]?.let { gi to it } }     // the ones on screen
+            val index = gr.firstOrNull { it.second.center.y >= p.y }?.first ?: ((gr.lastOrNull()?.first ?: -1) + 1)
             val y = gr.getOrNull(index)?.second?.top ?: gr.lastOrNull()?.second?.bottom ?: crect.top + 60
             return Target.Group(ci, index) to Rect(crect.left + 12, y - 2, crect.right - 12, y + 2)
         }
-        // a file: the group under the finger, then the slot between rows
-        var gi = col.groups.size - 1
-        for (g in col.groups.indices) { val r = geo.groups[ci to g] ?: continue; if (p.y <= r.bottom) { gi = g; break } }
+        // a file: the group under the finger (its title and its files, or the nearest one), then the slot between its files
+        val spans = col.groups.indices.mapNotNull { g ->
+            val parts = listOfNotNull(geo.groups[ci to g]) + col.groups[g].items.indices.mapNotNull { geo.rows[Triple(ci, g, it)] }
+            if (parts.isEmpty()) null else Triple(g, parts.minOf { it.top }, parts.maxOf { it.bottom })
+        }
+        val gi = spans.minByOrNull { (_, top, bottom) -> maxOf(top - p.y, p.y - bottom, 0f) }?.first ?: (col.groups.size - 1)
         val rows = col.groups[gi].items.indices.mapNotNull { k -> geo.rows[Triple(ci, gi, k)]?.let { k to it } }
         val index = if (rows.isEmpty()) col.groups[gi].items.size else rows.count { it.second.center.y < p.y } + rows.first().first
         val y = rows.firstOrNull { it.first == index }?.second?.top ?: rows.lastOrNull()?.second?.bottom ?: geo.groups[ci to gi]?.center?.y ?: (crect.top + 80)
@@ -795,6 +798,7 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
                         col.groups.forEachIndexed { gi, g ->
                             val headed = g.title.isNotEmpty() || g.items.isEmpty()
                             item(key = "g-${g.id}") {
+                                DisposableEffect(ci, gi) { onDispose { geo.groups.remove(ci to gi) } }     // scrolled away: not a drop target
                                 Column(Modifier.animateItem(fadeInSpec = tween(280), fadeOutSpec = tween(160)).trackBounds(geo.groups, ci to gi)
                                     .then(if (headed) Modifier.groupCard(top = true, bottom = g.items.isEmpty()) else Modifier)) {
                                     if (g.title.isNotEmpty()) GroupHeader(data, store, folder, ci, gi, g, color, drag, onDialog)
