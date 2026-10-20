@@ -36,10 +36,16 @@ class PageViewTest {
     private val engine = DocEngine(post = { handler.post(it) }, renderer = DocEngine::pixmapRender)
     private lateinit var view: PageView
     private val inkEvents = mutableListOf<Pair<Boolean, Boolean>>()
+    private val picks = mutableListOf<android.graphics.RectF?>()      // what the bar above picked-up ink is told
+    private var taps = 0
 
     @Before fun setUp() {
         view = PageView(ApplicationProvider.getApplicationContext(), engine)
-        view.callbacks = object : PageView.Callbacks { override fun onInkChanged(canUndo: Boolean, canRedo: Boolean) { inkEvents += canUndo to canRedo } }
+        view.callbacks = object : PageView.Callbacks {
+            override fun onInkChanged(canUndo: Boolean, canRedo: Boolean) { inkEvents += canUndo to canRedo }
+            override fun onInkPicked(box: android.graphics.RectF?) { picks += box }
+            override fun onTap() { taps++ }
+        }
         view.measure(View.MeasureSpec.makeMeasureSpec(2560, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY))
         view.layout(0, 0, 2560, 1600)
         var info: DocInfo? = null
@@ -104,6 +110,28 @@ class PageViewTest {
     }
 
     private fun finger(action: Int, x: Float, y: Float) = view.dispatchTouchEvent(event(action, x, y, 1f, MotionEvent.TOOL_TYPE_FINGER))
+
+    /** A finger held down (a long press), then moved through the other points and lifted. */
+    private fun longPress(vararg pts: Pair<Float, Float>) {
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)    // a finger right after the pen is a palm
+        downTime = SystemClock.uptimeMillis()
+        finger(MotionEvent.ACTION_DOWN, pts[0].first, pts[0].second)
+        shadowOf(Looper.getMainLooper()).idleFor(800, TimeUnit.MILLISECONDS)
+        for ((x, y) in pts.drop(1)) for (k in 1..8) {     // in small steps, as a finger moves
+            val (px, py) = pts[pts.indexOf(x to y) - 1]
+            finger(MotionEvent.ACTION_MOVE, px + (x - px) * k / 8, py + (y - py) * k / 8)
+        }
+        finger(MotionEvent.ACTION_UP, pts.last().first, pts.last().second)
+    }
+
+    /** A finger drag (no holding first). */
+    private fun drag(from: Pair<Float, Float>, to: Pair<Float, Float>) {
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+        downTime = SystemClock.uptimeMillis()
+        finger(MotionEvent.ACTION_DOWN, from.first, from.second)
+        for (k in 1..10) finger(MotionEvent.ACTION_MOVE, from.first + (to.first - from.first) * k / 10, from.second + (to.second - from.second) * k / 10)
+        finger(MotionEvent.ACTION_UP, to.first, to.second)
+    }
 
     @Test fun penDrawsPressureSensitiveInkOnThePage() {
         assertEquals(Tool.PEN, view.tool)
@@ -186,6 +214,67 @@ class PageViewTest {
         assertTrue("the circle is round the pen", b.getPixel(x.toInt() + ring, 1000) != PageView.BACKDROP)
         assertEquals("…not where it touched down", PageView.BACKDROP, b.getPixel(x.toInt() + ring, 400))
         view.dispatchTouchEvent(event(MotionEvent.ACTION_UP, x, 1000f, 0.5f, MotionEvent.TOOL_TYPE_STYLUS))
+    }
+
+    /** Long-press away from text, draw a loop round some pen ink: it's picked up; a finger drags it somewhere else. */
+    @Test fun lassoPicksUpInkAndAFingerMovesIt() {
+        penPath(*Array(20) { 600f + 20f * it to 700f })
+        penPath(*Array(20) { 600f + 20f * it to 1200f })
+        val (a, b) = view.ink.pages[0]!!.strokes.let { it[0].points.copyOf() to it[1] }
+        longPress(150f to 600f, 1100f to 600f, 1100f to 800f, 150f to 800f, 150f to 610f)     // starts in the margin, round the first line only
+        val box = view.pickedOnScreen()!!
+        assertTrue("the bar is told where it is: $picks", picks.last() != null)
+        shot("pageview-ink-picked.png")
+        assertTrue("the box is round the first line: $box", box.top < 700f && box.bottom > 700f && box.bottom < 1200f)
+        drag(box.centerX() to box.centerY(), box.centerX() + 200f to box.centerY() + 150f)
+        val moved = view.ink.pages[0]!!.strokes[0].points
+        assertEquals(a[0] + 200f / view.zoom, moved[0], 0.01f)
+        assertEquals(a[1] + 150f / view.zoom, moved[1], 0.01f)
+        assertTrue("the other line stays", view.ink.pages[0]!!.strokes[1] === b)
+        assertEquals("still picked up, to move again", true, picks.last() != null)
+        view.undo()
+        assertEquals("undo puts it back", a.toList(), view.ink.pages[0]!!.strokes[0].points.toList())
+        assertEquals("…and lets go of it", null, picks.last())
+    }
+
+    /** A long press right on pen ink picks it up even over text (no text gets selected), and the same finger can drag it at once. */
+    @Test fun longPressOnInkPicksItUpEvenOverText() {
+        waitFor { view.draw(Canvas(Bitmap.createBitmap(2560, 1600, Bitmap.Config.ARGB_8888))); idle(); view.hasText(0) }
+        longPress(800f to 722f)
+        assertTrue("without ink, a long press there selects a word", view.selectedText().isNotEmpty())
+        view.clearSelection()
+        penPath(*Array(20) { 600f + 20f * it to 722f })                             // a line struck through that text
+        val before = view.ink.pages[0]!!.strokes[0].points.copyOf()
+        longPress(800f to 722f, 800f to 1022f)
+        assertEquals("", view.selectedText())
+        assertEquals(before[1] + 300f / view.zoom, view.ink.pages[0]!!.strokes[0].points[1], 0.01f)
+    }
+
+    @Test fun pickedInkIsDeletedInOneStepAndATapElsewhereLetsGo() {
+        penPath(*Array(20) { 600f + 20f * it to 700f })
+        penPath(*Array(20) { 600f + 20f * it to 760f })
+        longPress(150f to 600f, 1100f to 600f, 1100f to 850f, 150f to 850f, 150f to 610f)
+        view.deletePicked()
+        assertEquals(0, view.ink.pages[0]!!.strokes.size)
+        assertEquals(null, picks.last())
+        view.undo()
+        assertEquals("one undo brings both back", 2, view.ink.pages[0]!!.strokes.size)
+
+        longPress(150f to 600f, 1100f to 600f, 1100f to 850f, 150f to 850f, 150f to 610f)
+        assertTrue(view.pickedOnScreen() != null)
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+        downTime = SystemClock.uptimeMillis()
+        finger(MotionEvent.ACTION_DOWN, 1800f, 1300f); finger(MotionEvent.ACTION_UP, 1800f, 1300f)
+        shadowOf(Looper.getMainLooper()).idleFor(400, TimeUnit.MILLISECONDS)
+        assertEquals(null, view.pickedOnScreen())
+        assertEquals("that tap only let go: the controls didn't toggle", 0, taps)
+    }
+
+    @Test fun aLassoRoundNothingPicksNothing() {
+        penPath(*Array(20) { 600f + 20f * it to 1200f })
+        longPress(150f to 400f, 1100f to 400f, 1100f to 600f, 150f to 600f, 150f to 410f)
+        assertEquals(null, view.pickedOnScreen())
+        assertEquals(1, view.ink.pages[0]!!.strokes.size)
     }
 
     @Test fun fingersScrollButAPalmRightAfterThePenIsIgnored() {

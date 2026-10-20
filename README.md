@@ -22,7 +22,8 @@ works on phones too.
   Reading position is remembered for every file.
 - **Pen** — draws with pressure (smooth, tapered strokes), highlighter blends like a real marker,
   eraser. The pen's eraser end or side button always erases. While the pen is drawing, a resting palm is
-  ignored. Two-finger tap = undo. Long-press text → copy / highlight / find.
+  ignored. Two-finger tap = undo. Long-press text → copy / highlight / find. Long-press anywhere else and
+  draw a loop round pen ink (or long-press right on it) to pick it up: drag it to move it, or delete it.
 - **Handwriting → text** (experimental) — the "T" in the ink palette. While it's on, what the pen writes turns
   into typed text, English or Arabic, as soon as the pen pauses (undo brings the handwriting back). Recognised on
   the tablet by Google's ML Kit; its two language models (~40 MB) download the first time. To remove the feature,

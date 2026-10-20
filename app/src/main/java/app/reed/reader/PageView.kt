@@ -10,6 +10,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -59,6 +60,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         fun onTap() {}                                           // a tap that didn't hit anything special
         fun onSearch(found: Boolean?, checked: Int, total: Int) {}   // found = null while still looking
         fun onInkChanged(canUndo: Boolean, canRedo: Boolean) {}
+        fun onInkPicked(box: RectF?) {}                          // screen box of the pen ink picked up to move / delete; null = none
     }
 
     var callbacks: Callbacks = object : Callbacks {}
@@ -278,6 +280,22 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     var onPenStroke: ((page: Int, stroke: Stroke) -> Unit)? = null
     val inking get() = inkGesture
 
+    /** Pen ink picked up with a long press (a lasso round it, or a press right on it), to move or delete: on one page. */
+    private class Picked(val page: Int, val strokes: List<Stroke>, val texts: List<TextNote>) {
+        val items: Set<Any> = (strokes + texts).toHashSet()
+    }
+    private var picked: Picked? = null
+    private var lasso: FloatArrayList? = null          // the lasso being drawn (view points)
+    private var lassoPage = 0
+    private var moving = false                         // a finger (or the pen) is dragging the picked ink
+    private var moveX = 0f; private var moveY = 0f     // where that drag started (view)
+    private var moveDx = 0f; private var moveDy = 0f   // how far it has gone (page points)
+    private val lassoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 1.8f * density; strokeJoin = Paint.Join.ROUND
+        pathEffect = DashPathEffect(floatArrayOf(7 * density, 5 * density), 0f)
+    }
+    private val lassoFill = Paint(Paint.ANTI_ALIAS_FLAG)
+
     /** Handwriting that just turned into typed text: it fades out as the text fades in. */
     private class Morph(val page: Int, val strokes: List<Stroke>, val text: TextNote, val start: Long)
     private var morph: Morph? = null
@@ -335,6 +353,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         texts.clear(); links.clear()
         lastWant = ""; lastText = ""
         selAnchor = null; selFocus = null
+        clearPicked()
         clearSearch()
         currentPage = -1
         invalidate()
@@ -417,6 +436,9 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         if (selAnchor != null && !selecting && !gripDragging) selectionBox()?.let { box ->
             // the copy bar follows the text; once the text is scrolled out of view, the selection ends (bar and all)
             if (box.bottom < 0 || box.top > height || box.right < 0 || box.left > width) clearSelection() else callbacks.onSelectionMoved(box)
+        }
+        if (picked != null && !moving) pickedBox()?.let { box ->
+            if (box.bottom < 0 || box.top > height || box.right < 0 || box.left > width) clearPicked() else callbacks.onInkPicked(box)
         }
         scheduleWants()       // ask for newly visible pages now, not only when the next frame is drawn
         invalidate()
@@ -679,6 +701,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             cursorPaint.color = if (night || blackBackground) Color.WHITE else Color.DKGRAY
             c.drawCircle(hoverX, hoverY, ERASER_RADIUS_DP * density, cursorPaint)
         }
+        drawPicked(c)
         drawGrips(c)
         drawScrollbar(c)
         scheduleWants()
@@ -714,7 +737,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
                 fillPaint.color = inkColor(withAlpha(m.color, MARKER_ALPHA)); setMarkerBlend(fillPaint)
                 m.rects.forEach { c.drawRect(it, fillPaint) }
             }
-            for (s in ink.strokes) if (s.tool == Tool.HIGHLIGHTER) drawStroke(c, s.tool, s.color, s.width, s.path!!)
+            for (s in ink.strokes) if (s.tool == Tool.HIGHLIGHTER) dragged(c, i, s) { drawStroke(c, s.tool, s.color, s.width, s.path!!) }
         }
         clearBlend(fillPaint)
         selectionRects(i)?.let { rs ->
@@ -727,11 +750,11 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             else selectionPaint.xfermode = PorterDuffXfermode(if (night) PorterDuff.Mode.SCREEN else PorterDuff.Mode.MULTIPLY)
             c.drawPath(area, selectionPaint)
         }
-        ink?.strokes?.forEach { s -> if (s.tool == Tool.PEN) drawStroke(c, s.tool, s.color, s.width, s.path!!) }
+        ink?.strokes?.forEach { s -> if (s.tool == Tool.PEN) dragged(c, i, s) { drawStroke(c, s.tool, s.color, s.width, s.path!!) } }
         val m = morph?.takeIf { it.page == i }
         val t = m?.let { ((SystemClock.uptimeMillis() - it.start) / MORPH_MS.toFloat()).coerceIn(0f, 1f) }?.let { it * it * (3 - 2 * it) } ?: 1f
         m?.strokes?.forEach { s -> drawStroke(c, s.tool, s.color, s.width, s.path!!, alpha = 1 - t) }
-        ink?.texts?.forEach { n -> drawNote(c, n, if (n === m?.text) t else 1f) }
+        ink?.texts?.forEach { n -> dragged(c, i, n) { drawNote(c, n, if (n === m?.text) t else 1f) } }
         if (m != null) { if (t < 1f) postInvalidateOnAnimation() else morph = null }
         if (inkGesture && inkPage == i) activePath?.let {
             if (inkTool == Tool.HIGHLIGHTER) drawStroke(c, inkTool, markerColor, markerWidth, it)
@@ -754,6 +777,13 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             if (alpha < 1f) inkPaint.alpha = (inkPaint.alpha * alpha).roundToInt()
             c.drawPath(path, inkPaint)
         }
+    }
+
+    /** Draws an ink item where it is, or where it's being dragged to if it's picked up. */
+    private inline fun dragged(c: Canvas, page: Int, item: Any, draw: () -> Unit) {
+        val p = picked
+        if (!moving || p == null || p.page != page || item !in p.items) return draw()
+        c.save(); c.translate(moveDx, moveDy); draw(); c.restore()
     }
 
     private fun drawNote(c: Canvas, n: TextNote, alpha: Float) {
@@ -806,6 +836,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         }
 
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            if (picked != null) { clearPicked(); return true }
             val hit = locate(e.x, e.y)
             if (hit != null) {
                 val (i, x, y) = hit
@@ -823,9 +854,14 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         }
 
         override fun onLongPress(e: MotionEvent) {
-            val (i, x, y) = locate(e.x, e.y) ?: return
-            val t = texts[i] ?: return
-            val idx = t.charAt(x, y, 3f) ?: return
+            // pen ink right under the finger is picked up (even over text); text is selected; anywhere else starts a lasso
+            if (pickAt(e.x, e.y)) { startMove(e.x, e.y); performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); return }   // same finger: drag it
+            val hit = locate(e.x, e.y)
+            val t = hit?.let { texts[it.first] }
+            val idx = if (hit != null && t != null) t.charAt(hit.second, hit.third, 3f) else null
+            if (hit == null || t == null || idx == null) { startLasso(e.x, e.y); performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); return }
+            val i = hit.first
+            clearPicked()
             val (lo, hi) = t.wordBounds(idx)
             selAnchor = i to lo; selFocus = i to hi
             selecting = true
@@ -882,9 +918,9 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             gripAt(e.x, e.y)?.let { startGripDrag(it, e.x, e.y); return true }
         }
 
-        // --- the pen draws (unless the hand tool is chosen: then it behaves like a finger)
+        // --- the pen draws (unless the hand tool is chosen: then it behaves like a finger); on picked-up ink it moves it
         if (action == MotionEvent.ACTION_DOWN && isPen(e) && penTool(e) != Tool.NONE) {
-            startInk(e)
+            if (onPicked(e.x, e.y)) startMove(e.x, e.y) else startInk(e)
             return true
         }
         if (inkGesture) {
@@ -896,6 +932,16 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             return true         // fingers touching meanwhile (a resting palm) are ignored
         }
 
+        // --- dragging picked-up ink
+        if (moving) {
+            when (action) {
+                MotionEvent.ACTION_MOVE -> dragPicked(e.x, e.y)
+                MotionEvent.ACTION_UP -> dropPicked()
+                MotionEvent.ACTION_CANCEL -> { moving = false; moveDx = 0f; moveDy = 0f; reportPicked(); invalidate() }
+            }
+            return true
+        }
+
         // --- palm rejection: a finger landing right after the pen was used is a palm
         if (action == MotionEvent.ACTION_DOWN) {
             ignoreGesture = !isPen(e) && SystemClock.uptimeMillis() - lastStylusTime < PALM_GUARD_MS
@@ -904,6 +950,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) ignoreGesture = false
             return true
         }
+        if (action == MotionEvent.ACTION_DOWN && onPicked(e.x, e.y)) { startMove(e.x, e.y); return true }
 
         // --- two-finger tap = undo
         when (action) {
@@ -917,6 +964,21 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
                 if (SystemClock.uptimeMillis() - twoFingerStart < 300) undo()
                 twoFingerTap = false
             }
+        }
+
+        // --- the lasso, drawn after a long-press away from text
+        if (lasso != null) {
+            when (action) {
+                MotionEvent.ACTION_MOVE -> {
+                    for (h in 0 until e.historySize) { lasso?.add(e.getHistoricalX(h)); lasso?.add(e.getHistoricalY(h)) }
+                    lasso?.add(e.x); lasso?.add(e.y)
+                    invalidate()
+                }
+                MotionEvent.ACTION_UP -> finishLasso()
+                MotionEvent.ACTION_CANCEL -> { lasso = null; invalidate() }
+            }
+            gestures.onTouchEvent(e)
+            return true
         }
 
         // --- selection drag after a long-press
@@ -960,6 +1022,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         requestUnbufferedDispatch(e)            // every pen sample as it happens, not once per frame
         scroller.forceFinished(true)
         clearSelection()
+        clearPicked()
         inkGesture = true
         inkTool = tool
         inkPage = i
@@ -1058,8 +1121,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     private fun flattenPressure(points: FloatArray) = points.copyOf().also { for (i in 2 until it.size step 3) it[i] = 1f }
 
-    fun undo() { val p = ink.undo(); if (p >= 0) { notifyInk(); invalidate() } }
-    fun redo() { val p = ink.redo(); if (p >= 0) { notifyInk(); invalidate() } }
+    fun undo() { clearPicked(); val p = ink.undo(); if (p >= 0) { notifyInk(); invalidate() } }
+    fun redo() { clearPicked(); val p = ink.redo(); if (p >= 0) { notifyInk(); invalidate() } }
     private fun notifyInk() = callbacks.onInkChanged(ink.canUndo, ink.canRedo)
 
     /** (page, x, y) in page points under a view point, or null outside the pages. */
@@ -1224,6 +1287,129 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         clearSelection()
     }
 
+    // ================================================================== picking up pen ink (to move or delete it)
+
+    /** Pen strokes and typed text right under a view point: picked up. False if there's none there. */
+    private fun pickAt(vx: Float, vy: Float): Boolean {
+        val (i, x, y) = locate(vx, vy) ?: return false
+        val page = ink.pages[i] ?: return false
+        val r = PICK_DP * density / zoom
+        val strokes = page.strokes.filter { it.tool == Tool.PEN && InkGeometry.hits(it, x, y, r) }    // (not highlighter: that's over text you may want to select)
+        val texts = page.texts.filter { it.contains(x, y, r) }
+        if (strokes.isEmpty() && texts.isEmpty()) return false
+        pick(Picked(i, strokes, texts))
+        return true
+    }
+
+    private fun startLasso(vx: Float, vy: Float) {
+        clearSelection(); clearPicked()
+        lassoPage = pageAtY(vy + offY)
+        lasso = FloatArrayList().apply { add(vx); add(vy) }
+        invalidate()
+    }
+
+    /** The lasso closes: what's mostly inside it (on the page where it began) is picked up. */
+    private fun finishLasso() {
+        val pts = lasso?.toArray() ?: return
+        lasso = null
+        invalidate()
+        val r = rects.getOrNull(lassoPage) ?: return
+        var len = 0f
+        for (k in 2 until pts.size step 2) len += hypot(pts[k] - pts[k - 2], pts[k + 1] - pts[k - 1])
+        if (len < 24 * density) return                     // it hardly moved: nothing was drawn round
+        val outline = FloatArray(pts.size) { k -> if (k % 2 == 0) (pts[k] + offX - r.left) / zoom else (pts[k] + offY - r.top) / zoom }
+        val page = ink.pages[lassoPage] ?: return
+        val strokes = page.strokes.filter { s ->
+            val n = s.points.size / 3
+            var inside = 0
+            for (k in 0 until n) if (InkGeometry.inside(outline, s.points[3 * k], s.points[3 * k + 1])) inside++
+            inside * 2 >= n
+        }
+        val texts = page.texts.filter { InkGeometry.inside(outline, it.box.centerX(), it.box.centerY()) }
+        if (strokes.isNotEmpty() || texts.isNotEmpty()) pick(Picked(lassoPage, strokes, texts))
+    }
+
+    private fun pick(p: Picked) {
+        clearSelection()
+        picked = p; moving = false; moveDx = 0f; moveDy = 0f
+        reportPicked()
+        invalidate()
+    }
+
+    private fun reportPicked() = callbacks.onInkPicked(if (moving) null else pickedBox())
+
+    /** Is a view point on the picked ink (its box, with a little room)? */
+    private fun onPicked(vx: Float, vy: Float): Boolean {
+        val box = pickedBox() ?: return false
+        val pad = 10 * density
+        return vx in box.left - pad..box.right + pad && vy in box.top - pad..box.bottom + pad
+    }
+
+    /** One box round the picked ink, where it is on screen now (following a drag). */
+    private fun pickedBox(): RectF? {
+        val p = picked ?: return null
+        val r = rects.getOrNull(p.page) ?: return null
+        val b = (p.strokes.map { it.bounds } + p.texts.map { it.box }).reduceOrNull { a, c -> RectF(a).apply { union(c) } } ?: return null
+        return RectF(r.left + (b.left + moveDx) * zoom - offX, r.top + (b.top + moveDy) * zoom - offY,
+            r.left + (b.right + moveDx) * zoom - offX, r.top + (b.bottom + moveDy) * zoom - offY)
+    }
+
+    private fun startMove(vx: Float, vy: Float) {
+        scroller.forceFinished(true)
+        moving = true; moveX = vx; moveY = vy; moveDx = 0f; moveDy = 0f
+        reportPicked()                                       // the bar steps aside while it's dragged
+    }
+
+    private fun dragPicked(vx: Float, vy: Float) {
+        moveDx = (vx - moveX) / zoom; moveDy = (vy - moveY) / zoom
+        invalidate()
+    }
+
+    private fun dropPicked() {
+        val p = picked
+        moving = false
+        if (p != null && (moveDx != 0f || moveDy != 0f)) {
+            val (strokes, texts) = ink.move(p.page, p.strokes, p.texts, moveDx, moveDy)
+            picked = Picked(p.page, strokes, texts)
+            notifyInk()
+        }
+        moveDx = 0f; moveDy = 0f
+        reportPicked()
+        invalidate()
+    }
+
+    fun deletePicked() {
+        val p = picked ?: return
+        ink.delete(p.page, p.strokes, p.texts)
+        notifyInk()
+        clearPicked()
+    }
+
+    fun clearPicked() {
+        if (picked == null && lasso == null) return
+        picked = null; lasso = null; moving = false; moveDx = 0f; moveDy = 0f
+        callbacks.onInkPicked(null)
+        invalidate()
+    }
+
+    private fun drawPicked(c: Canvas) {
+        val color = app.reed.ui.Reed.secondary.toArgb()
+        lasso?.let { l ->
+            if (l.size < 4) return@let
+            val path = Path().apply { moveTo(l[0], l[1]); for (k in 2 until l.size step 2) lineTo(l[k], l[k + 1]) }
+            lassoFill.color = withAlpha(color, 34); c.drawPath(path, lassoFill)
+            lassoPaint.color = color; c.drawPath(path, lassoPaint)
+        }
+        val box = pickedBox() ?: return
+        box.inset(-6 * density, -6 * density)
+        val corner = 8 * density
+        lassoFill.color = withAlpha(color, 26); c.drawRoundRect(box, corner, corner, lassoFill)
+        lassoPaint.color = color; c.drawRoundRect(box, corner, corner, lassoPaint)
+    }
+
+    // ---- for tests
+    internal fun pickedOnScreen(): RectF? = pickedBox()
+
     // ================================================================== search
 
     fun hasSearch() = query.isNotEmpty()
@@ -1283,6 +1469,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         const val FLIP_MS = 280L              // ← / → glide to the next whole page this fast
         const val GRIP_KNOB_DP = 7.5f         // the round knob at each end of selected text
         const val GRIP_TOUCH_DP = 24f         // how close a finger has to land to take hold of it
+        const val PICK_DP = 10f               // how close to pen ink a long press picks it up
         val BACKDROP = Color.rgb(20, 22, 30)
 
         fun round3(v: Float) = (v * 1000).roundToInt() / 1000f

@@ -156,6 +156,27 @@ class AppScreenshotsTest {
         compose.onAllNodesWithContentDescription("Contents").assertCountEquals(0)
         assertFalse("…and goes with them", navBar())
 
+        // long-press in the margin and draw a loop round the ink: it's picked up, with a bar to delete it
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+        val t0 = SystemClock.uptimeMillis()
+        fun lasso(action: Int, x: Float, y: Float, t: Long) = view.dispatchTouchEvent(MotionEvent.obtain(t0, t, action, x, y, 0))
+        lasso(MotionEvent.ACTION_DOWN, 150f, 420f, t0)
+        shadowOf(Looper.getMainLooper()).idleFor(800, TimeUnit.MILLISECONDS)          // long-press
+        val loop = listOf(150f to 420f, 1750f to 420f, 1750f to 880f, 150f to 880f, 150f to 430f)
+        var t = SystemClock.uptimeMillis()
+        for (k in 1 until loop.size) for (j in 1..10) {
+            val (ax, ay) = loop[k - 1]; val (bx, by) = loop[k]
+            lasso(MotionEvent.ACTION_MOVE, ax + (bx - ax) * j / 10, ay + (by - ay) * j / 10, t++)
+        }
+        lasso(MotionEvent.ACTION_UP, 150f, 430f, t)
+        compose.mainClock.advanceTimeBy(400)
+        shot("06-reader-ink-picked")
+        compose.onNodeWithContentDescription("Delete").performClick()
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals("both strokes deleted", 0, view.ink.pages[view.currentPage()]?.strokes?.size ?: 0)
+        compose.onAllNodesWithContentDescription("Delete").assertCountEquals(0)
+        view.undo()
+
         // select a word: the copy bar sits just above it; scroll it out of view and the bar goes too
         val page = view.currentPage()
         waitFor { view.hasText(page) }
@@ -166,7 +187,7 @@ class AppScreenshotsTest {
         shadowOf(Looper.getMainLooper()).idleFor(800, TimeUnit.MILLISECONDS)          // long-press
         finger(MotionEvent.ACTION_UP, word.y, down + 800)
         compose.mainClock.advanceTimeBy(400)
-        shot("06-reader-selection")
+        shot("07-reader-selection")
         val bar = compose.onNodeWithContentDescription("Copy").fetchSemanticsNode().boundsInRoot
         assertTrue("bar above the word: $bar vs ${word.y}", bar.bottom < word.y && bar.bottom > word.y - 200)
         val x = if (word.x < 1280) 2000f else 400f

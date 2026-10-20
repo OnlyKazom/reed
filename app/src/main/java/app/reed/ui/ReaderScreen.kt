@@ -127,6 +127,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     var searchStatus by remember { mutableStateOf("") }
     var selText by remember { mutableStateOf<String?>(null) }
     var selBox by remember { mutableStateOf(RectF()) }          // where the selected text is on screen; follows it as the pages move
+    var inkPicked by remember { mutableStateOf(false) }         // pen ink picked up (long press) to move or delete
+    var inkBox by remember { mutableStateOf(RectF()) }
     var page by remember { mutableIntStateOf(0) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var canUndo by remember { mutableStateOf(false) }
@@ -185,6 +187,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             override fun onZoom(zoom_: Float, fit_: String?) { zoom = zoom_ }
             override fun onSelection(text: String?, anchor: RectF?) { selText = if (anchor != null) text else null; anchor?.let { selBox = it } }
             override fun onSelectionMoved(anchor: RectF) { selBox = anchor }
+            override fun onInkPicked(box: RectF?) { inkPicked = box != null; box?.let { inkBox = it } }
             override fun onTap() { if (!pressClosedPanel) ui = !ui }      // a tap on the page shows / hides the controls
             override fun onSearch(found: Boolean?, checked: Int, total: Int) {
                 searchStatus = when (found) { null -> "Searching… ${100 * checked / maxOf(total, 1)}%"; true -> ""; false -> "No matches" }
@@ -247,6 +250,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             searchOpen -> { searchOpen = false; view.clearSearch() }
             tocOpen -> tocOpen = false
             selText != null -> view.clearSelection()
+            inkPicked -> view.clearPicked()
             view.hasSearch() -> view.clearSearch()
             ui -> ui = false
             else -> onBack()
@@ -328,6 +332,13 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         }, onHighlight = { c -> view.highlightSelection(c) }, onSearch = {
             selText?.let { text -> query = text.lines().first().take(60); searchOpen = true; view.clearSelection(); view.find(query) }
         })
+
+        // picked-up pen ink: drag it to move it, or delete it from here
+        FloatingBar(inkPicked, { inkBox }, top = if (ui) 80.dp else 8.dp) {
+            Row(Modifier.height(56.dp).panel(RoundedCornerShape(28.dp)).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconBtn("trash", "Delete", { view.deletePicked() })
+            }
+        }
 
         if (opening) Box(Modifier.align(Alignment.Center).panel().padding(horizontal = 22.dp, vertical = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -526,29 +537,35 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, status: String, 
  */
 @Composable
 private fun SelectionBar(shown: Boolean, anchor: () -> RectF, top: Dp, onCopy: () -> Unit, onHighlight: (Int) -> Unit, onSearch: () -> Unit) {
+    FloatingBar(shown, anchor, top) {
+        Row(Modifier.height(56.dp).panel(RoundedCornerShape(28.dp)).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            IconBtn("copy", "Copy", onCopy)
+            Reed.markerColors.take(4).forEach { c ->
+                Box(Modifier.size(36.dp).clip(CircleShape).clickable { onHighlight(c) }.padding(6.dp).clip(CircleShape).background(Color(c)))
+            }
+            IconBtn("search", "Find this", onSearch)
+        }
+    }
+}
+
+/** A small bar floating just above something on the page (below it if there's no room), following it as the pages move. */
+@Composable
+private fun FloatingBar(shown: Boolean, anchor: () -> RectF, top: Dp, content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(shown, enter = fadeIn(tween(150)) + scaleIn(tween(180), initialScale = 0.9f),
             exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.94f),
             modifier = Modifier.layout { m, c ->
                 val bar = m.measure(c.copy(minWidth = 0, minHeight = 0))
                 layout(bar.width, bar.height) {
-                    val a = anchor()           // read while placing: following the text only moves the bar, nothing is rebuilt
+                    val a = anchor()           // read while placing: following it only moves the bar, nothing is rebuilt
                     val edge = 8.dp.roundToPx(); val gap = 24.dp.roundToPx(); val minY = top.roundToPx()   // gap: room for the grips' knobs
                     val x = (a.centerX() - bar.width / 2f).roundToInt().coerceIn(edge, maxOf(edge, c.maxWidth - bar.width - edge))
                     val above = a.top.roundToInt() - gap - bar.height
                     val y = (if (above >= minY) above else a.bottom.roundToInt() + gap).coerceIn(minY, maxOf(minY, c.maxHeight - bar.height - edge))
                     bar.place(x, y)
                 }
-            }) {
-            Row(Modifier.height(56.dp).panel(RoundedCornerShape(28.dp)).padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                IconBtn("copy", "Copy", onCopy)
-                Reed.markerColors.take(4).forEach { c ->
-                    Box(Modifier.size(36.dp).clip(CircleShape).clickable { onHighlight(c) }.padding(6.dp).clip(CircleShape).background(Color(c)))
-                }
-                IconBtn("search", "Find this", onSearch)
-            }
-        }
+            }) { content() }
     }
 }
 

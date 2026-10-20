@@ -111,6 +111,8 @@ class InkDoc(private val file: File?) {
         class RemoveMarks(page: Int, val marks: List<Pair<Int, TextMark>>) : Edit(page)
         class ToText(page: Int, val strokes: List<Pair<Int, Stroke>>, val text: TextNote) : Edit(page)
         class RemoveTexts(page: Int, val texts: List<Pair<Int, TextNote>>) : Edit(page)
+        class Move(page: Int, val strokes: List<Pair<Stroke, Stroke>>, val texts: List<Pair<TextNote, TextNote>>) : Edit(page)   // (before, after)
+        class Delete(page: Int, val strokes: List<Pair<Int, Stroke>>, val texts: List<Pair<Int, TextNote>>) : Edit(page)
     }
 
     val canUndo get() = undo.isNotEmpty()
@@ -129,6 +131,22 @@ class InkDoc(private val file: File?) {
         if (found.any { it.first < 0 }) return false
         Edit.ToText(page, found, text).let { apply(it); record(it) }
         return true
+    }
+
+    /** Move strokes and typed text by (dx, dy) page points, as one undo step. Returns them where they are now. */
+    fun move(page: Int, strokes: List<Stroke>, texts: List<TextNote>, dx: Float, dy: Float): Pair<List<Stroke>, List<TextNote>> {
+        val moved = strokes.map { s -> s to Stroke(s.tool, s.color, s.width, s.points.copyOf().also { p -> for (i in p.indices step 3) { p[i] += dx; p[i + 1] += dy } }) }
+        val movedTexts = texts.map { t -> t to TextNote(t.text, t.color, t.size, RectF(t.box).apply { offset(dx, dy) }) }
+        Edit.Move(page, moved, movedTexts).let { apply(it); record(it) }
+        return moved.map { it.second } to movedTexts.map { it.second }
+    }
+
+    /** Delete strokes and typed text, as one undo step. */
+    fun delete(page: Int, strokes: List<Stroke>, texts: List<TextNote>) {
+        val ink = pages[page] ?: return
+        val e = Edit.Delete(page, strokes.map { ink.strokes.indexOf(it) to it }.filter { it.first >= 0 },
+            texts.map { ink.texts.indexOf(it) to it }.filter { it.first >= 0 })
+        if (e.strokes.isNotEmpty() || e.texts.isNotEmpty()) { apply(e); record(e) }
     }
 
     /** Remove strokes, text highlights and typed text under (x, y) within radius (page points). Returns true if anything went. */
@@ -159,7 +177,17 @@ class InkDoc(private val file: File?) {
             is Edit.RemoveMarks -> e.marks.map { it.second }.toSet().let { gone -> ink.marks.removeAll { it in gone } }
             is Edit.ToText -> { e.strokes.map { it.second }.toSet().let { gone -> ink.strokes.removeAll { it in gone } }; ink.texts += e.text }
             is Edit.RemoveTexts -> e.texts.map { it.second }.toSet().let { gone -> ink.texts.removeAll { it in gone } }
+            is Edit.Move -> { swap(ink.strokes, e.strokes); swap(ink.texts, e.texts) }
+            is Edit.Delete -> {
+                e.strokes.map { it.second }.toSet().let { gone -> ink.strokes.removeAll { it in gone } }
+                e.texts.map { it.second }.toSet().let { gone -> ink.texts.removeAll { it in gone } }
+            }
         }
+    }
+
+    /** Each `first` in the list is replaced by its `second`, in the same place. */
+    private fun <T> swap(list: MutableList<T>, pairs: List<Pair<T, T>>) {
+        for ((from, to) in pairs) { val i = list.indexOf(from); if (i >= 0) list[i] = to }
     }
 
     private fun revert(e: Edit) {
@@ -171,6 +199,11 @@ class InkDoc(private val file: File?) {
             is Edit.RemoveMarks -> e.marks.sortedBy { it.first }.forEach { (i, m) -> ink.marks.add(min(i, ink.marks.size), m) }
             is Edit.ToText -> { ink.texts.remove(e.text); e.strokes.sortedBy { it.first }.forEach { (i, s) -> ink.strokes.add(min(i, ink.strokes.size), s) } }
             is Edit.RemoveTexts -> e.texts.sortedBy { it.first }.forEach { (i, t) -> ink.texts.add(min(i, ink.texts.size), t) }
+            is Edit.Move -> { swap(ink.strokes, e.strokes.map { it.second to it.first }); swap(ink.texts, e.texts.map { it.second to it.first }) }
+            is Edit.Delete -> {
+                e.strokes.sortedBy { it.first }.forEach { (i, s) -> ink.strokes.add(min(i, ink.strokes.size), s) }
+                e.texts.sortedBy { it.first }.forEach { (i, t) -> ink.texts.add(min(i, ink.texts.size), t) }
+            }
         }
     }
 
@@ -318,6 +351,18 @@ object InkGeometry {
             if (segmentDistance(x, y, pts[3 * i], pts[3 * i + 1], pts[3 * j], pts[3 * j + 1]) <= radius + half) return true
         }
         return false
+    }
+
+    /** Is (x, y) inside the closed outline through these x, y pairs (a lasso)? */
+    fun inside(outline: FloatArray, x: Float, y: Float): Boolean {
+        var inside = false
+        var j = outline.size - 2
+        for (i in outline.indices step 2) {
+            val xi = outline[i]; val yi = outline[i + 1]; val xj = outline[j]; val yj = outline[j + 1]
+            if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside
+            j = i
+        }
+        return inside
     }
 
     fun segmentDistance(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
