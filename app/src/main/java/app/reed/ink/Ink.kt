@@ -4,6 +4,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -63,13 +64,13 @@ class TextMark(val color: Int, val rects: List<RectF>, val text: String) {
 }
 
 /**
- * Typed text on the page (handwriting turned into text): its box in page points, font size and colour, and how far
- * it's turned (degrees, clockwise, about the box's centre).
+ * Typed text on the page (handwriting turned into text): its box in page points, font size and colour, how far
+ * it's turned (degrees, clockwise, about the box's centre) and its font (a NoteFonts id; "" = the system font).
  */
-class TextNote(val text: String, val color: Int, val size: Float, val box: RectF, val angle: Float = 0f) {
+class TextNote(val text: String, val color: Int, val size: Float, val box: RectF, val angle: Float = 0f, val font: String = "") {
     fun toJson(): JSONObject = JSONObject().put("s", text).put("c", color).put("z", size.toDouble())
         .put("r", JSONArray(listOf(box.left, box.top, box.right, box.bottom).map { it.toDouble() }))
-        .apply { if (angle != 0f) put("a", angle.toDouble()) }
+        .apply { if (angle != 0f) put("a", angle.toDouble()); if (font.isNotEmpty()) put("f", font) }
 
     /** The upright box round it (turned text takes more room). */
     val bounds: RectF get() = if (angle == 0f) box else RectF(box).also { turn(angle).mapRect(it) }
@@ -83,23 +84,23 @@ class TextNote(val text: String, val color: Int, val size: Float, val box: RectF
     private fun turn(degrees: Float) = Matrix().apply { setRotate(degrees, box.centerX(), box.centerY()) }
 
     companion object {
-        /** The paint that measures and draws typed text (the system font; Arabic is shaped and runs right to left). */
-        fun paint(size: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size }
+        /** The paint that measures and draws typed text (Arabic is shaped and runs right to left). */
+        fun paint(size: Float, typeface: Typeface? = null) = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; this.typeface = typeface }
 
-        /** Text set from x (its right edge for right-to-left text, else its left edge), centred on cy. */
-        fun make(text: String, color: Int, size: Float, x: Float, cy: Float, rtl: Boolean): TextNote {
-            val p = paint(size)
+        /** Text set from x (its right edge for right-to-left text, else its left edge), centred on cy, in a font (`typeface` is it). */
+        fun make(text: String, color: Int, size: Float, x: Float, cy: Float, rtl: Boolean, font: String = "", typeface: Typeface? = null): TextNote {
+            val p = paint(size, typeface)
             val w = p.measureText(text)
             val h = p.descent() - p.ascent()
             val left = if (rtl) x - w else x
-            return TextNote(text, color, size, RectF(left, cy - h / 2, left + w, cy + h / 2))
+            return TextNote(text, color, size, RectF(left, cy - h / 2, left + w, cy + h / 2), font = font)
         }
 
         fun fromJson(o: JSONObject): TextNote {
             val r = o.getJSONArray("r")
             return TextNote(o.getString("s"), o.getInt("c"), o.getDouble("z").toFloat(),
                 RectF(r.getDouble(0).toFloat(), r.getDouble(1).toFloat(), r.getDouble(2).toFloat(), r.getDouble(3).toFloat()),
-                o.optDouble("a", 0.0).toFloat())
+                o.optDouble("a", 0.0).toFloat(), o.optString("f", ""))
         }
     }
 }
@@ -165,7 +166,7 @@ class InkDoc(private val file: File?) {
         val movedTexts = texts.map { t ->
             val c = floatArrayOf(t.box.centerX(), t.box.centerY()).also { m.mapPoints(it) }
             val w = t.box.width() * scale / 2; val h = t.box.height() * scale / 2
-            t to TextNote(t.text, t.color, t.size * scale, RectF(c[0] - w, c[1] - h, c[0] + w, c[1] + h), t.angle + angle)
+            t to TextNote(t.text, t.color, t.size * scale, RectF(c[0] - w, c[1] - h, c[0] + w, c[1] + h), t.angle + angle, t.font)
         }
         Edit.Reshape(page, moved, movedTexts).let { apply(it); record(it) }
         return moved.map { it.second } to movedTexts.map { it.second }

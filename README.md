@@ -27,7 +27,8 @@ works on phones too.
   with two fingers (anywhere) to resize and turn it, or delete it.
 - **Handwriting → text** (experimental) — the "T" in the ink palette. While it's on, what the pen writes turns
   into typed text, English or Arabic, as soon as the pen pauses (undo brings the handwriting back). Recognised on
-  the tablet by Google's ML Kit; its two language models (~40 MB) download the first time. To remove the feature,
+  the tablet by Google's ML Kit; its two language models (~40 MB) download the first time. Hold the "T" to pick the
+  typed text's font (Default, Handwriting, Amiri, IBM Plex, Cairo, Kufi — all English + Arabic). To remove the feature,
   see the note at the top of `app/src/main/java/app/reed/ink/Handwriting.kt`.
 - **Formats** — PDF, XPS, EPUB, MOBI, FB2, CBZ, SVG, PNG/JPG/GIF/BMP/TIFF/WebP (same engine as desktop
   reed: MuPDF). PowerPoint isn't supported here (desktop reed uses LibreOffice for that).

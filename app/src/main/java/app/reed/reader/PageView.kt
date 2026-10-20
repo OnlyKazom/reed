@@ -31,6 +31,7 @@ import android.widget.OverScroller
 import androidx.input.motionprediction.MotionEventPredictor
 import app.reed.ink.InkDoc
 import app.reed.ink.InkGeometry
+import app.reed.ink.NoteFonts
 import app.reed.ink.Stroke
 import app.reed.ink.TextMark
 import app.reed.ink.TextNote
@@ -798,6 +799,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     private fun drawNote(c: Canvas, n: TextNote, alpha: Float) {
         notePaint.textSize = n.size
+        notePaint.typeface = NoteFonts.typeface(context.assets, n.font)
         notePaint.color = inkColor(n.color)
         if (alpha < 1f) notePaint.alpha = (notePaint.alpha * alpha).roundToInt()
         if (n.angle != 0f) { c.save(); c.rotate(n.angle, n.box.centerX(), n.box.centerY()) }

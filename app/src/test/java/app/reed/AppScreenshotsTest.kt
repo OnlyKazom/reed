@@ -14,6 +14,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.longClick
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
@@ -135,6 +138,14 @@ class AppScreenshotsTest {
         compose.mainClock.advanceTimeBy(600)
         shot("04-reader-controls-and-ink")
         assertTrue("the navigation bar (Circle to Search) comes with the controls", navBar())
+        // holding the T (handwriting → text) opens its fonts; picking one keeps it for typed text from then on
+        compose.onNodeWithContentDescription("Handwriting → text (experimental)").performTouchInput { longClick() }
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNode(isPopup()).captureRoboImage(File(TestSupport.shots, "04b-reader-text-fonts.png").path)     // (the menu is a pop-up window)
+        compose.onNodeWithText("Amiri").performClick()
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals("amiri", AppData.get(ApplicationProvider.getApplicationContext()).prefs.getString("hand_font", null))
+        compose.onAllNodesWithText("Font for typed text").assertCountEquals(0)
         // Share hands the book itself to the app picked in the system's share sheet
         compose.onNodeWithContentDescription("Share").performClick()
         val chooser = shadowOf(compose.activity).nextStartedActivity

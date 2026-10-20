@@ -113,6 +113,18 @@ class InkTest {
         assertEquals(listOf(note), doc.pages[0]!!.texts)
     }
 
+    /** Typed text keeps its font: saved, and through a move, resize or turn. */
+    @Test fun typedTextKeepsItsFont() {
+        val f = File(TestSupport.createTempDir(), "ink.json")
+        val doc = InkDoc(f)
+        val note = TextNote("hi", 0, 10f, RectF(0f, 0f, 20f, 10f), font = "amiri")
+        doc.page(0).texts += note
+        val (_, moved) = doc.transform(0, emptyList(), listOf(note), android.graphics.Matrix().apply { setScale(2f, 2f) })
+        assertEquals("amiri", moved[0].font)
+        doc.save()
+        assertEquals("amiri", InkDoc.load(f).pages[0]!!.texts.single().font)
+    }
+
     /** The bug seen on the tablet: white holes at sharp turns and stroke tips. Every centre-line point must be inked. */
     @Test fun noHolesAtSharpTurnsOrTips() {
         val shapes = mapOf(

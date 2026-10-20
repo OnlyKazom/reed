@@ -9,6 +9,8 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import app.reed.ink.Handwriting
+import app.reed.ink.NoteFonts
+import app.reed.ink.TextNote
 import app.reed.ink.Recognizer
 import app.reed.ink.Stroke
 import app.reed.ink.Tool
@@ -153,6 +155,28 @@ class HandwritingTest {
         assertEquals("pieces going leftwards are Arabic", true, Handwriting.rightToLeft(listOf(s(90f, 10f, 60f, 20f), s(50f, 10f, 30f, 20f), s(20f, 5f, 0f, 20f))))
         assertEquals("one joined piece drawn leftwards is Arabic", true, Handwriting.rightToLeft(listOf(s(90f, 10f, 70f, 25f, 40f, 15f, 5f, 25f), s(50f, 35f, 51f, 35f))))
         assertEquals("one joined piece drawn rightwards is English", false, Handwriting.rightToLeft(listOf(s(5f, 25f, 40f, 15f, 70f, 25f, 90f, 10f))))
+    }
+
+    /** Typed text comes in the chosen font, measured in it (so its box fits it); every font draws English and Arabic. */
+    @Test fun typedTextComesInTheChosenFont() {
+        Handwriting(view, recognizer) { "amiri" }
+        piece(600f, 900f, 900f)
+        idle(1100)
+        val t = texts.single()
+        assertEquals("amiri", t.font)
+        val amiri = NoteFonts.typeface(view.context.assets, "amiri")
+        assertEquals(TextNote.paint(t.size, amiri).measureText("hello"), t.box.width(), 0.01f)
+        assertTrue("Amiri isn't the system font", TextNote.paint(100f, amiri).measureText("hello") != TextNote.paint(100f).measureText("hello"))
+        // every font, one under the other, for the eye
+        view.undo(); view.ink.page(0).strokes.clear()
+        NoteFonts.all.forEachIndexed { k, f ->
+            view.ink.page(0).texts += TextNote.make("${f.name}: Hello  مرحبا", 0xff1a1d29.toInt(), 22f, 40f, 40f + 34f * k, false, f.id, NoteFonts.typeface(view.context.assets, f.id))
+        }
+        val b = Bitmap.createBitmap(2560, 1600, Bitmap.Config.ARGB_8888)
+        val end = System.currentTimeMillis() + 20000
+        while (!view.hasVisiblePages() && System.currentTimeMillis() < end) { view.draw(Canvas(b)); idle(20); Thread.sleep(10) }
+        view.draw(Canvas(b))
+        FileOutputStream(File(TestSupport.shots, "typed-text-fonts.png")).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     @Test fun switchedOffNothingChanges() {

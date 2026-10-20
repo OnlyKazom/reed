@@ -19,6 +19,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
@@ -88,12 +89,13 @@ import app.reed.data.AppData
 @Composable
 fun IconBtn(
     icon: String, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    selected: Boolean = false, enabled: Boolean = true, tint: Color = Reed.text, size: Dp = 44.dp,
+    selected: Boolean = false, enabled: Boolean = true, tint: Color = Reed.text, size: Dp = 44.dp, onLongClick: (() -> Unit)? = null,
 ) {
     Box(
         modifier.size(size).clip(RoundedCornerShape(12.dp))
             .background(if (selected) Reed.secondary(0.38f) else Color.Transparent)
-            .clickable(enabled = enabled, onClick = onClick),
+            .then(if (onLongClick != null) Modifier.combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
+                  else Modifier.clickable(enabled = enabled, onClick = onClick)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(ReedIcons.get(icon), contentDescription, Modifier.size(size * 0.5f), tint = if (enabled) tint else tint.copy(alpha = 0.35f))

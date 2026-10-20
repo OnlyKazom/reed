@@ -62,6 +62,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.combinedClickable
@@ -101,6 +104,7 @@ import app.reed.data.AppData
 import app.reed.data.Formats
 import app.reed.ink.Handwriting     // handwriting → text (experimental)
 import app.reed.ink.MlKitRecognizer     // handwriting → text (experimental)
+import app.reed.ink.NoteFonts
 import app.reed.ink.Tool
 import app.reed.pdf.DocEngine
 import app.reed.pdf.DocInfo
@@ -141,6 +145,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     var markerColor by remember { mutableIntStateOf(data.int("marker_color", Reed.markerColors[0])) }
     var markerWidth by remember { mutableFloatStateOf(data.float("marker_width", Reed.markerWidths[1])) }
     var handText by remember { mutableStateOf(data.bool("hand_text", false)) }     // handwriting → text (experimental)
+    var handFont by remember { mutableStateOf(data.prefs.getString("hand_font", "") ?: "") }     // handwriting → text (experimental)
     val popups = remember { HashMap<String, Rect>() }
     var pressClosedPanel by remember { mutableStateOf(false) }     // the last press only closed the contents / search
     var tocWidth by remember { mutableFloatStateOf(data.float("toc_width", 340f)) }
@@ -208,7 +213,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         data.setBool("hand_text", handText)
         if (!handText) return@DisposableEffect onDispose {}
         val ml = MlKitRecognizer()
-        val hw = Handwriting(view, ml)
+        val hw = Handwriting(view, ml) { handFont }
         ml.prepare(downloading = { Toast.makeText(context, "Downloading handwriting recognition (English + Arabic, about 40 MB)…", Toast.LENGTH_LONG).show() }) { ok ->
             if (!ok) { Toast.makeText(context, "Couldn't download handwriting recognition — check the internet", Toast.LENGTH_LONG).show(); handText = false }
         }
@@ -298,7 +303,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 84.dp, end = 18.dp, bottom = 14.dp)) {
             InkPalette(tool, { tool = it }, penColor, { penColor = it }, penWidth, { penWidth = it }, markerColor, { markerColor = it },
                 markerWidth, { markerWidth = it }, canUndo, canRedo, { view.undo() }, { view.redo() },
-                handText, { handText = !handText })     // handwriting → text (experimental)
+                handText, { handText = !handText },     // handwriting → text (experimental)
+                handFont, { handFont = it; data.prefs.edit().putString("hand_font", it).apply() })
         }
 
 
@@ -397,7 +403,7 @@ private fun InkPalette(
     tool: Tool, onTool: (Tool) -> Unit, penColor: Int, onPenColor: (Int) -> Unit, penWidth: Float, onPenWidth: (Float) -> Unit,
     markerColor: Int, onMarkerColor: (Int) -> Unit, markerWidth: Float, onMarkerWidth: (Float) -> Unit,
     canUndo: Boolean, canRedo: Boolean, onUndo: () -> Unit, onRedo: () -> Unit,
-    handText: Boolean, onHandText: () -> Unit,     // handwriting → text (experimental)
+    handText: Boolean, onHandText: () -> Unit, handFont: String, onHandFont: (String) -> Unit,     // handwriting → text (experimental)
 ) {
     @Composable fun Divider() = Box(Modifier.padding(vertical = 6.dp).width(24.dp).height(1.dp).background(Reed.border))
     // a slim column down the right edge (it scrolls if the screen is too short for it)
@@ -425,9 +431,35 @@ private fun InkPalette(
             }
         }
         Divider()
-        IconBtn("text", "Handwriting → text (experimental)", onHandText, selected = handText, size = 38.dp)     // handwriting → text (experimental)
+        Box {     // handwriting → text (experimental): a tap switches it on / off, holding it opens its fonts
+            var fonts by remember { mutableStateOf(false) }
+            IconBtn("text", "Handwriting → text (experimental)", onHandText, selected = handText, size = 38.dp, onLongClick = { fonts = true })
+            FontMenu(fonts, { fonts = false }, handFont) { onHandFont(it); fonts = false }
+        }
         IconBtn("undo", "Undo", onUndo, enabled = canUndo, size = 38.dp)
         IconBtn("redo", "Redo", onRedo, enabled = canRedo, size = 38.dp)
+    }
+}
+
+/** Handwriting → text (experimental): the fonts its typed text can come in, each shown in itself, English and Arabic. */
+@Composable
+private fun FontMenu(expanded: Boolean, onDismiss: () -> Unit, current: String, onPick: (String) -> Unit) {
+    val assets = LocalContext.current.assets
+    ReedMenu(expanded, onDismiss) {
+        Text("Font for typed text", style = Reed.small, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp))
+        NoteFonts.all.forEach { f ->
+            val family = remember(f.id) { FontFamily(androidx.compose.ui.text.font.Typeface(NoteFonts.typeface(assets, f.id))) }
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(f.name, style = Reed.small)
+                        Text("Hello  مرحبا", fontFamily = family, fontSize = 22.sp, color = Reed.text)
+                    }
+                },
+                onClick = { onPick(f.id) },
+                trailingIcon = if (f.id == current) ({ Icon(ReedIcons.get("check"), "Chosen", Modifier.size(20.dp), tint = Reed.accent) }) else null,
+            )
+        }
     }
 }
 

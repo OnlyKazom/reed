@@ -24,8 +24,9 @@ import kotlin.math.min
  * Ink, on the tablet itself; each language's model is downloaded once (about 20 MB each).
  *
  * To remove it: delete this file and HandwritingTest.kt, the ML Kit line in app/build.gradle.kts, and the lines marked
- * "handwriting → text (experimental)" in ReaderScreen.kt. Text already made stays on the pages: typed text is ordinary
- * page ink (TextNote in Ink.kt), and an undo still brings the handwriting back.
+ * "handwriting → text (experimental)" in ReaderScreen.kt (the T button, its font menu and the "text" icon go with
+ * them). Text already made stays on the pages: typed text is ordinary page ink (TextNote in Ink.kt, fonts in
+ * NoteFonts.kt and assets/fonts), and an undo still brings the handwriting back.
  */
 
 /** Reads handwriting. */
@@ -34,8 +35,8 @@ interface Recognizer {
     fun recognize(strokes: List<Stroke>, zoom: Float, lang: String, done: (String?) -> Unit)
 }
 
-/** Watches what the pen writes on [view]; when it pauses, the strokes since the last pause become typed text. */
-class Handwriting(private val view: PageView, private val recognizer: Recognizer) {
+/** Watches what the pen writes on [view]; when it pauses, the strokes since the last pause become typed text (in [font]'s NoteFonts font). */
+class Handwriting(private val view: PageView, private val recognizer: Recognizer, private val font: () -> String = { "" }) {
     private val handler = Handler(Looper.getMainLooper())
     private val pending = mutableListOf<Stroke>()
     private var page = -1
@@ -83,11 +84,13 @@ class Handwriting(private val view: PageView, private val recognizer: Recognizer
     /** Typed text in the handwriting's place: as wide as it was written at most, and no taller. */
     private fun textFor(text: String, strokes: List<Stroke>, rtl: Boolean): TextNote {
         val box = boxOf(strokes)
-        val probe = TextNote.paint(100f)
+        val font = font()
+        val typeface = NoteFonts.typeface(view.context.assets, font)
+        val probe = TextNote.paint(100f, typeface)
         val byHeight = box.height() / ((probe.descent() - probe.ascent()) / 100f)
         val byWidth = box.width() / (probe.measureText(text) / 100f)
         val size = min(byHeight, byWidth).coerceIn(6f, 72f)
-        return TextNote.make(text, strokes[0].color, size, if (rtl) box.right else box.left, box.centerY(), rtl)
+        return TextNote.make(text, strokes[0].color, size, if (rtl) box.right else box.left, box.centerY(), rtl, font, typeface)
     }
 
     companion object {
