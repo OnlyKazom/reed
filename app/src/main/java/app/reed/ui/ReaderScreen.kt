@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -55,6 +57,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -63,7 +68,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -129,6 +133,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     var markerColor by remember { mutableIntStateOf(data.int("marker_color", Reed.markerColors[0])) }
     var markerWidth by remember { mutableFloatStateOf(data.float("marker_width", Reed.markerWidths[1])) }
     val popups = remember { HashMap<String, Rect>() }
+    var pressClosedPanel by remember { mutableStateOf(false) }     // the last press only closed the contents / search
     var tocWidth by remember { mutableFloatStateOf(data.float("toc_width", 340f)) }
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat()
 
@@ -172,7 +177,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             override fun onPage(page_: Int) { page = page_ }
             override fun onZoom(zoom_: Float, fit_: String?) { zoom = zoom_ }
             override fun onSelection(text: String?, anchor: RectF?) { selection = if (text != null && anchor != null) text to anchor else null }
-            override fun onTap() { tocOpen = false; searchOpen = false }
+            override fun onTap() { if (!pressClosedPanel) ui = !ui }      // a tap on the page shows / hides the controls
             override fun onSearch(found: Boolean?, checked: Int, total: Int) {
                 searchStatus = when (found) { null -> "Searching… ${100 * checked / maxOf(total, 1)}%"; true -> ""; false -> "No matches" }
             }
@@ -233,23 +238,22 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
                     val e = awaitPointerEvent(PointerEventPass.Initial)
                     val down = e.changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
                     val p = down.position
-                    if (tocOpen && popups.filterKeys { it.startsWith("toc") }.values.none { it.contains(p) }) tocOpen = false
-                    if (searchOpen && popups.filterKeys { it.startsWith("search") }.values.none { it.contains(p) }) searchOpen = false
+                    val closeToc = tocOpen && popups.filterKeys { it.startsWith("toc") }.values.none { it.contains(p) }
+                    val closeSearch = searchOpen && popups.filterKeys { it.startsWith("search") }.values.none { it.contains(p) }
+                    if (closeToc) tocOpen = false
+                    if (closeSearch) searchOpen = false
+                    pressClosedPanel = closeToc || closeSearch            // so that tap doesn't also show / hide the controls
                 }
             }
         }) {
         AndroidView({ view }, Modifier.fillMaxSize())
 
-        // the only thing visible while reading
-        val btnShape = RoundedCornerShape(13.dp)
-        Box(Modifier.padding(start = 14.dp, top = 14.dp).size(44.dp).alpha(if (ui) 1f else 0.75f).clip(btnShape)
-            .background(if (ui) Reed.secondary(0.55f) else Reed.panel)
-            .border(2.dp, Reed.secondary(0.85f), btnShape)
-            .clickable { ui = !ui }, contentAlignment = Alignment.Center) {
-            Icon(ReedIcons.get("menu"), "Controls", Modifier.size(20.dp), tint = Reed.text)
-        }
-
-        AnimatedVisibility(ui, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.padding(start = 70.dp, end = 14.dp, top = 12.dp)) {
+        // nothing else shows while reading; a tap on the page brings the controls in: the toolbar glides
+        // down from the top, the ink palette in from the right
+        AnimatedVisibility(ui,
+            enter = fadeIn(tween(220)) + slideInVertically(spring(dampingRatio = 0.8f, stiffness = 380f)) { -it * 3 / 2 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { -it * 3 / 2 },
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp)) {
             Toolbar(
                 title = info?.title?.ifEmpty { null } ?: Formats.displayName(path), page = page, pages = info?.sizes?.size ?: 0,
                 night = night, black = black, hasToc = !info?.toc.isNullOrEmpty(), tocOpen = tocOpen,
@@ -261,7 +265,10 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             )
         }
 
-        AnimatedVisibility(ui, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp)) {
+        AnimatedVisibility(ui,
+            enter = fadeIn(tween(220)) + slideInHorizontally(spring(dampingRatio = 0.8f, stiffness = 380f)) { it * 3 / 2 },
+            exit = fadeOut(tween(180)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it * 3 / 2 },
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 84.dp, end = 18.dp, bottom = 14.dp)) {
             InkPalette(tool, { tool = it }, penColor, { penColor = it }, penWidth, { penWidth = it }, markerColor, { markerColor = it },
                 markerWidth, { markerWidth = it }, canUndo, canRedo, { view.undo() }, { view.redo() })
         }
@@ -285,7 +292,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         if (searchOpen) SearchBar(query, { query = it; searchStatus = "" }, searchStatus,
             onFind = { fwd -> if (query.isNotBlank()) { searchStatus = "Searching…"; view.find(query.trim(), fwd) } },
             onClose = { searchOpen = false; view.clearSearch() },
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = if (ui) 76.dp else 14.dp, end = 14.dp)
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = if (ui) 76.dp else 14.dp, end = if (ui) 84.dp else 14.dp)   // beside the ink palette
                 .onGloballyPositioned { popups["search-bar"] = it.boundsInRoot() })
 
         selection?.let { (text, rect) ->
@@ -345,8 +352,10 @@ private fun InkPalette(
     markerColor: Int, onMarkerColor: (Int) -> Unit, markerWidth: Float, onMarkerWidth: (Float) -> Unit,
     canUndo: Boolean, canRedo: Boolean, onUndo: () -> Unit, onRedo: () -> Unit,
 ) {
-    @Composable fun Divider() = Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(22.dp).background(Reed.border))
-    Row(Modifier.height(50.dp).panel(RoundedCornerShape(25.dp)).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    @Composable fun Divider() = Box(Modifier.padding(vertical = 6.dp).width(24.dp).height(1.dp).background(Reed.border))
+    // a slim column down the right edge (it scrolls if the screen is too short for it)
+    Column(Modifier.width(54.dp).panel(RoundedCornerShape(27.dp)).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
         IconBtn("hand", "Hand: the pen scrolls", { onTool(Tool.NONE) }, selected = tool == Tool.NONE, size = 38.dp)
         IconBtn("pen", "Pen", { onTool(Tool.PEN) }, selected = tool == Tool.PEN, size = 38.dp)
         IconBtn("highlighter", "Highlighter", { onTool(Tool.HIGHLIGHTER) }, selected = tool == Tool.HIGHLIGHTER, size = 38.dp)
@@ -356,10 +365,8 @@ private fun InkPalette(
             val pen = tool == Tool.PEN
             val colors = if (pen) Reed.penColors else Reed.markerColors
             val current = if (pen) penColor else markerColor
-            // a tray of inks: each colour is a little pen tip; the chosen one stands up out of the tray
-            Row(Modifier.height(50.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.Bottom) {
-                colors.forEach { c -> InkTip(Color(c), c == current, chisel = !pen) { if (pen) onPenColor(c) else onMarkerColor(c) } }
-            }
+            // a tray of inks: each colour is a little pen tip pointing at the page; the chosen one slides out of the tray
+            colors.forEach { c -> InkTip(Color(c), c == current, chisel = !pen) { if (pen) onPenColor(c) else onMarkerColor(c) } }
             Divider()
             val widths = if (pen) Reed.penWidths else Reed.markerWidths
             val w = if (pen) penWidth else markerWidth
@@ -376,16 +383,16 @@ private fun InkPalette(
     }
 }
 
-/** One ink in the palette: a slim tip (rounded for the pen, chiselled for the highlighter) that rises when chosen. */
+/** One ink in the palette: a slim tip pointing left (rounded for the pen, chiselled for the highlighter) that slides out when chosen. */
 @Composable
 private fun InkTip(color: Color, chosen: Boolean, chisel: Boolean, onClick: () -> Unit) {
-    val height by animateDpAsState(if (chosen) 30.dp else 19.dp, tween(160), label = "tip")
-    val shape = if (chisel) RoundedCornerShape(topStart = 2.dp, topEnd = 7.dp, bottomStart = 3.dp, bottomEnd = 3.dp)
-                else RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 3.dp, bottomEnd = 3.dp)
-    Box(Modifier.width(26.dp).fillMaxHeight().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-        .padding(bottom = 9.dp), contentAlignment = Alignment.BottomCenter) {
-        Box(Modifier.width(if (chisel) 14.dp else 11.dp).height(height).clip(shape)
-            .background(Brush.horizontalGradient(listOf(color, lerp(color, Color.Black, 0.22f))))
+    val length by animateDpAsState(if (chosen) 30.dp else 19.dp, tween(160), label = "tip")
+    val shape = if (chisel) RoundedCornerShape(topStart = 7.dp, bottomStart = 2.dp, topEnd = 3.dp, bottomEnd = 3.dp)
+                else RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 3.dp, bottomEnd = 3.dp)
+    Box(Modifier.fillMaxWidth().height(24.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+        .padding(end = 9.dp), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.width(length).height(if (chisel) 14.dp else 11.dp).clip(shape)
+            .background(Brush.verticalGradient(listOf(color, lerp(color, Color.Black, 0.22f))))
             .border(1.dp, Color.White.copy(alpha = if (chosen) 0.55f else 0.16f), shape))
     }
 }

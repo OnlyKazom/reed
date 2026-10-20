@@ -152,7 +152,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     private fun barTrack(): Pair<Float, Float> {
         val top = (if (pinScrollbar) 86 else 18) * density
-        val bottom = height - (if (pinScrollbar) 96 else 18) * density
+        val bottom = height - 18 * density
         return top to max(top + 1, bottom)
     }
 

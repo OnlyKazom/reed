@@ -1,10 +1,13 @@
 package app.reed
 
+import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -20,9 +23,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.math.sin
 
 /**
@@ -112,13 +117,28 @@ class AppScreenshotsTest {
         view.tool = app.reed.ink.Tool.HIGHLIGHTER
         pen(view, 640f, 760f, 980f, 6f)
         view.tool = app.reed.ink.Tool.PEN
-        compose.onNodeWithContentDescription("Controls").performClick()
-        compose.mainClock.advanceTimeBy(400)
+        compose.onAllNodesWithContentDescription("Contents").assertCountEquals(0)     // no controls while reading
+        tap(view, 1280f, 1200f)
+        compose.mainClock.advanceTimeBy(600)
         shot("04-reader-controls-and-ink")
         compose.onNodeWithContentDescription("Contents").performClick()
         compose.mainClock.advanceTimeBy(400)
         shot("05-reader-contents")
         assertTrue(view.ink.pages[view.currentPage()]?.strokes?.size == 2)
+        compose.onNodeWithContentDescription("Contents").performClick()
+        compose.mainClock.advanceTimeBy(400)
+        tap(view, 1280f, 1200f)                    // another tap hides them again
+        compose.mainClock.advanceTimeBy(600)
+        compose.onAllNodesWithContentDescription("Contents").assertCountEquals(0)
+    }
+
+    /** A finger tap on the page (after the pen's palm guard), confirmed as a single tap. */
+    private fun tap(view: PageView, x: Float, y: Float) {
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+        val down = SystemClock.uptimeMillis()
+        view.dispatchTouchEvent(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0))
+        view.dispatchTouchEvent(MotionEvent.obtain(down, down + 60, MotionEvent.ACTION_UP, x, y, 0))
+        shadowOf(Looper.getMainLooper()).idleFor(400, TimeUnit.MILLISECONDS)     // no second tap follows: a single tap
     }
 
     @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")

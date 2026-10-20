@@ -1016,6 +1016,7 @@ private fun HelpDialog(onClose: () -> Unit) {
         "Pen" to "Draws, highlights or erases (pick the tool from the reader's controls)",
         "Pen eraser end / side button" to "Erases, whatever tool is picked",
         "Hand tool" to "The pen scrolls and selects like a finger",
+        "Tap the page" to "Show or hide the reader's controls",
         "Finger" to "Scroll · pinch to zoom · double-tap to zoom",
         "Long-press text" to "Select it, then copy or highlight",
         "Two-finger tap" to "Undo the last ink",
