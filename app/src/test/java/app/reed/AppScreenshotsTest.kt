@@ -1,5 +1,6 @@
 package app.reed
 
+import android.content.Intent
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -18,6 +19,7 @@ import app.reed.data.AppData
 import app.reed.pdf.DocEngine
 import app.reed.reader.PageView
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -122,6 +124,16 @@ class AppScreenshotsTest {
         tap(view, 1280f, 1200f)
         compose.mainClock.advanceTimeBy(600)
         shot("04-reader-controls-and-ink")
+        // Share hands the book itself to the app picked in the system's share sheet
+        compose.onNodeWithContentDescription("Share").performClick()
+        val chooser = shadowOf(compose.activity).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val send = chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
+        assertEquals("application/pdf", send.type)
+        val uri = send.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)!!
+        assertEquals("content", uri.scheme)
+        val bytes = compose.activity.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+        assertEquals(File(view.path!!).length(), bytes.size.toLong())
         compose.onNodeWithContentDescription("Contents").performClick()
         compose.mainClock.advanceTimeBy(400)
         shot("05-reader-contents")

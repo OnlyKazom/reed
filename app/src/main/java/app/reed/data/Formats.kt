@@ -30,6 +30,22 @@ object Formats {
         return if (isSupported(name)) name.substringBeforeLast('.') else name
     }
 
+    /** The MIME type a file is handed to other apps with (share). */
+    fun mimeType(path: String): String = when (val ext = extension(path)) {
+        "pdf" -> "application/pdf"
+        "xps" -> "application/vnd.ms-xpsdocument"
+        "oxps" -> "application/oxps"
+        "epub" -> "application/epub+zip"
+        "mobi" -> "application/x-mobipocket-ebook"
+        "fb2" -> "application/x-fictionbook+xml"
+        "cbz" -> "application/vnd.comicbook+zip"
+        "jpg" -> "image/jpeg"
+        "tif" -> "image/tiff"
+        "svg" -> "image/svg+xml"
+        in IMAGES -> "image/$ext"               // png, jpeg, gif, bmp, tiff, webp
+        else -> "application/octet-stream"
+    }
+
     /** Images and comics show a whole page when opened; documents and books fit the width. */
     fun defaultFit(path: String): String = if (extension(path) in IMAGES || extension(path) in COMICS) "page" else "width"
 

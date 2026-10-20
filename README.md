@@ -16,7 +16,7 @@ works on phones too.
   Long-press and drag files, groups, columns and folders to rearrange. Recently opened on the right
   (a pop-up panel on phones). Search, rename, delete, import a whole folder, add files.
   "Open with reed" / "Share to reed" from other apps.
-- **Reader** — clean screen: a tap on the page shows the controls (contents, find, zoom, night
+- **Reader** — clean screen: a tap on the page shows the controls (contents, find, share, zoom, night
   pages, black background, page scrubber) and the ink palette on the right. Back closes one layer at a time.
   Reading position is remembered for every file.
 - **Pen** — draws with pressure (smooth, tapered strokes), highlighter blends like a real marker,

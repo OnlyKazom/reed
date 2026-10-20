@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.RectF
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -89,6 +90,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -104,6 +106,7 @@ import app.reed.pdf.TocEntry
 import app.reed.reader.PageView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
@@ -261,7 +264,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
                 night = night, black = black, hasToc = !info?.toc.isNullOrEmpty(), tocOpen = tocOpen,
                 onBack = onBack, onPage = { view.goToPage(it) },
                 onZoomOut = { view.zoomBy(1 / 1.2f) }, onZoomIn = { view.zoomBy(1.2f) },
-                onToc = { tocOpen = !tocOpen }, onSearch = { searchOpen = true },
+                onToc = { tocOpen = !tocOpen }, onSearch = { searchOpen = true }, onShare = { share(context, path) },
                 onNight = { night = !night; data.setBool("night", night) }, onBlack = { black = !black; data.setBool("black_bg", black) },
                 popups = popups,
             )
@@ -322,11 +325,21 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
 
 // ====================================================================== pieces
 
+/** Send the book to another app (the system's share sheet); pen notes and highlights stay in reed. */
+private fun share(context: Context, path: String) {
+    val uri = runCatching { FileProvider.getUriForFile(context, "${context.packageName}.files", File(path)) }
+        .getOrElse { Toast.makeText(context, "This file can't be shared", Toast.LENGTH_SHORT).show(); return }
+    val send = Intent(Intent.ACTION_SEND).setType(Formats.mimeType(path))
+        .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    send.clipData = ClipData.newRawUri(Formats.displayName(path), uri)          // lets the chosen app read it
+    context.startActivity(Intent.createChooser(send, Formats.displayName(path)))
+}
+
 @Composable
 private fun Toolbar(
     title: String, page: Int, pages: Int, night: Boolean, black: Boolean, hasToc: Boolean, tocOpen: Boolean,
     onBack: () -> Unit, onPage: (Int) -> Unit, onZoomOut: () -> Unit, onZoomIn: () -> Unit,
-    onToc: () -> Unit, onSearch: () -> Unit, onNight: () -> Unit, onBlack: () -> Unit, popups: HashMap<String, Rect>,
+    onToc: () -> Unit, onSearch: () -> Unit, onShare: () -> Unit, onNight: () -> Unit, onBlack: () -> Unit, popups: HashMap<String, Rect>,
 ) {
     var pageText by remember(page) { mutableStateOf("${page + 1}") }
     Row(Modifier.fillMaxWidth().height(56.dp).panel().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -343,6 +356,7 @@ private fun Toolbar(
         Spacer(Modifier.width(6.dp))
         IconBtn("toc", "Contents", onToc, selected = tocOpen, enabled = hasToc, modifier = Modifier.onGloballyPositioned { popups["toc-button"] = it.boundsInRoot() })
         IconBtn("search", "Find", onSearch, modifier = Modifier.onGloballyPositioned { popups["search-button"] = it.boundsInRoot() })
+        IconBtn("share", "Share", onShare)
         IconBtn("moon", "Night pages", onNight, selected = night)
         IconBtn("contrast", "Black background", onBlack, selected = black)
     }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Where the files reed can share live: the library (Documents/reed or reed's app storage) and the inbox. -->
+<paths>
+    <external-path name="storage" path="." />
+    <external-files-path name="library" path="." />
+    <files-path name="app" path="." />
+</paths>
