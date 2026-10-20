@@ -4,7 +4,8 @@ import os
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
-from PySide6.QtGui import QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap, QRegion
+from PySide6.QtGui import (QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+                           QRegion)
 from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QMessageBox, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
@@ -202,20 +203,22 @@ class FileRow(_Draggable):
 
 
 class GroupHeader(_Draggable):
-    BAR_W = 58
+    BAR_H = 8           # the done bar under the name, across the group
+    BAR_ROOM = 14       # the room it takes (bar + gap below)
 
     def __init__(self, board, ci, gi, title, count, color, done=0, gid=None):
         super().__init__(board)
         self.ci, self.gi, self.title, self.count, self.color = ci, gi, title, count, color
         self.done, self.gid = done, gid
-        self.setFixedHeight(HEADER_H)
         self.setCursor(Qt.OpenHandCursor)
         self.setToolTip("Drag to move this group · double-click to rename")
-        # the progress bar: how much of the group is marked done. It slides in with the first finished
-        # file and fills smoothly; where it was is remembered across the board's rebuilds (anim.bars).
+        # the progress bar under the name: how much of the group is marked done. The header opens out to make
+        # room for it with the first finished file, then it fills smoothly; where it was is remembered across
+        # the board's rebuilds (anim.bars).
         target = (done / count if count else 0.0, 1.0 if done else 0.0)
         start = anim.bars.get(gid, (0.0, 0.0))
         self._fill, self._vis = start
+        self._fit_height()
         if start != target:
             a = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=760)
             a.valueChanged.connect(lambda v, s=start, e=target: self._bar_step(v, s, e))
@@ -225,8 +228,8 @@ class GroupHeader(_Draggable):
 
     def _bar_step(self, v, start, end):
         (f0, v0), (f1, v1) = start, end
-        if v1 > v0:                       # appearing: slide in, then fill
-            vis, fill = anim.out_back(min(1.0, v / 0.4), 1.4), anim.out_cubic((v - 0.22) / 0.78)
+        if v1 > v0:                       # appearing: open out, then fill
+            vis, fill = anim.out_cubic(v / 0.4), anim.out_cubic((v - 0.22) / 0.78)
         elif v1 < v0:                     # all unticked: empty, then slide out
             fill, vis = anim.out_cubic(v / 0.6), anim.out_cubic((v - 0.45) / 0.55)
         else:
@@ -234,7 +237,13 @@ class GroupHeader(_Draggable):
         self._vis = anim.lerp(v0, v1, vis)
         self._fill = anim.lerp(f0, f1, fill)
         anim.bars[self.gid] = (self._fill, self._vis) if v < 1 else end
+        self._fit_height()
         self.update()
+
+    def _fit_height(self):
+        h = HEADER_H + round(self.BAR_ROOM * max(0.0, min(1.0, self._vis)))
+        if h != self.height():
+            self.setFixedHeight(h)
 
     def payload(self):
         return {"kind": "group", "folder": self.board.fid, "ci": self.ci, "gi": self.gi}
@@ -259,23 +268,26 @@ class GroupHeader(_Draggable):
         p.setFont(font)
         p.setPen(QColor(theme.SECONDARY).lighter(112))
         fm = QFontMetrics(font)
-        bar_room = (self.BAR_W + 14) * max(0.0, min(1.0, self._vis))
-        title = fm.elidedText(self.title, Qt.ElideRight, int(r.width() - 70 - bar_room))
-        p.drawText(r.adjusted(10, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, title)
+        top = QRectF(0, 0, r.width(), HEADER_H)          # the name and the count; the bar goes below
+        title = fm.elidedText(self.title, Qt.ElideRight, int(r.width() - 70))
+        p.drawText(top.adjusted(10, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, title)
         if self._vis > 0.01:
-            x = 10 + fm.horizontalAdvance(title) + 12
-            w = self.BAR_W * max(0.0, self._vis)
-            track = QRectF(x, r.center().y() - 3, w, 6)
+            p.setOpacity(min(1.0, self._vis))
+            track = QRectF(10, HEADER_H, r.width() - 20, self.BAR_H)
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.secondary(0.22 * min(1.0, self._vis)))
-            p.drawRoundedRect(track, 3, 3)
+            p.setBrush(theme.secondary(0.2))
+            p.drawRoundedRect(track, 4, 4)
             if self._fill > 0.001:
-                fill = QRectF(track.left(), track.top(), max(6.0, w * min(1.0, self._fill)), track.height())
-                p.setBrush(QColor(theme.SECONDARY).lighter(110 if self._fill >= 0.999 else 100))
-                p.drawRoundedRect(fill, 3, 3)
+                fill = QRectF(track.left(), track.top(), max(float(self.BAR_H), track.width() * min(1.0, self._fill)), track.height())
+                grad = QLinearGradient(fill.topLeft(), fill.topRight())
+                grad.setColorAt(0, QColor(theme.SECONDARY).darker(114))
+                grad.setColorAt(1, QColor(theme.SECONDARY).lighter(130 if self._fill >= 0.999 else 110))   # brighter once all done
+                p.setBrush(grad)
+                p.drawRoundedRect(fill, 4, 4)
+            p.setOpacity(1.0)
         p.setFont(self.font())
         p.setPen(theme.TEXT_DIM)
-        p.drawText(r.adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter,
+        p.drawText(top.adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter,
                    f"{self.done}/{self.count}" if self.done else str(self.count))
 
 
