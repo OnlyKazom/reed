@@ -130,6 +130,29 @@ class AppScreenshotsTest {
         tap(view, 1280f, 1200f)                    // another tap hides them again
         compose.mainClock.advanceTimeBy(600)
         compose.onAllNodesWithContentDescription("Contents").assertCountEquals(0)
+
+        // select a word: the copy bar sits just above it; scroll it out of view and the bar goes too
+        val page = view.currentPage()
+        waitFor { view.hasText(page) }
+        val word = view.charPoint(page, view.pageText(page)!!.indexOf("quick") + 1)!!
+        val down = SystemClock.uptimeMillis()
+        fun finger(action: Int, y: Float, t: Long) = view.dispatchTouchEvent(MotionEvent.obtain(down, t, action, word.x, y, 0))
+        finger(MotionEvent.ACTION_DOWN, word.y, down)
+        shadowOf(Looper.getMainLooper()).idleFor(800, TimeUnit.MILLISECONDS)          // long-press
+        finger(MotionEvent.ACTION_UP, word.y, down + 800)
+        compose.mainClock.advanceTimeBy(400)
+        shot("06-reader-selection")
+        val bar = compose.onNodeWithContentDescription("Copy").fetchSemanticsNode().boundsInRoot
+        assertTrue("bar above the word: $bar vs ${word.y}", bar.bottom < word.y && bar.bottom > word.y - 200)
+        val x = if (word.x < 1280) 2000f else 400f
+        repeat(3) {
+            val t0 = SystemClock.uptimeMillis()
+            view.dispatchTouchEvent(MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, x, 1500f, 0))
+            for (k in 1..10) view.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 16L * k, MotionEvent.ACTION_MOVE, x, 1500f - 140f * k, 0))
+            view.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 176, MotionEvent.ACTION_UP, x, 100f, 0))
+        }
+        compose.mainClock.advanceTimeBy(400)
+        compose.onAllNodesWithContentDescription("Copy").assertCountEquals(0)
     }
 
     /** A finger tap on the page (after the pen's palm guard), confirmed as a single tap. */

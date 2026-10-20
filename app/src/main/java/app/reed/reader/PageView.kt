@@ -54,6 +54,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         fun onPage(page: Int) {}
         fun onZoom(zoom: Float, fit: String?) {}
         fun onSelection(text: String?, anchor: RectF?) {}       // screen rect of the selection; null = none
+        fun onSelectionMoved(anchor: RectF) {}                   // the selection moved on screen (scrolling, zooming)
         fun onTap() {}                                           // a tap that didn't hit anything special
         fun onSearch(found: Boolean?, checked: Int, total: Int) {}   // found = null while still looking
         fun onInkChanged(canUndo: Boolean, canRedo: Boolean) {}
@@ -288,6 +289,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     private var selAnchor: Pair<Int, Int>? = null
     private var selFocus: Pair<Int, Int>? = null
     private var selecting = false
+    private var selBoxes: List<Pair<Int, RectF>> = emptyList()     // the reported selection's outline on each page, in page points
     private var query = ""
     private val hits = HashMap<Int, List<RectF>>()
     private var curHit: Pair<Int, Int>? = null
@@ -401,6 +403,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             val p = pageAtY(offY + height * 0.3f)
             if (p != currentPage) { currentPage = p; callbacks.onPage(p) }
         }
+        if (selAnchor != null && !selecting && !gripDragging) selectionBox()?.let { callbacks.onSelectionMoved(it) }   // the copy bar follows
         scheduleWants()       // ask for newly visible pages now, not only when the next frame is drawn
         invalidate()
     }
@@ -885,7 +888,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         if (selecting) {
             when (action) {
                 MotionEvent.ACTION_MOVE -> extendSelection(e.x, e.y)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { selecting = false; reportSelection() }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { selecting = false; reportSelection(); invalidate() }   // the grips show now
             }
             gestures.onTouchEvent(e)
             return true
@@ -1053,12 +1056,22 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     private fun reportSelection() {
         val (a, b) = ordered() ?: return callbacks.onSelection(null, null)
-        val rs = (a.first..b.first).flatMap { p -> selectionRects(p).orEmpty().map { r ->
-            RectF(rects[p].left + r.left * zoom - offX, rects[p].top + r.top * zoom - offY,
-                rects[p].left + r.right * zoom - offX, rects[p].top + r.bottom * zoom - offY) } }
-        val box = RectF(rs.firstOrNull() ?: return)
-        rs.forEach { box.union(it) }
-        callbacks.onSelection(selectedText(), box)
+        selBoxes = (a.first..b.first).mapNotNull { p ->
+            selectionRects(p)?.takeIf { it.isNotEmpty() }?.let { rs -> p to RectF(rs[0]).also { box -> rs.forEach { box.union(it) } } }
+        }
+        callbacks.onSelection(selectedText(), selectionBox() ?: return)
+    }
+
+    /** One box around the selected text, where it is on screen now. */
+    private fun selectionBox(): RectF? {
+        var box: RectF? = null
+        for ((p, r) in selBoxes) {
+            if (p >= rects.size) continue
+            val s = RectF(rects[p].left + r.left * zoom - offX, rects[p].top + r.top * zoom - offY,
+                rects[p].left + r.right * zoom - offX, rects[p].top + r.bottom * zoom - offY)
+            if (box == null) box = s else box.union(s)
+        }
+        return box
     }
 
     // ---- grips: a slim bar with a round knob at each end of the selection; drag one to move that end

@@ -243,6 +243,32 @@ class PageViewTest {
         settle(); shot("pageview-selection-grips-night.png")
     }
 
+    /** The grips show as soon as the finger lifts (they used to wait for the next scroll), and the copy bar's
+     *  anchor moves with the selected text while the pages scroll, until it's out of view. */
+    @Test fun selectionRedrawsOnLiftAndItsBoxFollowsTheText() {
+        var shown: android.graphics.RectF? = null
+        val moved = mutableListOf<android.graphics.RectF>()
+        view.callbacks = object : PageView.Callbacks {
+            override fun onSelection(text: String?, anchor: android.graphics.RectF?) { shown = anchor }
+            override fun onSelectionMoved(anchor: android.graphics.RectF) { moved += anchor }
+        }
+        waitFor { view.draw(Canvas(Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888))); idle(); view.hasText(0) }
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+        val p = view.charPoint(0, view.pageText(0)!!.indexOf("quick") + 1)!!
+        downTime = SystemClock.uptimeMillis()
+        view.onTouchEvent(event(MotionEvent.ACTION_DOWN, p.x, p.y, 1f, MotionEvent.TOOL_TYPE_FINGER))
+        shadowOf(Looper.getMainLooper()).idleFor(800, TimeUnit.MILLISECONDS)          // long-press
+        view.draw(Canvas(Bitmap.createBitmap(2560, 1600, Bitmap.Config.ARGB_8888)))   // drawn while the finger is down: no grips yet
+        view.onTouchEvent(event(MotionEvent.ACTION_UP, p.x, p.y, 1f, MotionEvent.TOOL_TYPE_FINGER))
+        assertTrue("redrawn when the finger lifts, so the grips appear", view.isDirty)
+        val box = shown!!
+        val x = if (p.x < 1280) 2000f else 400f                                        // away from the grips
+        drag(x, 1200f, 900f)                                                            // the pages move up 300 px
+        assertEquals(box.top - 300, moved.last().top, 2f)
+        repeat(4) { drag(x, 1500f, 100f) }
+        assertTrue("scrolled out of view: ${moved.last()}", moved.last().bottom < 0)
+    }
+
     /** A keyboard's ← / → glide to the next / previous page, zoomed to fit whole and centred. */
     @Test fun arrowKeysShowWholePages() {
         fun key(code: Int) {

@@ -10,6 +10,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -77,6 +79,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -86,7 +89,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -120,7 +122,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var searchStatus by remember { mutableStateOf("") }
-    var selection by remember { mutableStateOf<Pair<String, RectF>?>(null) }
+    var selText by remember { mutableStateOf<String?>(null) }
+    var selBox by remember { mutableStateOf(RectF()) }          // where the selected text is on screen; follows it as the pages move
     var page by remember { mutableIntStateOf(0) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var canUndo by remember { mutableStateOf(false) }
@@ -176,7 +179,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         view.callbacks = object : PageView.Callbacks {
             override fun onPage(page_: Int) { page = page_ }
             override fun onZoom(zoom_: Float, fit_: String?) { zoom = zoom_ }
-            override fun onSelection(text: String?, anchor: RectF?) { selection = if (text != null && anchor != null) text to anchor else null }
+            override fun onSelection(text: String?, anchor: RectF?) { selText = if (anchor != null) text else null; anchor?.let { selBox = it } }
+            override fun onSelectionMoved(anchor: RectF) { selBox = anchor }
             override fun onTap() { if (!pressClosedPanel) ui = !ui }      // a tap on the page shows / hides the controls
             override fun onSearch(found: Boolean?, checked: Int, total: Int) {
                 searchStatus = when (found) { null -> "Searching… ${100 * checked / maxOf(total, 1)}%"; true -> ""; false -> "No matches" }
@@ -223,7 +227,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         when {
             searchOpen -> { searchOpen = false; view.clearSearch() }
             tocOpen -> tocOpen = false
-            selection != null -> view.clearSelection()
+            selText != null -> view.clearSelection()
             view.hasSearch() -> view.clearSearch()
             ui -> ui = false
             else -> onBack()
@@ -295,15 +299,15 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             modifier = Modifier.align(Alignment.TopEnd).padding(top = if (ui) 76.dp else 14.dp, end = if (ui) 84.dp else 14.dp)   // beside the ink palette
                 .onGloballyPositioned { popups["search-bar"] = it.boundsInRoot() })
 
-        selection?.let { (text, rect) ->
-            SelectionBar(rect, onCopy = {
+        SelectionBar(selText != null, { selBox }, top = if (ui) 80.dp else 8.dp, onCopy = {
+            selText?.let { text ->
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("reed", text))
                 Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                 view.clearSelection()
-            }, onHighlight = { c -> view.highlightSelection(c) }, onSearch = {
-                query = text.lines().first().take(60); searchOpen = true; view.clearSelection(); view.find(query)
-            })
-        }
+            }
+        }, onHighlight = { c -> view.highlightSelection(c) }, onSearch = {
+            selText?.let { text -> query = text.lines().first().take(60); searchOpen = true; view.clearSelection(); view.find(query) }
+        })
 
         if (opening) Box(Modifier.align(Alignment.Center).panel().padding(horizontal = 22.dp, vertical = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -483,21 +487,36 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, status: String, 
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
+/**
+ * Copy / highlight / find for the selected text. It sits just above the text (below it when there's no room, never
+ * above [top]) and moves with it while the pages scroll or zoom; it fades away while the text is out of view.
+ */
 @Composable
-private fun SelectionBar(anchor: RectF, onCopy: () -> Unit, onHighlight: (Int) -> Unit, onSearch: () -> Unit) {
-    val d = LocalDensity.current
+private fun SelectionBar(shown: Boolean, anchor: () -> RectF, top: Dp, onCopy: () -> Unit, onHighlight: (Int) -> Unit, onSearch: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val barW = with(d) { 360.dp.toPx() }
-        val barH = with(d) { 56.dp.toPx() }
-        val x = (anchor.centerX() - barW / 2).coerceIn(8f, constraints.maxWidth - barW - 8f)
-        val y = if (anchor.top > barH + 24) anchor.top - barH - 14 else anchor.bottom + 14
-        Row(Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }.height(56.dp).panel(RoundedCornerShape(28.dp)).padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            IconBtn("copy", "Copy", onCopy)
-            Reed.markerColors.take(4).forEach { c ->
-                Box(Modifier.size(36.dp).clip(CircleShape).clickable { onHighlight(c) }.padding(6.dp).clip(CircleShape).background(Color(c)))
+        val h = constraints.maxHeight
+        val inView by remember(h) { derivedStateOf { anchor().let { it.bottom > 0 && it.top < h } } }
+        AnimatedVisibility(shown && inView, enter = fadeIn(tween(150)) + scaleIn(tween(180), initialScale = 0.9f),
+            exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.94f),
+            modifier = Modifier.layout { m, c ->
+                val bar = m.measure(c.copy(minWidth = 0, minHeight = 0))
+                layout(bar.width, bar.height) {
+                    val a = anchor()           // read while placing: following the text only moves the bar, nothing is rebuilt
+                    val edge = 8.dp.roundToPx(); val gap = 24.dp.roundToPx(); val minY = top.roundToPx()   // gap: room for the grips' knobs
+                    val x = (a.centerX() - bar.width / 2f).roundToInt().coerceIn(edge, maxOf(edge, c.maxWidth - bar.width - edge))
+                    val above = a.top.roundToInt() - gap - bar.height
+                    val y = (if (above >= minY) above else a.bottom.roundToInt() + gap).coerceIn(minY, maxOf(minY, c.maxHeight - bar.height - edge))
+                    bar.place(x, y)
+                }
+            }) {
+            Row(Modifier.height(56.dp).panel(RoundedCornerShape(28.dp)).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                IconBtn("copy", "Copy", onCopy)
+                Reed.markerColors.take(4).forEach { c ->
+                    Box(Modifier.size(36.dp).clip(CircleShape).clickable { onHighlight(c) }.padding(6.dp).clip(CircleShape).background(Color(c)))
+                }
+                IconBtn("search", "Find this", onSearch)
             }
-            IconBtn("search", "Find this", onSearch)
         }
     }
 }
