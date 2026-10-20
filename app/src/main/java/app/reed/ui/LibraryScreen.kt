@@ -608,7 +608,17 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
         }
         return
     }
-    LazyVerticalGrid(GridCells.Adaptive(176.dp), Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
+    // while something is dragged, a second finger scrolls the folders
+    val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val fling = androidx.compose.foundation.gestures.ScrollableDefaults.flingBehavior()
+    var gliding by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    DisposableEffect(Unit) {
+        drag.onScroll = { _, d -> gliding?.cancel(); grid.dispatchRawDelta(-d.y) }
+        drag.onFling = { _, v -> if (v.y != 0f) gliding = scope.launch { grid.scroll { with(fling) { performFling(-v.y) } } } }
+        onDispose { drag.onScroll = null; drag.onFling = null }
+    }
+    LazyVerticalGrid(GridCells.Adaptive(176.dp), Modifier.fillMaxSize(), state = grid, contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         items(store.folders, key = { it.id }) { f ->
             val target = drag.highlight == f.id
@@ -662,7 +672,7 @@ private fun HomeDropHandling(data: AppData, drag: DragController) {
     val store = data.store
     fun cardAt(p: Offset) = HomeCardRects.rects.entries.firstOrNull { it.value.contains(p) && store.folder(it.key) != null }?.key
     LaunchedEffect(Unit) {
-        snapshotFlow { drag.item to drag.pos }.collect { (item, p) ->
+        snapshotFlow { Triple(drag.item, drag.pos, HomeCardRects.rects.toMap()) }.collect { (item, p) ->     // (cards move when scrolled)
             when (item) {
                 is DragItem.File -> { drag.highlight = cardAt(p); drag.indicator = null }
                 is DragItem.Folder -> {
@@ -762,8 +772,18 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
                 val list = geo.lists[ci]
                 if (list != null) { if (p.y > r.bottom - 70) list.scrollBy(16f); if (p.y < r.top + 70) list.scrollBy(-16f) }
             }
+            drag.item?.let { drag.indicator = target(it, drag.pos)?.second }     // the board may have moved under a still finger
             delay(16)
         }
+    }
+    // a second finger scrolls the column under it up and down, or the board sideways
+    val scope = rememberCoroutineScope()
+    val fling = androidx.compose.foundation.gestures.ScrollableDefaults.flingBehavior()
+    var gliding by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun scrollable(at: Offset, sideways: Boolean): androidx.compose.foundation.gestures.ScrollableState? = when {
+        !geo.viewport.contains(at) -> null
+        sideways -> hs
+        else -> geo.columns.entries.firstOrNull { at.x in it.value.left..it.value.right }?.let { geo.lists[it.key] }
     }
     DisposableEffect(folder.id) {
         drag.onDrop = { item, p ->
@@ -775,7 +795,11 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
                 else -> {}
             }
         }
-        onDispose { }
+        drag.onScroll = { at, d -> gliding?.cancel(); scrollable(at, d.x != 0f)?.dispatchRawDelta(-(d.x + d.y)) }
+        drag.onFling = { at, v ->
+            scrollable(at, v.x != 0f)?.let { s -> gliding = scope.launch { s.scroll { with(fling) { performFling(-(v.x + v.y)) } } } }
+        }
+        onDispose { drag.onScroll = null; drag.onFling = null }
     }
 
     val knownColumns = remember(folder.id) { folder.columns.map { it.id }.toMutableSet() }

@@ -42,6 +42,7 @@ import app.reed.ui.ReaderScreen
 import androidx.compose.ui.graphics.toArgb
 import app.reed.ui.Reed
 import app.reed.ui.ReedTheme
+import app.reed.ui.dragFingers
 import app.reed.ui.panel
 import kotlin.math.roundToInt
 
@@ -132,7 +133,7 @@ private fun App(data: AppData, openRequest: androidx.compose.runtime.MutableStat
     val transparent = data.bool("transparent", true)
     // tint over the (blurred) wallpaper: lighter when the system blurs it, darker when it can't
     val tint = if (!transparent) 1f else if (MainActivity.blurOn.value) 0.72f else 0.88f
-    Box(Modifier.fillMaxSize().drawBehind {
+    Box(Modifier.fillMaxSize().dragFingers(drag).drawBehind {
         drawRect(Reed.backdrop.copy(alpha = tint))
         drawRect(Brush.radialGradient(listOf(Reed.accent.copy(alpha = 0.10f), Color.Transparent), Offset(size.width * 0.15f, 0f), size.maxDimension * 0.6f))
     }) {

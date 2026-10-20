@@ -90,6 +90,46 @@ class DragDropTest {
         assertEquals(listOf(listOf("a1", "b2", "a2", "a3"), listOf("b1")), groups)
     }
 
+    /** While one finger carries a file, a second finger scrolls the column, so the file can go to a place that was out of view. */
+    @Test fun secondFingerScrollsWhileDragging() {
+        val data = AppData.get(ApplicationProvider.getApplicationContext())
+        val dir = TestSupport.createTempDir()
+        val sample = TestSupport.sample("sample.pdf", dir)
+        data.store.placeFiles(folderId, (1..30).map { n -> File(dir, "f%02d.pdf".format(n)).also { sample.copyTo(it) }.path })
+        compose.waitForIdle()
+        compose.onAllNodesWithText("f25").assertCountEquals(0)              // far down, out of view
+        val first = compose.onNodeWithText("f01").fetchSemanticsNode().boundsInRoot
+        val root = compose.onRoot()
+        root.performTouchInput {
+            down(0, first.center)
+            advanceEventTime(1200)                 // hold: long press picks the file up
+            moveBy(0, Offset(30f, 0f))
+        }
+        root.performTouchInput {                   // a second finger swipes the column up, several times
+            val x = first.center.x + 200f
+            repeat(3) {
+                down(1, Offset(x, 1300f))
+                for (k in 1..12) { advanceEventTime(16); moveTo(1, Offset(x, 1300f - 80f * k)) }
+                advanceEventTime(200)                // held still before lifting: no fling
+                up(1)
+            }
+        }
+        compose.waitForIdle()
+        val a = compose.onNodeWithText("f24").fetchSemanticsNode().boundsInRoot
+        val b = compose.onNodeWithText("f25").fetchSemanticsNode().boundsInRoot
+        root.performTouchInput {
+            val to = Offset(a.center.x, (a.center.y + b.center.y) / 2)
+            val from = currentPosition(0)!!
+            for (k in 1..10) { advanceEventTime(16); moveTo(0, from + (to - from) * (k / 10f)) }
+            advanceEventTime(16)
+            up(0)
+        }
+        compose.waitForIdle()
+        val names = data.store.files(data.store.folder(folderId)!!).map { File(it).nameWithoutExtension }
+        assertEquals("f01 dropped between f24 and f25: $names", 23, names.indexOf("f01"))
+        assertEquals(30, names.size)
+    }
+
     /** Seen on the tablet: two identical folders — a double tap on "Create" must only create one. */
     @Test fun doubleTapOnCreateMakesOneFolder() {
         compose.waitForIdle()
