@@ -25,9 +25,11 @@ class Stroke(val tool: Tool, val color: Int, val width: Float, val points: Float
         get() { if (field == null) field = InkGeometry.pathFor(this); return field }
 
     val bounds: RectF by lazy {
-        val r = RectF(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
-        for (i in points.indices step 3) r.union(points[i], points[i + 1])
-        r.inset(-width, -width); r
+        // (not RectF.union(x, y): from an empty rect it never moves right/bottom for the first point, so lines
+        // drawn leftwards or upwards, and dots, got a box with no area and the eraser could never hit them)
+        var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
+        for (i in points.indices step 3) { l = min(l, points[i]); r = max(r, points[i]); t = min(t, points[i + 1]); b = max(b, points[i + 1]) }
+        RectF(l - width, t - width, r + width, b + width)
     }
 
     fun toJson(): JSONObject = JSONObject().put("t", tool.name).put("c", color).put("w", width.toDouble())

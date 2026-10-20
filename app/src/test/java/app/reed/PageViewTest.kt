@@ -157,6 +157,37 @@ class PageViewTest {
         assertEquals(emptyList<Stroke>(), view.ink.pages[0]!!.strokes)
     }
 
+    /** Seen on the tablet: lines drawn leftwards or upwards, and dots, couldn't be erased at all (their box was wrong). */
+    @Test fun eraserWipesLinesDrawnInAnyDirection() {
+        penPath(*Array(30) { 1400f - 25f * it to 700f })                          // right to left
+        penPath(*Array(20) { 1600f to 1200f - 20f * it })                         // upwards
+        penPath(1800f to 1000f, 1800f to 1000f)                                   // a dot
+        assertEquals(3, view.ink.pages[0]!!.strokes.size)
+        view.tool = Tool.ERASER
+        penPath(*Array(20) { 1000f to 650f + 5f * it })                           // slowly across each
+        penPath(*Array(20) { 1550f + 5f * it to 1000f })
+        penPath(1800f to 1000f, 1800f to 1001f)
+        assertEquals(emptyList<Stroke>(), view.ink.pages[0]!!.strokes)
+    }
+
+    /** Seen on the tablet: the eraser's circle stayed where the pen touched down instead of moving with it. */
+    @Test fun eraserCircleFollowsThePen() {
+        view.setFit("page")                        // grey beside the page: nothing else drawn there
+        settle()
+        view.tool = Tool.ERASER
+        val x = 300f
+        downTime = SystemClock.uptimeMillis()
+        view.dispatchGenericMotionEvent(event(MotionEvent.ACTION_HOVER_ENTER, x, 400f, 0f, MotionEvent.TOOL_TYPE_STYLUS))
+        view.dispatchGenericMotionEvent(event(MotionEvent.ACTION_HOVER_MOVE, x, 400f, 0f, MotionEvent.TOOL_TYPE_STYLUS))
+        view.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, x, 400f, 0.5f, MotionEvent.TOOL_TYPE_STYLUS))
+        for (k in 1..30) view.dispatchTouchEvent(event(MotionEvent.ACTION_MOVE, x, 400f + 20f * k, 0.5f, MotionEvent.TOOL_TYPE_STYLUS))
+        val b = shot("pageview-eraser-down.png")
+        val ring = (PageView.ERASER_RADIUS_DP * 2).toInt()                        // xhdpi: 2 px per dp
+        assertTrue("the circle is round the pen", b.getPixel(x.toInt() + ring, 1000) != PageView.BACKDROP)
+        assertEquals("…not where it touched down", PageView.BACKDROP, b.getPixel(x.toInt() + ring, 400))
+        view.dispatchTouchEvent(event(MotionEvent.ACTION_UP, x, 1000f, 0.5f, MotionEvent.TOOL_TYPE_STYLUS))
+    }
+
     @Test fun fingersScrollButAPalmRightAfterThePenIsIgnored() {
         val before = view.position()
         // a finger landing right after the pen = palm: no scrolling

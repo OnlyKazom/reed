@@ -666,7 +666,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             drawPageOverlays(c, i)
             c.restore()
         }
-        if (tool == Tool.ERASER && hoverX >= 0) {
+        if ((tool == Tool.ERASER || inkGesture && inkTool == Tool.ERASER) && hoverX >= 0) {
             cursorPaint.color = if (night || blackBackground) Color.WHITE else Color.DKGRAY
             c.drawCircle(hoverX, hoverY, ERASER_RADIUS_DP * density, cursorPaint)
         }
@@ -1002,6 +1002,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             }
         }
         eraseX = vx; eraseY = vy
+        hoverX = vx; hoverY = vy               // the circle moves with the pen while it erases
         if (changed) { notifyInk(); invalidate() }
     }
 
