@@ -63,6 +63,8 @@ dependencies {
     implementation("androidx.input:input-motionprediction:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("com.artifex.mupdf:fitz:1.28.5")
+    // handwriting → typed text (experimental; see Handwriting.kt for how to remove it)
+    implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.17")

@@ -5,6 +5,7 @@ import app.reed.ink.InkDoc
 import app.reed.ink.InkGeometry
 import app.reed.ink.Stroke
 import app.reed.ink.TextMark
+import app.reed.ink.TextNote
 import app.reed.ink.Tool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,6 +65,27 @@ class InkTest {
         assertEquals(120, back.pages[3]!!.strokes[0].points.size)
         assertEquals("hello", back.pages[3]!!.marks[0].text)
         assertFalse(back.canUndo)
+    }
+
+    /** Handwriting swapped for typed text: one undo brings the strokes back; the text is saved with the rest of the ink. */
+    @Test fun typedTextReplacesStrokesAndIsSaved() {
+        val f = File(TestSupport.createTempDir(), "ink.json")
+        val doc = InkDoc(f)
+        val a = Stroke(Tool.PEN, 0, 2f, line(0.5f, 0.5f)); val b = Stroke(Tool.PEN, 0, 2f, line(0.5f, 0.5f))
+        doc.addStroke(2, a); doc.addStroke(2, b)
+        val note = TextNote.make("hello", 0xff112233.toInt(), 14f, 10f, 50f, rtl = false)
+        assertTrue(doc.toText(2, listOf(a, b), note))
+        assertEquals(0, doc.pages[2]!!.strokes.size)
+        assertFalse("strokes that are gone can't be swapped again", doc.toText(2, listOf(a), note))
+        doc.undo()
+        assertEquals(listOf(a, b), doc.pages[2]!!.strokes)
+        assertEquals(0, doc.pages[2]!!.texts.size)
+        doc.redo()
+        doc.save()
+        val back = InkDoc.load(f).pages[2]!!.texts.single()
+        assertEquals("hello", back.text)
+        assertEquals(note.box, back.box)
+        assertEquals(14f, back.size)
     }
 
     /** The bug seen on the tablet: white holes at sharp turns and stroke tips. Every centre-line point must be inked. */

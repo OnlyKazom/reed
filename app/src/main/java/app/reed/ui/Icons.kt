@@ -51,6 +51,7 @@ object ReedIcons {
             "M17 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1.5a7 7 0 0 1-5-2.1L3.3 15.6a1.6 1.6 0 0 1 2.4-2.1L8 15"),
         "undo" to listOf("M9 14L4 9l5-5", "M4 9h11a5 5 0 0 1 0 10h-3"),
         "redo" to listOf("M15 14l5-5-5-5", "M20 9H9a5 5 0 0 0 0 10h3"),
+        "text" to listOf("M4 7V4h16v3", "M12 4v16", "M9 20h6"),
         "share" to listOf(circle(18f, 5f, 3f), circle(6f, 12f, 3f), circle(18f, 19f, 3f), "M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"),
         "copy" to listOf("M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z", "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"),
         "trash" to listOf("M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"),

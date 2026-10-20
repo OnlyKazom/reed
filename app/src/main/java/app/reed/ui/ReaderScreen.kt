@@ -99,6 +99,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.reed.data.AppData
 import app.reed.data.Formats
+import app.reed.ink.Handwriting     // handwriting → text (experimental)
+import app.reed.ink.MlKitRecognizer     // handwriting → text (experimental)
 import app.reed.ink.Tool
 import app.reed.pdf.DocEngine
 import app.reed.pdf.DocInfo
@@ -136,6 +138,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     var penWidth by remember { mutableFloatStateOf(data.float("pen_width", Reed.penWidths[1])) }
     var markerColor by remember { mutableIntStateOf(data.int("marker_color", Reed.markerColors[0])) }
     var markerWidth by remember { mutableFloatStateOf(data.float("marker_width", Reed.markerWidths[1])) }
+    var handText by remember { mutableStateOf(data.bool("hand_text", false)) }     // handwriting → text (experimental)
     val popups = remember { HashMap<String, Rect>() }
     var pressClosedPanel by remember { mutableStateOf(false) }     // the last press only closed the contents / search
     var tocWidth by remember { mutableFloatStateOf(data.float("toc_width", 340f)) }
@@ -195,6 +198,18 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         view.tool = tool; view.penColor = penColor; view.penWidth = penWidth; view.markerColor = markerColor; view.markerWidth = markerWidth
         data.prefs.edit().putString("tool", tool.name).putInt("pen_color", penColor).putFloat("pen_width", penWidth)
             .putInt("marker_color", markerColor).putFloat("marker_width", markerWidth).apply()
+    }
+
+    // ---- handwriting → text (experimental): see Handwriting.kt
+    DisposableEffect(handText) {
+        data.setBool("hand_text", handText)
+        if (!handText) return@DisposableEffect onDispose {}
+        val ml = MlKitRecognizer()
+        val hw = Handwriting(view, ml)
+        ml.prepare(downloading = { Toast.makeText(context, "Downloading handwriting recognition (English + Arabic, about 40 MB)…", Toast.LENGTH_LONG).show() }) { ok ->
+            if (!ok) { Toast.makeText(context, "Couldn't download handwriting recognition — check the internet", Toast.LENGTH_LONG).show(); handText = false }
+        }
+        onDispose { hw.detach(); ml.close() }
     }
 
     // ---- no syncing while a book is open (it could move the book); a sync follows once it's closed
@@ -278,7 +293,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             exit = fadeOut(tween(180)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it * 3 / 2 },
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 84.dp, end = 18.dp, bottom = 14.dp)) {
             InkPalette(tool, { tool = it }, penColor, { penColor = it }, penWidth, { penWidth = it }, markerColor, { markerColor = it },
-                markerWidth, { markerWidth = it }, canUndo, canRedo, { view.undo() }, { view.redo() })
+                markerWidth, { markerWidth = it }, canUndo, canRedo, { view.undo() }, { view.redo() },
+                handText, { handText = !handText })     // handwriting → text (experimental)
         }
 
 
@@ -370,6 +386,7 @@ private fun InkPalette(
     tool: Tool, onTool: (Tool) -> Unit, penColor: Int, onPenColor: (Int) -> Unit, penWidth: Float, onPenWidth: (Float) -> Unit,
     markerColor: Int, onMarkerColor: (Int) -> Unit, markerWidth: Float, onMarkerWidth: (Float) -> Unit,
     canUndo: Boolean, canRedo: Boolean, onUndo: () -> Unit, onRedo: () -> Unit,
+    handText: Boolean, onHandText: () -> Unit,     // handwriting → text (experimental)
 ) {
     @Composable fun Divider() = Box(Modifier.padding(vertical = 6.dp).width(24.dp).height(1.dp).background(Reed.border))
     // a slim column down the right edge (it scrolls if the screen is too short for it)
@@ -397,6 +414,7 @@ private fun InkPalette(
             }
         }
         Divider()
+        IconBtn("text", "Handwriting → text (experimental)", onHandText, selected = handText, size = 38.dp)     // handwriting → text (experimental)
         IconBtn("undo", "Undo", onUndo, enabled = canUndo, size = 38.dp)
         IconBtn("redo", "Redo", onRedo, enabled = canRedo, size = 38.dp)
     }

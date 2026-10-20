@@ -1,5 +1,6 @@
 package app.reed.ink
 
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import org.json.JSONArray
@@ -60,10 +61,39 @@ class TextMark(val color: Int, val rects: List<RectF>, val text: String) {
     }
 }
 
+/** Typed text on the page (handwriting turned into text): its box in page points, font size and colour. */
+class TextNote(val text: String, val color: Int, val size: Float, val box: RectF) {
+    fun toJson(): JSONObject = JSONObject().put("s", text).put("c", color).put("z", size.toDouble())
+        .put("r", JSONArray(listOf(box.left, box.top, box.right, box.bottom).map { it.toDouble() }))
+
+    fun contains(x: Float, y: Float, slop: Float) = x in box.left - slop..box.right + slop && y in box.top - slop..box.bottom + slop
+
+    companion object {
+        /** The paint that measures and draws typed text (the system font; Arabic is shaped and runs right to left). */
+        fun paint(size: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size }
+
+        /** Text set from x (its right edge for right-to-left text, else its left edge), centred on cy. */
+        fun make(text: String, color: Int, size: Float, x: Float, cy: Float, rtl: Boolean): TextNote {
+            val p = paint(size)
+            val w = p.measureText(text)
+            val h = p.descent() - p.ascent()
+            val left = if (rtl) x - w else x
+            return TextNote(text, color, size, RectF(left, cy - h / 2, left + w, cy + h / 2))
+        }
+
+        fun fromJson(o: JSONObject): TextNote {
+            val r = o.getJSONArray("r")
+            return TextNote(o.getString("s"), o.getInt("c"), o.getDouble("z").toFloat(),
+                RectF(r.getDouble(0).toFloat(), r.getDouble(1).toFloat(), r.getDouble(2).toFloat(), r.getDouble(3).toFloat()))
+        }
+    }
+}
+
 class PageInk {
     val strokes = mutableListOf<Stroke>()
     val marks = mutableListOf<TextMark>()
-    fun isEmpty() = strokes.isEmpty() && marks.isEmpty()
+    val texts = mutableListOf<TextNote>()
+    fun isEmpty() = strokes.isEmpty() && marks.isEmpty() && texts.isEmpty()
 }
 
 /** All the ink of one document, with undo/redo. Saved as JSON next to the app's other data. */
@@ -79,6 +109,8 @@ class InkDoc(private val file: File?) {
         class RemoveStrokes(page: Int, val strokes: List<Pair<Int, Stroke>>) : Edit(page)
         class AddMark(page: Int, val mark: TextMark) : Edit(page)
         class RemoveMarks(page: Int, val marks: List<Pair<Int, TextMark>>) : Edit(page)
+        class ToText(page: Int, val strokes: List<Pair<Int, Stroke>>, val text: TextNote) : Edit(page)
+        class RemoveTexts(page: Int, val texts: List<Pair<Int, TextNote>>) : Edit(page)
     }
 
     val canUndo get() = undo.isNotEmpty()
@@ -90,14 +122,25 @@ class InkDoc(private val file: File?) {
 
     fun addMark(page: Int, mark: TextMark) { apply(Edit.AddMark(page, mark)); record(Edit.AddMark(page, mark)) }
 
-    /** Remove strokes and text highlights under (x, y) within radius (page points). Returns true if anything went. */
+    /** Swap handwritten strokes for typed text (one undo brings the handwriting back). False if a stroke is gone already. */
+    fun toText(page: Int, strokes: List<Stroke>, text: TextNote): Boolean {
+        val ink = pages[page] ?: return false
+        val found = strokes.map { s -> ink.strokes.indexOf(s) to s }
+        if (found.any { it.first < 0 }) return false
+        Edit.ToText(page, found, text).let { apply(it); record(it) }
+        return true
+    }
+
+    /** Remove strokes, text highlights and typed text under (x, y) within radius (page points). Returns true if anything went. */
     fun erase(page: Int, x: Float, y: Float, radius: Float): Boolean {
         val ink = pages[page] ?: return false
         val hitStrokes = ink.strokes.withIndex().filter { (_, s) -> InkGeometry.hits(s, x, y, radius) }.map { it.index to it.value }
         val hitMarks = ink.marks.withIndex().filter { (_, m) -> m.contains(x, y, radius) }.map { it.index to it.value }
+        val hitTexts = ink.texts.withIndex().filter { (_, t) -> t.contains(x, y, radius) }.map { it.index to it.value }
         if (hitStrokes.isNotEmpty()) Edit.RemoveStrokes(page, hitStrokes).let { apply(it); record(it) }
         if (hitMarks.isNotEmpty()) Edit.RemoveMarks(page, hitMarks).let { apply(it); record(it) }
-        return hitStrokes.isNotEmpty() || hitMarks.isNotEmpty()
+        if (hitTexts.isNotEmpty()) Edit.RemoveTexts(page, hitTexts).let { apply(it); record(it) }
+        return hitStrokes.isNotEmpty() || hitMarks.isNotEmpty() || hitTexts.isNotEmpty()
     }
 
     /** Returns the page that changed, or -1. */
@@ -114,6 +157,8 @@ class InkDoc(private val file: File?) {
             is Edit.RemoveStrokes -> e.strokes.map { it.second }.toSet().let { gone -> ink.strokes.removeAll { it in gone } }
             is Edit.AddMark -> ink.marks += e.mark
             is Edit.RemoveMarks -> e.marks.map { it.second }.toSet().let { gone -> ink.marks.removeAll { it in gone } }
+            is Edit.ToText -> { e.strokes.map { it.second }.toSet().let { gone -> ink.strokes.removeAll { it in gone } }; ink.texts += e.text }
+            is Edit.RemoveTexts -> e.texts.map { it.second }.toSet().let { gone -> ink.texts.removeAll { it in gone } }
         }
     }
 
@@ -124,6 +169,8 @@ class InkDoc(private val file: File?) {
             is Edit.RemoveStrokes -> e.strokes.sortedBy { it.first }.forEach { (i, s) -> ink.strokes.add(min(i, ink.strokes.size), s) }
             is Edit.AddMark -> ink.marks.remove(e.mark)
             is Edit.RemoveMarks -> e.marks.sortedBy { it.first }.forEach { (i, m) -> ink.marks.add(min(i, ink.marks.size), m) }
+            is Edit.ToText -> { ink.texts.remove(e.text); e.strokes.sortedBy { it.first }.forEach { (i, s) -> ink.strokes.add(min(i, ink.strokes.size), s) } }
+            is Edit.RemoveTexts -> e.texts.sortedBy { it.first }.forEach { (i, t) -> ink.texts.add(min(i, ink.texts.size), t) }
         }
     }
 
@@ -132,7 +179,8 @@ class InkDoc(private val file: File?) {
         val pagesJson = JSONObject()
         for ((i, ink) in pages) if (!ink.isEmpty()) pagesJson.put(i.toString(), JSONObject()
             .put("strokes", JSONArray().apply { ink.strokes.forEach { put(it.toJson()) } })
-            .put("marks", JSONArray().apply { ink.marks.forEach { put(it.toJson()) } }))
+            .put("marks", JSONArray().apply { ink.marks.forEach { put(it.toJson()) } })
+            .put("texts", JSONArray().apply { ink.texts.forEach { put(it.toJson()) } }))
         file.parentFile?.mkdirs()
         val tmp = File(file.path + ".tmp")
         tmp.writeText(JSONObject().put("version", 1).put("pages", pagesJson).toString())
@@ -151,6 +199,7 @@ class InkDoc(private val file: File?) {
                     val ink = doc.page(key.toInt())
                     o.optJSONArray("strokes")?.let { a -> for (i in 0 until a.length()) ink.strokes += Stroke.fromJson(a.getJSONObject(i)) }
                     o.optJSONArray("marks")?.let { a -> for (i in 0 until a.length()) ink.marks += TextMark.fromJson(a.getJSONObject(i)) }
+                    o.optJSONArray("texts")?.let { a -> for (i in 0 until a.length()) ink.texts += TextNote.fromJson(a.getJSONObject(i)) }
                 }
             }
             return doc

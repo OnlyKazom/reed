@@ -29,6 +29,7 @@ import app.reed.ink.InkDoc
 import app.reed.ink.InkGeometry
 import app.reed.ink.Stroke
 import app.reed.ink.TextMark
+import app.reed.ink.TextNote
 import app.reed.ink.Tool
 import app.reed.pdf.DocEngine
 import app.reed.pdf.DocInfo
@@ -261,6 +262,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * density }
+    private val notePaint = TextNote.paint(12f)
 
     // ------------------------------------------------------------------ ink
 
@@ -272,6 +274,13 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     var penWidth = 1.6f                 // points
     var markerColor = Color.rgb(255, 214, 0)
     var markerWidth = 14f               // points
+    /** Told about every pen stroke once it's down on the page (the handwriting → text experiment listens). */
+    var onPenStroke: ((page: Int, stroke: Stroke) -> Unit)? = null
+    val inking get() = inkGesture
+
+    /** Handwriting that just turned into typed text: it fades out as the text fades in. */
+    private class Morph(val page: Int, val strokes: List<Stroke>, val text: TextNote, val start: Long)
+    private var morph: Morph? = null
 
     private var inkGesture = false
     private var inkTool = Tool.PEN
@@ -719,6 +728,11 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             c.drawPath(area, selectionPaint)
         }
         ink?.strokes?.forEach { s -> if (s.tool == Tool.PEN) drawStroke(c, s.tool, s.color, s.width, s.path!!) }
+        val m = morph?.takeIf { it.page == i }
+        val t = m?.let { ((SystemClock.uptimeMillis() - it.start) / MORPH_MS.toFloat()).coerceIn(0f, 1f) }?.let { it * it * (3 - 2 * it) } ?: 1f
+        m?.strokes?.forEach { s -> drawStroke(c, s.tool, s.color, s.width, s.path!!, alpha = 1 - t) }
+        ink?.texts?.forEach { n -> drawNote(c, n, if (n === m?.text) t else 1f) }
+        if (m != null) { if (t < 1f) postInvalidateOnAnimation() else morph = null }
         if (inkGesture && inkPage == i) activePath?.let {
             if (inkTool == Tool.HIGHLIGHTER) drawStroke(c, inkTool, markerColor, markerWidth, it)
             else if (inkTool == Tool.PEN) drawStroke(c, inkTool, penColor, penWidth, it)
@@ -729,7 +743,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         if (Build.VERSION.SDK_INT >= 29) p.blendMode = null else p.xfermode = null
     }
 
-    private fun drawStroke(c: Canvas, tool: Tool, color: Int, width: Float, path: Path) {
+    private fun drawStroke(c: Canvas, tool: Tool, color: Int, width: Float, path: Path, alpha: Float = 1f) {
         if (tool == Tool.HIGHLIGHTER) {
             markerPaint.color = inkColor(withAlpha(color, MARKER_ALPHA))
             markerPaint.strokeWidth = width
@@ -737,8 +751,24 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             c.drawPath(path, markerPaint)
         } else {
             inkPaint.color = inkColor(color)
+            if (alpha < 1f) inkPaint.alpha = (inkPaint.alpha * alpha).roundToInt()
             c.drawPath(path, inkPaint)
         }
+    }
+
+    private fun drawNote(c: Canvas, n: TextNote, alpha: Float) {
+        notePaint.textSize = n.size
+        notePaint.color = inkColor(n.color)
+        if (alpha < 1f) notePaint.alpha = (notePaint.alpha * alpha).roundToInt()
+        c.drawText(n.text, n.box.left, n.box.top - notePaint.ascent(), notePaint)
+    }
+
+    /** Handwritten strokes give way to typed text (it fades in where they were). */
+    fun replaceWithText(page: Int, strokes: List<Stroke>, text: TextNote) {
+        if (!ink.toText(page, strokes, text)) return
+        morph = Morph(page, strokes, text, SystemClock.uptimeMillis())
+        notifyInk()
+        invalidate()
     }
 
     // ================================================================== input
@@ -958,6 +988,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
                 else Stroke(Tool.HIGHLIGHTER, markerColor, markerWidth, flattenPressure(points))
                 ink.addStroke(inkPage, stroke)
                 notifyInk()
+                if (inkTool == Tool.PEN) onPenStroke?.invoke(inkPage, stroke)
             }
         }
         cancelInk()
@@ -1244,6 +1275,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     companion object {
         const val BASE_PIXELS = 6_000_000f
         const val ERASER_RADIUS_DP = 10f
+        const val MORPH_MS = 280L             // handwriting fading into typed text
         const val PALM_GUARD_MS = 400L
         const val BAR_LINGER_MS = 1100L       // the scrollbar stays this long after the pages stop
         const val BAR_TOUCH_DP = 30           // width of the strip that grabs it (only while visible)
