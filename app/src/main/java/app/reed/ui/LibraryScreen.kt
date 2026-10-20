@@ -1047,7 +1047,7 @@ private fun HelpDialog(onClose: () -> Unit) {
         "Tap the page" to "Show or hide the reader's controls",
         "Finger" to "Scroll · pinch to zoom · double-tap to zoom",
         "Long-press text" to "Select it, then copy or highlight",
-        "Long-press elsewhere" to "Draw a loop round pen ink to pick it up (or long-press right on it): drag it, pull a corner to resize, the round handle to turn, or delete it",
+        "Long-press elsewhere" to "Draw a loop touching pen ink to pick it up (or long-press right on it): drag it, pinch and twist it with two fingers, or delete it",
         "Two-finger tap" to "Undo the last ink",
         "Back" to "Close a panel → hide controls → back to the library",
         "Library: long-press & drag" to "Move files, groups, columns and folders",

@@ -333,8 +333,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             selText?.let { text -> query = text.lines().first().take(60); searchOpen = true; view.clearSelection(); view.find(query) }
         })
 
-        // picked-up pen ink: drag it to move it (its handles resize and turn it), or delete it from here
-        FloatingBar(inkPicked, { inkBox }, top = if (ui) 80.dp else 8.dp, gap = 58.dp) {     // (clear of the turn handle)
+        // picked-up pen ink: drag it to move it (two fingers pinch and twist it), or delete it from here
+        FloatingBar(inkPicked, { inkBox }, top = if (ui) 80.dp else 8.dp) {
             Row(Modifier.height(56.dp).panel(RoundedCornerShape(28.dp)).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn("trash", "Delete", { view.deletePicked() })
             }
@@ -551,7 +551,7 @@ private fun SelectionBar(shown: Boolean, anchor: () -> RectF, top: Dp, onCopy: (
 
 /** A small bar floating just above something on the page (below it if there's no room), following it as the pages move. */
 @Composable
-private fun FloatingBar(shown: Boolean, anchor: () -> RectF, top: Dp, gap: Dp = 24.dp, content: @Composable () -> Unit) {
+private fun FloatingBar(shown: Boolean, anchor: () -> RectF, top: Dp, content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(shown, enter = fadeIn(tween(150)) + scaleIn(tween(180), initialScale = 0.9f),
             exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.94f),
@@ -559,10 +559,10 @@ private fun FloatingBar(shown: Boolean, anchor: () -> RectF, top: Dp, gap: Dp = 
                 val bar = m.measure(c.copy(minWidth = 0, minHeight = 0))
                 layout(bar.width, bar.height) {
                     val a = anchor()           // read while placing: following it only moves the bar, nothing is rebuilt
-                    val edge = 8.dp.roundToPx(); val room = gap.roundToPx(); val minY = top.roundToPx()   // room for the grips' knobs (or handles)
+                    val edge = 8.dp.roundToPx(); val gap = 24.dp.roundToPx(); val minY = top.roundToPx()   // gap: room for the grips' knobs
                     val x = (a.centerX() - bar.width / 2f).roundToInt().coerceIn(edge, maxOf(edge, c.maxWidth - bar.width - edge))
-                    val above = a.top.roundToInt() - room - bar.height
-                    val y = (if (above >= minY) above else a.bottom.roundToInt() + room).coerceIn(minY, maxOf(minY, c.maxHeight - bar.height - edge))
+                    val above = a.top.roundToInt() - gap - bar.height
+                    val y = (if (above >= minY) above else a.bottom.roundToInt() + gap).coerceIn(minY, maxOf(minY, c.maxHeight - bar.height - edge))
                     bar.place(x, y)
                 }
             }) { content() }

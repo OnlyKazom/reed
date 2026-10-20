@@ -127,6 +127,26 @@ class PageViewTest {
         finger(MotionEvent.ACTION_UP, pts.last().first, pts.last().second)
     }
 
+    /** Several fingers at once: pts[i] is where finger i is; `index` is the one going down or up with this event. */
+    private fun fingers(action: Int, vararg pts: Pair<Float, Float>, index: Int = 0) {
+        val props = Array(pts.size) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val coords = Array(pts.size) { i -> MotionEvent.PointerCoords().apply { x = pts[i].first; y = pts[i].second; pressure = 1f; size = 0.05f } }
+        val a = if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) action or (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT) else action
+        view.dispatchTouchEvent(MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), a, pts.size, props, coords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0))
+    }
+
+    /** Two fingers going down at a0 and b0 and moving (in steps) to a1 and b1. */
+    private fun twoFingers(a0: Pair<Float, Float>, b0: Pair<Float, Float>, a1: Pair<Float, Float>, b1: Pair<Float, Float>) {
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+        downTime = SystemClock.uptimeMillis()
+        fingers(MotionEvent.ACTION_DOWN, a0)
+        fingers(MotionEvent.ACTION_POINTER_DOWN, a0, b0, index = 1)
+        fun lerp(p: Pair<Float, Float>, q: Pair<Float, Float>, t: Float) = p.first + (q.first - p.first) * t to p.second + (q.second - p.second) * t
+        for (k in 1..12) fingers(MotionEvent.ACTION_MOVE, lerp(a0, a1, k / 12f), lerp(b0, b1, k / 12f))
+        fingers(MotionEvent.ACTION_POINTER_UP, a1, b1, index = 1)
+        fingers(MotionEvent.ACTION_UP, a1)
+    }
+
     /** A finger drag (no holding first). */
     private fun drag(from: Pair<Float, Float>, to: Pair<Float, Float>) {
         shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
@@ -273,51 +293,76 @@ class PageViewTest {
         assertEquals("that tap only let go: the controls didn't toggle", 0, taps)
     }
 
-    /** Dragging a corner handle resizes picked ink round the opposite corner, lines and all. */
-    @Test fun aCornerHandleResizesPickedInk() {
+    /** Two fingers, anywhere, pinch picked ink bigger (round the point between them), lines and all; the page doesn't zoom. */
+    @Test fun twoFingersPinchPickedInk() {
         penPath(*Array(20) { 600f + 20f * it to 700f })
         val before = view.ink.pages[0]!!.strokes[0]
+        val zoom = view.zoom
         longPress(150f to 600f, 1100f to 600f, 1100f to 800f, 150f to 800f, 150f to 610f)
-        val box = view.pickedOnScreen()!!
-        val h = view.pickedHandles()!!
-        shot("pageview-ink-handles.png")
-        drag(h[2].x to h[2].y, box.left + (h[2].x - box.left) * 2 to box.top + (h[2].y - box.top) * 2)     // bottom-right corner, twice as far out
+        twoFingers(700f to 900f, 880f to 900f, 610f to 900f, 970f to 900f)           // twice as far apart, below the pick
         val after = view.ink.pages[0]!!.strokes[0]
         fun span(s: Stroke) = s.points.filterIndexed { i, _ -> i % 3 == 0 }.let { it.max() - it.min() }
         assertEquals(span(before) * 2, span(after), 0.05f)
-        val now = view.pickedOnScreen()!!
-        assertEquals("the top-left corner stayed put", box.left, now.left, 0.5f); assertEquals(box.top, now.top, 0.5f)
         assertEquals(before.width * 2, after.width, 1e-3f)
-        assertEquals("showing the handles left the line's own box alone", RectF(before.bounds), RectF(Stroke(before.tool, 0, before.width, before.points).bounds))
+        assertEquals("round the point between the fingers", before.points[1] + (700f - 900f) / zoom, after.points[1], 0.05f)
+        assertEquals("the page didn't zoom", zoom, view.zoom)
+        assertEquals("…and nothing was undone", 1, view.ink.pages[0]!!.strokes.size)
+        assertTrue("still picked up", view.pickedOnScreen() != null)
         view.undo()
-        assertTrue(view.ink.pages[0]!!.strokes[0] === before)
+        assertTrue("one undo", view.ink.pages[0]!!.strokes[0] === before)
     }
 
-    /** The handle above picked ink turns it round its middle; close to a quarter turn, it settles exactly on its side. */
-    @Test fun theTurnHandleTurnsPickedInk() {
+    /** Twisting two fingers turns picked ink; close to a quarter turn it settles exactly on its side. */
+    @Test fun twoFingersTwistPickedInk() {
         penPath(*Array(20) { 600f + 20f * it to 700f })
         val before = view.ink.pages[0]!!.strokes[0]
         longPress(150f to 600f, 1100f to 600f, 1100f to 800f, 150f to 800f, 150f to 610f)
-        val box = view.pickedOnScreen()!!
-        val knob = view.pickedHandles()!![4]
-        val d = hypot(knob.x - box.centerX(), knob.y - box.centerY())
         shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
         downTime = SystemClock.uptimeMillis()
-        finger(MotionEvent.ACTION_DOWN, knob.x, knob.y)
-        for (deg in 1..88) {                                                          // round from straight up to 88° clockwise
-            val a = Math.toRadians(deg - 90.0)
-            finger(MotionEvent.ACTION_MOVE, box.centerX() + d * cos(a).toFloat(), box.centerY() + d * sin(a).toFloat())
-            if (deg == 35) shot("pageview-ink-turning.png")
+        fun at(deg: Double, r: Float) = (790f + r * cos(Math.toRadians(deg)).toFloat()) to (900f + r * sin(Math.toRadians(deg)).toFloat())
+        fingers(MotionEvent.ACTION_DOWN, at(180.0, 90f))
+        fingers(MotionEvent.ACTION_POINTER_DOWN, at(180.0, 90f), at(0.0, 90f), index = 1)
+        for (d in 1..88) {
+            fingers(MotionEvent.ACTION_MOVE, at(180.0 + d, 90f), at(d.toDouble(), 90f))
+            if (d == 35) shot("pageview-ink-twisting.png")
         }
-        finger(MotionEvent.ACTION_UP, box.centerX() + d * cos(Math.toRadians(-2.0)).toFloat(), box.centerY() + d * sin(Math.toRadians(-2.0)).toFloat())
-        val xs = view.ink.pages[0]!!.strokes[0].points.filterIndexed { i, _ -> i % 3 == 0 }
-        val ys = view.ink.pages[0]!!.strokes[0].points.filterIndexed { i, _ -> i % 3 == 1 }
+        fingers(MotionEvent.ACTION_POINTER_UP, at(268.0, 90f), at(88.0, 90f), index = 1)
+        fingers(MotionEvent.ACTION_UP, at(268.0, 90f))
+        val pts = view.ink.pages[0]!!.strokes[0].points
+        val xs = pts.filterIndexed { i, _ -> i % 3 == 0 }; val ys = pts.filterIndexed { i, _ -> i % 3 == 1 }
         val oldXs = before.points.filterIndexed { i, _ -> i % 3 == 0 }
-        assertEquals("upright now (it snapped to the quarter turn)", 0f, xs.max() - xs.min(), 0.01f)
+        assertEquals("on its side now (it settled at the quarter turn)", 0f, xs.max() - xs.min(), 0.01f)
         assertEquals(oldXs.max() - oldXs.min(), ys.max() - ys.min(), 0.05f)
     }
 
-    /** On a short pick, the corners don't swallow the box: a drag inside it (off the knobs) still moves it. */
+    /** A finger moving picked ink, then a second joining: the move stays and the pinch adds to it. */
+    @Test fun aSecondFingerJoinsAMove() {
+        penPath(*Array(20) { 600f + 20f * it to 700f })
+        val p0 = view.ink.pages[0]!!.strokes[0].points.copyOf()
+        longPress(150f to 600f, 1100f to 600f, 1100f to 800f, 150f to 800f, 150f to 610f)
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+        downTime = SystemClock.uptimeMillis()
+        fingers(MotionEvent.ACTION_DOWN, 790f to 700f)                                // on the line
+        for (k in 1..6) fingers(MotionEvent.ACTION_MOVE, 790f to 700f + 10f * k)        // 60 px down
+        fingers(MotionEvent.ACTION_POINTER_DOWN, 790f to 760f, 970f to 760f, index = 1)
+        for (k in 1..9) fingers(MotionEvent.ACTION_MOVE, 790f - 10f * k to 760f, 970f + 10f * k to 760f)   // twice as far apart
+        fingers(MotionEvent.ACTION_POINTER_UP, 700f to 760f, 1060f to 760f, index = 1)
+        fingers(MotionEvent.ACTION_UP, 700f to 760f)
+        // the first point was at (600, 700) on screen: moved to (600, 760), then doubled away from (880, 760) → (320, 760)
+        val p1 = view.ink.pages[0]!!.strokes[0].points
+        assertEquals(p0[0] + (320f - 600f) / view.zoom, p1[0], 0.05f)
+        assertEquals(p0[1] + 60f / view.zoom, p1[1], 0.05f)
+    }
+
+    /** The lasso picks up a line it only partly covers (the whole line). */
+    @Test fun aLassoTouchingPartOfALinePicksItUp() {
+        penPath(*Array(40) { 600f + 20f * it to 700f })                              // a long line…
+        longPress(150f to 600f, 750f to 600f, 750f to 800f, 150f to 800f, 150f to 610f)   // …and a loop round its left end only
+        view.deletePicked()
+        assertEquals(0, view.ink.pages[0]!!.strokes.size)
+    }
+
+    /** A short dash, picked up, moves with a finger anywhere on it. */
     @Test fun aSmallPickStillMoves() {
         penPath(*Array(6) { 700f + 12f * it to 700f })                               // a short dash
         val before = view.ink.pages[0]!!.strokes[0].points.copyOf()

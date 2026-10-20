@@ -42,12 +42,10 @@ import app.reed.pdf.PageText
 import androidx.compose.ui.graphics.toArgb
 import kotlin.math.abs
 import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -293,20 +291,20 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     private var picked: Picked? = null
     private var lasso: FloatArrayList? = null          // the lasso being drawn (view points)
     private var lassoPage = 0
-    private var moving = false                         // a finger (or the pen) is moving, resizing or turning the picked ink
-    private var dragMode = DragMode.MOVE
-    private var dragFrom = PointF()                    // where that drag started (page points)…
+    private var moving = false                         // fingers (or the pen) hold the picked ink: one moves it…
+    private var pinching = false                       // …two pinch it bigger or smaller and twist it round
+    private var dragId = -1; private var pinchId = -1  // the pointers holding it
+    private var dragFrom = PointF()                    // where the moving finger took hold (page points)…
     private var dragStart = PointF()                   // …and on screen
-    private var dragAnchor = PointF()                  // resizing: the opposite corner stays put; turning: round the middle
+    private var pinchA = PointF(); private var pinchB = PointF()    // where the two fingers were when the pinch began (page points)
     private var dragged = false                        // it has moved further than a jiggle
-    private val drag = Matrix()                        // what the drag does to the picked ink so far (page points)
-    private enum class DragMode { MOVE, SCALE, TURN }
+    private val base = Matrix()                        // what this hold did before a finger joined or left
+    private val drag = Matrix()                        // what the whole hold does to the picked ink so far (page points)
     private val lassoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 1.8f * density; strokeJoin = Paint.Join.ROUND
         pathEffect = DashPathEffect(floatArrayOf(7 * density, 5 * density), 0f)
     }
     private val lassoFill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     /** Handwriting that just turned into typed text: it fades out as the text fades in. */
     private class Morph(val page: Int, val strokes: List<Stroke>, val text: TextNote, val start: Long)
@@ -869,7 +867,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
         override fun onLongPress(e: MotionEvent) {
             // pen ink right under the finger is picked up (even over text); text is selected; anywhere else starts a lasso
-            if (pickAt(e.x, e.y)) { startDrag(e.x, e.y, null); performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); return }   // same finger: drag it
+            if (pickAt(e.x, e.y)) { startDrag(e.getPointerId(0), e.x, e.y); performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); return }   // same finger: drag it
             val hit = locate(e.x, e.y)
             val t = hit?.let { texts[it.first] }
             val idx = if (hit != null && t != null) t.charAt(hit.second, hit.third, 3f) else null
@@ -934,7 +932,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
         // --- the pen draws (unless the hand tool is chosen: then it behaves like a finger); on picked-up ink it moves it
         if (action == MotionEvent.ACTION_DOWN && isPen(e) && penTool(e) != Tool.NONE) {
-            if (onPicked(e.x, e.y)) startDrag(e.x, e.y, handleAt(e.x, e.y)) else startInk(e)
+            if (onPicked(e.x, e.y)) startDrag(e.getPointerId(0), e.x, e.y) else startInk(e)
             return true
         }
         if (inkGesture) {
@@ -946,15 +944,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             return true         // fingers touching meanwhile (a resting palm) are ignored
         }
 
-        // --- dragging picked-up ink
-        if (moving) {
-            when (action) {
-                MotionEvent.ACTION_MOVE -> dragPicked(e.x, e.y)
-                MotionEvent.ACTION_UP -> dropPicked()
-                MotionEvent.ACTION_CANCEL -> { moving = false; drag.reset(); reportPicked(); invalidate() }
-            }
-            return true
-        }
+        // --- holding picked-up ink (one finger moves it, two pinch and twist it)
+        if (moving) { holdPicked(e); return true }
 
         // --- palm rejection: a finger landing right after the pen was used is a palm
         if (action == MotionEvent.ACTION_DOWN) {
@@ -964,7 +955,16 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) ignoreGesture = false
             return true
         }
-        if (action == MotionEvent.ACTION_DOWN && onPicked(e.x, e.y)) { startDrag(e.x, e.y, handleAt(e.x, e.y)); return true }
+        if (action == MotionEvent.ACTION_DOWN && onPicked(e.x, e.y)) { startDrag(e.getPointerId(0), e.x, e.y); return true }
+        if (action == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2 && picked != null && lasso == null && !selecting) {
+            // a second finger, anywhere: the pair now holds the picked ink (not the page: no zooming, scrolling or undo)
+            val cancel = MotionEvent.obtain(e).apply { setAction(MotionEvent.ACTION_CANCEL) }
+            gestures.onTouchEvent(cancel); scaleDetector.onTouchEvent(cancel); cancel.recycle()
+            val first = 1 - e.actionIndex
+            startDrag(e.getPointerId(first), e.getX(first), e.getY(first))
+            holdPicked(e)
+            return true
+        }
 
         // --- two-finger tap = undo
         when (action) {
@@ -1322,7 +1322,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         invalidate()
     }
 
-    /** The lasso closes: what's mostly inside it (on the page where it began) is picked up. */
+    /** The lasso closes: everything it touched (on the page where it began) is picked up. */
     private fun finishLasso() {
         val pts = lasso?.toArray() ?: return
         lasso = null
@@ -1333,13 +1333,18 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         if (len < 24 * density) return                     // it hardly moved: nothing was drawn round
         val outline = FloatArray(pts.size) { k -> if (k % 2 == 0) (pts[k] + offX - r.left) / zoom else (pts[k] + offY - r.top) / zoom }
         val page = ink.pages[lassoPage] ?: return
+        // anything it touches: any part inside the loop, or the loop's own line running over it
+        val touch = 4 * density / zoom
+        fun onLine(hit: (Float, Float) -> Boolean) = (outline.indices step 2).any { hit(outline[it], outline[it + 1]) }
         val strokes = page.strokes.filter { s ->
-            val n = s.points.size / 3
-            var inside = 0
-            for (k in 0 until n) if (InkGeometry.inside(outline, s.points[3 * k], s.points[3 * k + 1])) inside++
-            inside * 2 >= n
+            (s.points.indices step 3).any { InkGeometry.inside(outline, s.points[it], s.points[it + 1]) } ||
+                onLine { x, y -> InkGeometry.hits(s, x, y, touch) }
         }
-        val texts = page.texts.filter { InkGeometry.inside(outline, it.box.centerX(), it.box.centerY()) }
+        val texts = page.texts.filter { t ->
+            val b = t.bounds
+            listOf(b.centerX() to b.centerY(), b.left to b.top, b.right to b.top, b.right to b.bottom, b.left to b.bottom)
+                .any { (x, y) -> InkGeometry.inside(outline, x, y) } || onLine { x, y -> t.contains(x, y, touch) }
+        }
         if (strokes.isNotEmpty() || texts.isNotEmpty()) pick(Picked(lassoPage, strokes, texts))
     }
 
@@ -1352,9 +1357,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     private fun reportPicked() = callbacks.onInkPicked(if (moving) null else pickedBox())
 
-    /** Is a view point on the picked ink (its box, with a little room, or one of its handles)? */
+    /** Is a view point on the picked ink (its box, with a little room)? */
     private fun onPicked(vx: Float, vy: Float): Boolean {
-        if (handleAt(vx, vy) != null) return true
         val box = pickedBox() ?: return false
         val pad = 10 * density
         return vx in box.left - pad..box.right + pad && vy in box.top - pad..box.bottom + pad
@@ -1380,11 +1384,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         return RectF(a.x, a.y, z.x, z.y)
     }
 
-    /**
-     * The frame round the picked ink on screen: its corners (top-left, top-right, bottom-right, bottom-left), which are
-     * the resize handles, then the turn handle above its top edge. They all go along with a drag, turning included.
-     */
-    private fun handles(): List<PointF>? {
+    /** The frame round the picked ink on screen: its corners (top-left, top-right, bottom-right, bottom-left), following a hold. */
+    private fun frame(): List<PointF>? {
         val p = picked ?: return null
         if (p.page >= rects.size) return null
         val b = pickedContent() ?: return null
@@ -1392,83 +1393,89 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         b.inset(-pad, -pad)
         val pts = floatArrayOf(b.left, b.top, b.right, b.top, b.right, b.bottom, b.left, b.bottom)
         drag.mapPoints(pts)
-        val corners = (0 until 4).map { toScreen(p.page, pts[2 * it], pts[2 * it + 1]) }
-        val top = PointF((corners[0].x + corners[1].x) / 2, (corners[0].y + corners[1].y) / 2)
-        val mid = PointF((corners[0].x + corners[2].x) / 2, (corners[0].y + corners[2].y) / 2)
-        val len = hypot(top.x - mid.x, top.y - mid.y)
-        val (ux, uy) = if (len > 0.5f) (top.x - mid.x) / len to (top.y - mid.y) / len else 0f to -1f      // "up", as the frame is turned
-        return corners + PointF(top.x + ux * TURN_HANDLE_DP * density, top.y + uy * TURN_HANDLE_DP * density)
+        return (0 until 4).map { toScreen(p.page, pts[2 * it], pts[2 * it + 1]) }
     }
 
-    /**
-     * Which handle a touch lands on: 0–3 a corner (resize), 4 the turn handle; null for none. Inside the box a corner
-     * only takes a touch right on its knob, so small picks can still be moved.
-     */
-    private fun handleAt(vx: Float, vy: Float): Int? {
-        val h = handles() ?: return null
-        val reach = HANDLE_TOUCH_DP * density
-        if (hypot(vx - h[4].x, vy - h[4].y) <= reach) return 4
-        val corner = if (pickedBox()?.contains(vx, vy) == true) (CORNER_KNOB_DP + 4) * density else reach
-        return (0 until 4).filter { hypot(vx - h[it].x, vy - h[it].y) <= corner }.minByOrNull { hypot(vx - h[it].x, vy - h[it].y) }
-    }
-
-    /** A finger (or the pen) takes hold of the picked ink: on a corner it resizes, on the turn handle it turns, else it moves. */
-    private fun startDrag(vx: Float, vy: Float, handle: Int?) {
+    /** A finger (or the pen) takes hold of the picked ink, to move it (a second finger joining makes it a pinch). */
+    private fun startDrag(id: Int, vx: Float, vy: Float) {
         val p = picked ?: return
-        val b = pickedContent() ?: return
         scroller.forceFinished(true)
-        moving = true; dragged = false; drag.reset()
-        dragFrom = toPage(p.page, vx, vy); dragStart = PointF(vx, vy)
-        when (handle) {
-            null -> dragMode = DragMode.MOVE
-            4 -> { dragMode = DragMode.TURN; dragAnchor = PointF(b.centerX(), b.centerY()) }
-            else -> {
-                dragMode = DragMode.SCALE
-                val opposite = (handle + 2) % 4
-                dragAnchor = PointF(if (opposite == 0 || opposite == 3) b.left else b.right, if (opposite < 2) b.top else b.bottom)
-            }
-        }
-        reportPicked()                                       // the bar steps aside while it's dragged
+        moving = true; pinching = false; dragged = false
+        base.reset(); drag.reset()
+        dragId = id; dragFrom = toPage(p.page, vx, vy); dragStart = PointF(vx, vy)
+        reportPicked()                                       // the bar steps aside while it's held
     }
 
-    private fun dragPicked(vx: Float, vy: Float) {
+    private fun holdPicked(e: MotionEvent) {
         val p = picked ?: return
-        if (!dragged && hypot(vx - dragStart.x, vy - dragStart.y) < ViewConfiguration.get(context).scaledTouchSlop) return
-        dragged = true
-        val at = toPage(p.page, vx, vy)
-        when (dragMode) {
-            DragMode.MOVE -> drag.setTranslate(at.x - dragFrom.x, at.y - dragFrom.y)
-            DragMode.SCALE -> {
-                // as far along the diagonal as the finger has come; never smaller than a few points
-                val ax = dragFrom.x - dragAnchor.x; val ay = dragFrom.y - dragAnchor.y
-                val len2 = ax * ax + ay * ay
-                val b = pickedContent() ?: return
-                val smallest = max(0.05f, 3f / max(max(b.width(), b.height()), 0.1f))
-                if (len2 > 1e-6f) {
-                    val k = (((at.x - dragAnchor.x) * ax + (at.y - dragAnchor.y) * ay) / len2).coerceIn(smallest, 20f)
-                    drag.setScale(k, k, dragAnchor.x, dragAnchor.y)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> if (!pinching) {
+                val i = e.findPointerIndex(dragId); val j = e.actionIndex
+                if (i < 0 || i == j) return
+                base.set(drag)                               // whatever it's been moved by so far stays
+                pinching = true; dragged = true
+                pinchId = e.getPointerId(j)
+                pinchA = toPage(p.page, e.getX(i), e.getY(i)); pinchB = toPage(p.page, e.getX(j), e.getY(j))
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val i = e.findPointerIndex(dragId)
+                if (i < 0) return
+                if (!pinching) {
+                    if (!dragged && hypot(e.getX(i) - dragStart.x, e.getY(i) - dragStart.y) < ViewConfiguration.get(context).scaledTouchSlop) return
+                    dragged = true
+                    val at = toPage(p.page, e.getX(i), e.getY(i))
+                    drag.set(base); drag.postTranslate(at.x - dragFrom.x, at.y - dragFrom.y)
+                } else {
+                    val j = e.findPointerIndex(pinchId)
+                    if (j < 0) return
+                    pinchTo(toPage(p.page, e.getX(i), e.getY(i)), toPage(p.page, e.getX(j), e.getY(j)))
                 }
+                invalidate()
             }
-            DragMode.TURN -> {
-                var deg = Math.toDegrees((atan2(at.y - dragAnchor.y, at.x - dragAnchor.x) -
-                    atan2(dragFrom.y - dragAnchor.y, dragFrom.x - dragAnchor.x)).toDouble()).toFloat()
-                val straight = Math.round(deg / 90f) * 90f
-                if (abs(deg - straight) < TURN_SNAP_DEG) deg = straight          // it settles upright / on its side
-                drag.setRotate(deg, dragAnchor.x, dragAnchor.y)
+            MotionEvent.ACTION_POINTER_UP -> {
+                // a finger lifts: what's been done stays, and a finger still down goes on moving it
+                val gone = e.getPointerId(e.actionIndex)
+                if (gone != dragId && !(pinching && gone == pinchId)) return
+                val keep = (0 until e.pointerCount).firstOrNull { it != e.actionIndex && (!pinching || e.getPointerId(it) == if (gone == dragId) pinchId else dragId) }
+                    ?: return
+                base.set(drag); pinching = false
+                dragId = e.getPointerId(keep); dragFrom = toPage(p.page, e.getX(keep), e.getY(keep))
             }
+            MotionEvent.ACTION_UP -> dropPicked()
+            MotionEvent.ACTION_CANCEL -> { moving = false; pinching = false; base.reset(); drag.reset(); reportPicked(); invalidate() }
         }
-        invalidate()
+    }
+
+    /** Two fingers now at a and b (page points): the picked ink grows, turns and moves with them. */
+    private fun pinchTo(a: PointF, b: PointF) {
+        val d0 = hypot(pinchB.x - pinchA.x, pinchB.y - pinchA.y)
+        if (d0 < 1e-3f) return
+        val v = FloatArray(9).also { base.getValues(it) }
+        val baseScale = hypot(v[Matrix.MSCALE_X], v[Matrix.MSKEW_Y])
+        val baseAngle = Math.toDegrees(atan2(v[Matrix.MSKEW_Y], v[Matrix.MSCALE_X]).toDouble()).toFloat()
+        val content = pickedContent() ?: return
+        val smallest = 3f / max(max(content.width(), content.height()) * baseScale, 0.1f)     // never smaller than a few points
+        val k = (hypot(b.x - a.x, b.y - a.y) / d0).coerceIn(smallest, 20f / baseScale)
+        var deg = Math.toDegrees((atan2(b.y - a.y, b.x - a.x) - atan2(pinchB.y - pinchA.y, pinchB.x - pinchA.x)).toDouble()).toFloat()
+        val total = baseAngle + deg
+        val straight = Math.round(total / 90f) * 90f
+        if (abs(total - straight) < TURN_SNAP_DEG) deg += straight - total           // it settles upright or on its side
+        val mx0 = (pinchA.x + pinchB.x) / 2; val my0 = (pinchA.y + pinchB.y) / 2
+        drag.set(base)
+        drag.postScale(k, k, mx0, my0)
+        drag.postRotate(deg, mx0, my0)
+        drag.postTranslate((a.x + b.x) / 2 - mx0, (a.y + b.y) / 2 - my0)
     }
 
     private fun dropPicked() {
         val p = picked
-        moving = false
+        moving = false; pinching = false
         if (p != null && dragged && !drag.isIdentity) {
             val (strokes, texts) = ink.transform(p.page, p.strokes, p.texts, drag)
             picked = Picked(p.page, strokes, texts)
             notifyInk()
         }
-        drag.reset()
+        base.reset(); drag.reset()
         reportPicked()
         invalidate()
     }
@@ -1482,7 +1489,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     fun clearPicked() {
         if (picked == null && lasso == null) return
-        picked = null; lasso = null; moving = false; drag.reset()
+        picked = null; lasso = null; moving = false; pinching = false; base.reset(); drag.reset()
         callbacks.onInkPicked(null)
         invalidate()
     }
@@ -1495,48 +1502,14 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             lassoFill.color = withAlpha(color, 34); c.drawPath(path, lassoFill)
             lassoPaint.color = color; c.drawPath(path, lassoPaint)
         }
-        val h = handles() ?: return
-        val frame = Path().apply { moveTo(h[0].x, h[0].y); for (k in 1..3) lineTo(h[k].x, h[k].y); close() }
-        lassoFill.color = withAlpha(color, 26); c.drawPath(frame, lassoFill)
-        lassoPaint.color = color; c.drawPath(frame, lassoPaint)
-        // the turn handle: a stalk up from the top edge to a round knob with a turning arrow
-        val knob = TURN_KNOB_DP * density
-        val top = PointF((h[0].x + h[1].x) / 2, (h[0].y + h[1].y) / 2)
-        val stalk = hypot(h[4].x - top.x, h[4].y - top.y)
-        handlePaint.style = Paint.Style.STROKE; handlePaint.strokeWidth = 1.5f * density; handlePaint.color = color
-        if (stalk > knob) c.drawLine(top.x, top.y, h[4].x - (h[4].x - top.x) * knob / stalk, h[4].y - (h[4].y - top.y) * knob / stalk, handlePaint)
-        handlePaint.style = Paint.Style.FILL; handlePaint.color = Color.argb(50, 0, 0, 0)
-        c.drawCircle(h[4].x, h[4].y + density, knob + 1.5f * density, handlePaint)        // soft shadow
-        handlePaint.color = color
-        c.drawCircle(h[4].x, h[4].y, knob, handlePaint)
-        val r = knob * 0.48f
-        handlePaint.style = Paint.Style.STROKE; handlePaint.strokeWidth = 1.7f * density; handlePaint.color = Color.WHITE
-        handlePaint.strokeCap = Paint.Cap.ROUND
-        c.drawArc(h[4].x - r, h[4].y - r, h[4].x + r, h[4].y + r, -60f, 270f, false, handlePaint)
-        val end = Math.toRadians(210.0)                      // the arrow's head, where the arc ends (clockwise)
-        val ex = h[4].x + r * cos(end).toFloat(); val ey = h[4].y + r * sin(end).toFloat()
-        val tx = -sin(end).toFloat(); val ty = cos(end).toFloat()                       // along the arc
-        val nx = cos(end).toFloat(); val ny = sin(end).toFloat()                        // across it
-        val a = 2.6f * density
-        handlePaint.style = Paint.Style.FILL
-        c.drawPath(Path().apply {
-            moveTo(ex + tx * a * 1.2f, ey + ty * a * 1.2f)
-            lineTo(ex + nx * a - tx * a * 0.4f, ey + ny * a - ty * a * 0.4f)
-            lineTo(ex - nx * a - tx * a * 0.4f, ey - ny * a - ty * a * 0.4f)
-            close()
-        }, handlePaint)
-        // the corners: white knobs ringed in the frame's colour (drag one to resize)
-        for (k in 0 until 4) {
-            handlePaint.style = Paint.Style.FILL; handlePaint.color = Color.WHITE
-            c.drawCircle(h[k].x, h[k].y, CORNER_KNOB_DP * density, handlePaint)
-            handlePaint.style = Paint.Style.STROKE; handlePaint.strokeWidth = 2f * density; handlePaint.color = color
-            c.drawCircle(h[k].x, h[k].y, CORNER_KNOB_DP * density, handlePaint)
-        }
+        val f = frame() ?: return
+        val path = Path().apply { moveTo(f[0].x, f[0].y); for (k in 1..3) lineTo(f[k].x, f[k].y); close() }
+        lassoFill.color = withAlpha(color, 26); c.drawPath(path, lassoFill)
+        lassoPaint.color = color; c.drawPath(path, lassoPaint)
     }
 
     // ---- for tests
     internal fun pickedOnScreen(): RectF? = pickedBox()
-    internal fun pickedHandles(): List<PointF>? = handles()
 
     // ================================================================== search
 
@@ -1598,11 +1571,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         const val GRIP_KNOB_DP = 7.5f         // the round knob at each end of selected text
         const val GRIP_TOUCH_DP = 24f         // how close a finger has to land to take hold of it
         const val PICK_DP = 10f               // how close to pen ink a long press picks it up
-        const val CORNER_KNOB_DP = 6.5f       // picked ink: the resize knobs at the frame's corners…
-        const val TURN_HANDLE_DP = 30f        // …the turn knob this far above its top edge…
-        const val TURN_KNOB_DP = 11f
-        const val HANDLE_TOUCH_DP = 22f       // …and how close a finger has to land to take hold of one
-        const val TURN_SNAP_DEG = 4f          // turning: this close to upright (or on its side), it settles there
+        const val TURN_SNAP_DEG = 4f          // picked ink turned this close to upright (or on its side) settles there
         val BACKDROP = Color.rgb(20, 22, 30)
 
         fun round3(v: Float) = (v * 1000).roundToInt() / 1000f
