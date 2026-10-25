@@ -116,6 +116,39 @@ class SyncIntegrationTest {
         assertEquals(listOf("L2.pdf", safe), computerBooks())
     }
 
+    /** The computer's sync button: it asks reed on the tablet (listening while it's open) to sync now. */
+    @Test fun theComputersSyncButtonAsksTheTabletToSync() {
+        seedComputer("L1.pdf")
+        val data = AppData.get(context)
+        File(box, "data/reed/sync").mkdirs()
+        File(box, "data/reed/sync/pairing.json").writeText("""{"code": "246810", "expires": ${System.currentTimeMillis() + 60000}}""")
+        var pairErr: String? = "waiting"
+        data.sync.pair("127.0.0.1", port, "246 810") { pairErr = it }
+        waitFor("pairing") { pairErr != "waiting" }
+        waitFor("first sync") { data.sync.state == SyncManager.State.OK || data.sync.state == SyncManager.State.ERROR }
+        assertEquals(data.sync.message, SyncManager.State.OK, data.sync.state)
+        data.sync.nudgePort = ServerSocket(0).use { it.localPort }
+        data.sync.listenForNudges()
+
+        // the computer gets a new book; its sync button is pressed
+        val lib = computerLibrary()
+        lib.getJSONArray("folders").getJSONObject(0).getJSONArray("columns").getJSONObject(0).getJSONArray("groups").getJSONObject(0)
+            .getJSONArray("items").put(pdf(File(pcDocs, "Internal medicine"), "L2.pdf").path)
+        File(box, "data/reed/library.json").writeText(lib.toString())
+        val press = ProcessBuilder(python.path, "-c", "import sys; from reed import syncd; h = syncd.Helper(); " +
+            "print(syncd.nudge(next(iter(h.devices().values())), h.me['id'], port=int(sys.argv[1])))", "${data.sync.nudgePort}").apply {
+            environment().putAll(mapOf("PYTHONPATH" to reedDir.path, "XDG_DATA_HOME" to File(box, "data").path, "XDG_CONFIG_HOME" to File(box, "config").path))
+            redirectErrorStream(true)
+        }.start()
+        var answer = ""
+        val reader = Thread { answer = press.inputStream.bufferedReader().readText() }.apply { start() }
+        waitFor("the button's answer") { !reader.isAlive }
+        assertEquals("the tablet said yes", "None", answer.trim())
+        waitFor("a sync after the nudge, bringing the new book") {
+            data.sync.state == SyncManager.State.OK && data.store.files(data.store.folders.single()).any { it.endsWith("L2.pdf") }
+        }
+    }
+
     @Test fun pairSyncBothWaysPositionsAndDeletion() {
         seedComputer("L1.pdf", "L2.pdf", "L3.pdf")
         val data = AppData.get(context)

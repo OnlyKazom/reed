@@ -23,6 +23,7 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.UUID
@@ -38,6 +39,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 
 const val SYNC_PORT = 47121
+const val NUDGE_PORT = 47122           // while reed is open, the computer's sync button asks for a sync here
 private const val SERVICE_TYPE = "_reed._tcp."
 
 /** Messages: 4-byte big-endian length + JSON; a file's bytes follow its header. */
@@ -151,8 +153,46 @@ class SyncManager(private val data: AppData, private val context: Context) {
         main.removeCallbacks(soon); main.postDelayed(soon, delayMs)
     }
 
-    fun onForeground() { syncSoon(800); main.removeCallbacks(every); main.postDelayed(every, 60_000) }
-    fun onBackground() { main.removeCallbacks(every); main.removeCallbacks(soon) }
+    fun onForeground() { syncSoon(800); main.removeCallbacks(every); main.postDelayed(every, 60_000); listenForNudges() }
+    fun onBackground() { main.removeCallbacks(every); main.removeCallbacks(soon); stopNudges() }
+
+    // ---------------------------------------------------------------- "sync now" from the computer
+
+    var nudgePort = NUDGE_PORT                // (tests listen elsewhere)
+    private var nudges: ServerSocket? = null
+
+    /**
+     * While reed is open, the computer's sync button can ask for a sync now: it connects here and proves it's the
+     * paired computer (HMAC of a fresh nonce with the pairing token), and the tablet syncs as usual.
+     */
+    internal fun listenForNudges() {
+        if (!paired || nudges != null) return
+        val server = runCatching { ServerSocket(nudgePort) }.getOrNull() ?: return
+        nudges = server
+        Thread {
+            while (!server.isClosed) {
+                val s = runCatching { server.accept() }.getOrNull() ?: break
+                runCatching {
+                    s.soTimeout = 5000
+                    SyncConn(s).use { c ->
+                        val nonce = UUID.randomUUID().toString()
+                        c.send(JSONObject().put("op", "hello").put("device", deviceId).put("nonce", nonce))
+                        val m = c.recv()
+                        val token = prefs.getString("sync_token", null)
+                        val ok = m.optString("op") == "nudge" && token != null && m.optString("server") == prefs.getString("sync_server", "") &&
+                            MessageDigest.isEqual(mac(token, nonce).toByteArray(), m.optString("mac").toByteArray())
+                        c.send(if (ok) JSONObject().put("op", "ok") else JSONObject().put("op", "error").put("msg", "That isn't the computer this tablet is paired with."))
+                        if (ok) main.post { syncSoon(200) }
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun stopNudges() { runCatching { nudges?.close() }; nudges = null }
+
+    private fun mac(token: String, nonce: String) = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(hex(token), "HmacSHA256")) }
+        .doFinal(nonce.toByteArray()).joinToString("") { "%02x".format(it) }
     /** The library changed here (not by a sync): share it soon. */
     fun libraryChanged() { if (!applying) syncSoon(4000) }
 
@@ -206,7 +246,7 @@ class SyncManager(private val data: AppData, private val context: Context) {
                 }
             }.getOrElse { "Couldn't reach the computer: ${it.message}" }
             main.post {
-                if (err == null) { paired = true; computerName = prefs.getString("sync_server_name", null); state = State.IDLE; syncNow() }
+                if (err == null) { paired = true; computerName = prefs.getString("sync_server_name", null); state = State.IDLE; syncNow(); listenForNudges() }
                 done(err)
             }
         }.start()
@@ -216,6 +256,7 @@ class SyncManager(private val data: AppData, private val context: Context) {
         prefs.edit().remove("sync_token").remove("sync_server").remove("sync_server_name").remove("sync_host").remove("sync_port").apply()
         paired = false; computerName = null
         state = State.OFF; message = ""
+        stopNudges()
     }
 
     // ---------------------------------------------------------------- one sync
@@ -248,10 +289,7 @@ class SyncManager(private val data: AppData, private val context: Context) {
         c.use {
             val hello = c.recv()
             if (hello.optString("server") != prefs.getString("sync_server", "")) return false to "That's a different computer — pair again."
-            val token = prefs.getString("sync_token", "")!!
-            val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(hex(token), "HmacSHA256")) }
-                .doFinal(hello.getString("nonce").toByteArray()).joinToString("") { "%02x".format(it) }
-            c.send(JSONObject().put("op", "auth").put("device", deviceId).put("mac", mac))
+            c.send(JSONObject().put("op", "auth").put("device", deviceId).put("mac", mac(prefs.getString("sync_token", "")!!, hello.getString("nonce"))))
             val auth = c.recv()
             if (auth.optString("op") != "ok") {
                 if (auth.optBoolean("unpaired")) main.post { unpair() }

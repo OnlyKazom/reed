@@ -321,7 +321,7 @@ private fun Header(
             IconBtn("folder-plus", "New folder", onNewFolder)
             IconBtn("import", "Import a folder", onImportFolder)
         }
-        if (data.sync.paired) SyncButton(data) { syncDialog = true }
+        if (data.sync.paired) SyncButton(data) { syncDialog = true }      // tap: sync now · hold: the sync window
         if (!wide) IconBtn("checklist", if (folder == null) "Deadlines" else "To-do", onPlanner)
         if (!wide) IconBtn("clock", "Recently opened", onRecents)
         Box {
@@ -342,10 +342,18 @@ private fun Header(
 
 // ====================================================================== syncing with the computer
 
-/** In the header once paired: shows the sync state; turns while syncing; tap for details. */
+/** In the header once paired: shows the sync state and turns while syncing; a tap syncs now (saying how it went), holding it opens the sync window. */
 @Composable
-private fun SyncButton(data: AppData, onClick: () -> Unit) {
+private fun SyncButton(data: AppData, onLongClick: () -> Unit) {
     val s = data.sync
+    val context = LocalContext.current
+    var tapped by remember { mutableStateOf(false) }
+    LaunchedEffect(s.state) {
+        if (!tapped || s.state == app.reed.sync.SyncManager.State.SYNCING) return@LaunchedEffect
+        tapped = false
+        val ok = s.state == app.reed.sync.SyncManager.State.OK
+        Toast.makeText(context, if (ok) "Synced" else s.message.ifEmpty { "Couldn't sync" }, if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+    }
     val spin by androidx.compose.animation.core.rememberInfiniteTransition(label = "sync").animateFloat(0f, 360f,
         androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.LinearEasing)), label = "spin")
     val tint = when (s.state) {
@@ -353,7 +361,9 @@ private fun SyncButton(data: AppData, onClick: () -> Unit) {
         app.reed.sync.SyncManager.State.ERROR -> Reed.danger
         else -> Reed.dim
     }
-    IconBtn("sync", s.message.ifEmpty { "Sync" }, onClick, tint = tint,
+    IconBtn("sync", s.message.ifEmpty { "Sync" }, {
+        if (s.state != app.reed.sync.SyncManager.State.SYNCING) { tapped = true; s.syncNow() }
+    }, tint = tint, onLongClick = onLongClick,
         modifier = Modifier.graphicsLayer { rotationZ = if (s.state == app.reed.sync.SyncManager.State.SYNCING) spin else 0f })
 }
 
@@ -1047,6 +1057,7 @@ private fun HelpDialog(onClose: () -> Unit) {
         "Tap the page" to "Show or hide the reader's controls",
         "Finger" to "Scroll · pinch to zoom · double-tap to zoom",
         "Long-press text" to "Select it, then copy or highlight",
+        "Sync button (library)" to "Tap to sync with the computer now · hold it for the sync settings",
         "Long-press elsewhere" to "Draw a loop touching pen ink to pick it up (or long-press right on it): drag it, pinch and twist it with two fingers, or delete it",
         "Two-finger tap" to "Undo the last ink",
         "Back" to "Close a panel → hide controls → back to the library",
