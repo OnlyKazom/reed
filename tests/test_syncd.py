@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PySide6.QtCore import QSettings
 
-from reed.syncd import Conn, Helper
+from reed.syncd import Conn, Helper, nudge
 from reed.syncpc import Fingerprints, PcLibrary
 
 
@@ -109,11 +109,11 @@ class HelperTest(unittest.TestCase):
     def _serve(self):
         while True:
             try:
-                s, _ = self.srv.accept()
+                s, a = self.srv.accept()
             except OSError:
                 return
             try:
-                self.helper.serve(s)
+                self.helper.serve(s, a[0])
             except Exception as e:                         # shown in the test output
                 print("helper:", repr(e))
             finally:
@@ -121,6 +121,41 @@ class HelperTest(unittest.TestCase):
 
     def tearDown(self):
         self.srv.close()
+
+    def test_sync_now_from_the_computer_nudges_the_tablet(self):
+        with open(os.path.join(SANDBOX, "sync", "pairing.json"), "w") as f:
+            json.dump({"code": "135790", "expires": time.time() * 1000 + 60000}, f)
+        self.assertEqual("paired", self.tablet.pair("135790")["op"])
+        dev = self.helper.devices()[self.tablet.device]
+        self.assertEqual("it hasn't synced with this computer yet", nudge(dev, self.helper.me["id"]))
+        self.assertEqual("bye", self.tablet.sync()["op"])
+        dev = self.helper.devices()[self.tablet.device]
+        self.assertEqual("127.0.0.1", dev["addr"], "the helper notes where the tablet syncs from")
+
+        # reed on the tablet, listening: it checks the computer is the paired one, then syncs
+        lsn = socket.socket()
+        lsn.bind(("127.0.0.1", 0))
+        lsn.listen(1)
+        port = lsn.getsockname()[1]
+        heard = []
+        def tablet_side():
+            s, _ = lsn.accept()
+            c = Conn(s)
+            nonce = "n0nce"
+            c.send({"op": "hello", "device": self.tablet.device, "nonce": nonce})
+            m = c.recv()
+            want = hmac.new(bytes.fromhex(self.tablet.token), nonce.encode(), hashlib.sha256).hexdigest()
+            ok = m.get("server") == self.helper.me["id"] and hmac.compare_digest(want, m.get("mac", ""))
+            heard.append(ok)
+            c.send({"op": "ok"} if ok else {"op": "error", "msg": "not paired"})
+            s.close()
+        t = threading.Thread(target=tablet_side, daemon=True)
+        t.start()
+        self.assertIsNone(nudge(dev, self.helper.me["id"], port=port))
+        t.join(5)
+        self.assertEqual([True], heard)
+        lsn.close()
+        self.assertEqual("reed isn't open on it, or it's on another Wi-Fi", nudge(dev, self.helper.me["id"], port=port))
 
     def test_pair_then_sync_both_ways_and_guard_mass_deletion(self):
         pf = self.pc.store.add_folder("Internal medicine")

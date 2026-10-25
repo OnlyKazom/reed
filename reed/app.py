@@ -247,11 +247,13 @@ class MainWindow(QMainWindow):
 
     def sync_flush(self):
         """A sync is about to read the library: put everything on disk."""
+        self.library.sync_btn.started()
         self.reader.save_state()
         self.settings.sync()
 
     def sync_reload(self, moved: dict, trashed: list):
         """A sync changed the library on disk: show it."""
+        self.library.sync_btn.finished()
         self.settings.sync()
         self.library.store.reload()
         self.library.planner.reload()

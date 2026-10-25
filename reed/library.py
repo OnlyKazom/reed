@@ -735,6 +735,8 @@ class LibraryView(QWidget):
         self.title = QLabel(objectName="heading")
         self.title_emoji = QLabel()
         self.title_emoji.setFont(emoji_font(26))
+        from reed.syncbridge import SyncButton
+        self.sync_btn = SyncButton()
         settings_btn = tool_button("sliders", "Settings")
         settings_btn.setPopupMode(QToolButton.InstantPopup)
         settings_btn.setMenu(self._settings_menu())
@@ -767,6 +769,7 @@ class LibraryView(QWidget):
         header.addSpacing(6)
         for b in self.home_actions + self.folder_actions:
             header.addWidget(b)
+        header.addWidget(self.sync_btn)
         header.addWidget(settings_btn)
         header.addWidget(tool_button("help", "Keyboard shortcuts  (F1)", self.helpRequested.emit))
 

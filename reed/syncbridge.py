@@ -1,16 +1,18 @@
 """While reed is open, the sync helper (reed.syncd) talks to it before and after a sync:
 "flush" — save the reading position and everything else to disk; "reload" — read the library again.
-Also the "Pair a tablet" dialog, which shows the code the tablet asks for."""
+Also the "Pair a tablet" dialog, which shows the code the tablet asks for, and the library's sync button."""
 import json
 import os
 import secrets
+import threading
 import time
 
-from PySide6.QtCore import QObject, Qt, QTimer
+from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QToolButton, QToolTip, QVBoxLayout, QWidget
 
-from reed import syncd, theme
+from reed import icons, syncd, theme
 
 
 class SyncBridge(QObject):
@@ -136,3 +138,97 @@ class PairDialog(QDialog):
         except OSError:
             pass
         super().done(r)
+
+
+# ---------------------------------------------------------------------- the library's sync button
+
+class SyncButton(QToolButton):
+    """A click asks the tablet to sync now (reed on it listens while it's open); a right-click opens the sync
+    settings. It turns while a sync runs: the helper tells the open app when one starts and ends."""
+    nudged = Signal(object)                    # None, or why no tablet could be reached (from a background thread)
+    IDLE_TIP = "Sync with the tablet now  (right-click: sync settings)"
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setIconSize(QSize(20, 20))
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.state, self.angle = "idle", 0
+        self._spin = QTimer(self, interval=30)
+        self._spin.timeout.connect(self._turn)
+        self._waiting = QTimer(self, singleShot=True, interval=30000)      # nudged, but no sync came: stop turning
+        self._waiting.timeout.connect(lambda: self._set("idle", self.IDLE_TIP))
+        self.clicked.connect(self.sync_now)
+        self.nudged.connect(self._nudged)
+        self._set("idle", self.IDLE_TIP)
+
+    def contextMenuEvent(self, event):
+        event.accept()
+        self.open_settings()
+
+    def open_settings(self):
+        PairDialog(self.window()).exec()
+
+    def sync_now(self):
+        devices = paired_devices()
+        if not devices:
+            self.open_settings()                   # nothing to sync with yet: pair a tablet
+            return
+        if self.state == "syncing":
+            return
+        self._set("syncing", "Asking the tablet to sync…")
+        server = syncd.Helper().me["id"]
+
+        def ask():
+            errors = [syncd.nudge(d, server) for d in devices.values()]
+            self.nudged.emit(None if None in errors else errors[0])
+        threading.Thread(target=ask, daemon=True).start()
+
+    def _nudged(self, error):
+        if error is None:
+            self._waiting.start()                  # it's on its way: started() / finished() follow
+            return
+        self._set("error", f"Couldn't reach the tablet: {error}.\n"
+                           "It syncs by itself whenever reed is open on it.  (Right-click: sync settings)")
+        QToolTip.showText(self.mapToGlobal(QPoint(0, self.height())), self.toolTip(), self)
+
+    def started(self):
+        self._waiting.stop()
+        self._set("syncing", "Syncing with the tablet…")
+
+    def finished(self):
+        self._waiting.stop()
+        self._set("idle", f"Synced at {time.strftime('%H:%M')}. " + self.IDLE_TIP)
+
+    def _set(self, state, tip):
+        self.state = state
+        self.setToolTip(tip)
+        if state == "syncing":
+            self._spin.start()
+        else:
+            self._spin.stop()
+            self.angle = 0
+        self._paint()
+
+    def _turn(self):
+        self.angle = (self.angle + 10) % 360
+        self._paint()
+
+    def _paint(self):
+        color = {"syncing": theme.SECONDARY.name(), "error": theme.DANGER.name()}.get(self.state, "#e6e8f0")
+        base = icons.icon("sync", color)
+        if not self.angle:
+            self.setIcon(base)
+            return
+        dpr = self.devicePixelRatioF()
+        n = round(20 * dpr)
+        out = QPixmap(n, n)
+        out.fill(Qt.transparent)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.translate(n / 2, n / 2)
+        p.rotate(self.angle)
+        p.drawPixmap(-n // 2, -n // 2, base.pixmap(n, n))
+        p.end()
+        out.setDevicePixelRatio(dpr)
+        self.setIcon(QIcon(out))

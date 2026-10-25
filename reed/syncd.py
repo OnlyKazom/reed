@@ -18,6 +18,13 @@ The conversation (each message: 4-byte big-endian length + JSON; a file follows 
 The helper applies the merged library on the computer before sending it; the shared "base" (what
 both had after this sync) is stored only once the tablet confirms, so an interrupted sync is simply
 done again next time.
+
+"Sync now" from the computer (its sync button): while reed is open on the tablet, the tablet listens on
+NUDGE_PORT; the computer connects to where the tablet last synced from and proves it's the paired
+computer, and the tablet then syncs as usual:
+    tablet → computer  hello {device, nonce}
+    computer → tablet  nudge {server, mac}              (mac = HMAC-SHA256(token, nonce))
+    tablet → computer  ok / error {msg}
 """
 import argparse
 import fcntl
@@ -32,6 +39,7 @@ import sys
 import time
 
 PORT = 47121
+NUDGE_PORT = 47122                 # the tablet's, while reed is open on it
 IDLE_EXIT_S = 60
 SERVICE_TYPE = "_reed._tcp"
 
@@ -178,7 +186,7 @@ class Helper:
 
     # ---- one connection
 
-    def serve(self, sock):
+    def serve(self, sock, addr=None):
         sock.settimeout(120)
         c = Conn(sock)
         nonce = secrets.token_hex(16)
@@ -201,6 +209,10 @@ class Helper:
                 c.send({"op": "error", "msg": "This tablet isn't paired with this computer any more.", "unpaired": True})
                 return
             c.send({"op": "ok"})
+            addr = (addr or "").removeprefix("::ffff:")       # where to find it for "sync now" from here
+            if addr and dev.get("addr") != addr:
+                dev["addr"] = addr
+                write_json(os.path.join(self.dir, "devices.json"), devices)
         else:
             return
         device = msg["device"]
@@ -274,6 +286,24 @@ class Helper:
                 os.rmdir(staging)
 
 
+def nudge(dev, server_id, port=None, timeout=3.0):
+    """Ask a paired tablet (its devices.json entry) to sync now. Returns None, or why it didn't work."""
+    addr = dev.get("addr")
+    if not addr:
+        return "it hasn't synced with this computer yet"
+    try:
+        with socket.create_connection((addr, port or NUDGE_PORT), timeout=timeout) as s:
+            s.settimeout(timeout)
+            c = Conn(s)
+            hello = c.recv()
+            mac = hmac.new(bytes.fromhex(dev["token"]), hello["nonce"].encode(), hashlib.sha256).hexdigest()
+            c.send({"op": "nudge", "server": server_id, "mac": mac})
+            r = c.recv()
+            return None if r.get("op") == "ok" else r.get("msg", "the tablet said no")
+    except (OSError, ConnectionError, ValueError, KeyError):
+        return "reed isn't open on it, or it's on another Wi-Fi"
+
+
 # ---------------------------------------------------------------------- main
 
 def listening_socket(port):
@@ -301,7 +331,7 @@ def main(argv=None):
         except socket.timeout:
             return 0                                       # idle: systemd starts us again when needed
         try:
-            helper.serve(sock)
+            helper.serve(sock, addr[0])
         except (ConnectionError, OSError, ValueError, KeyError) as e:
             print(f"reed sync: {addr[0]}: {e}", file=sys.stderr)
         finally:
