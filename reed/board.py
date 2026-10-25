@@ -4,8 +4,7 @@ import os
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
-from PySide6.QtGui import (QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
-                           QRegion)
+from PySide6.QtGui import (QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QMessageBox, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
@@ -360,6 +359,8 @@ class _Crossfade(QWidget):
 
     def run(self, new, focus, done):
         self.new, self.focus = new, focus
+        self.mix = QPixmap(new.size())
+        self.mix.setDevicePixelRatio(new.devicePixelRatio())
         a = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=320)
         a.setEasingCurve(QEasingCurve.OutCubic)
         a.valueChanged.connect(self._step)
@@ -377,21 +378,25 @@ class _Crossfade(QWidget):
             p.drawPixmap(0, 0, self.old)
             return
         t = self.t
-        p.setOpacity(max(0.0, 1 - t * 1.8))            # quick handover: little time with both pictures showing
-        p.drawPixmap(0, 0, self.old)
-        rest = QRegion(self.rect())
-        for r, _ in self.focus:
-            rest -= QRegion(r)
-        p.setClipRegion(rest)
-        p.setOpacity(min(1.0, t * 1.6))
-        p.drawPixmap(0, 0, self.new)
-        p.setClipping(False)
-        dpr = self.new.devicePixelRatio()
-        for r, kind in self.focus:
-            shift = QPoint(round(36 * (1 - t)), 0) if kind == "col" else QPoint(0, -round(14 * (1 - t)))
-            src = QRectF(r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr)
+        # quick handover (little time with both pictures showing), the two weighed against each other so that
+        # whatever looks the same in both stays exactly as it is instead of dimming on the way
+        s = min(1.0, t * 1.7)
+        self.mix.fill(Qt.transparent)
+        m = QPainter(self.mix)
+        m.drawPixmap(0, 0, self.old)
+        m.setCompositionMode(QPainter.CompositionMode_Source)     # with an opacity: old × (1 − s) + new × s
+        m.setOpacity(s)
+        m.drawPixmap(0, 0, self.new)
+        m.end()
+        p.drawPixmap(0, 0, self.mix)
+        for r, picture, kind in self.focus:
             p.setOpacity(min(1.0, t * 1.2))
-            p.drawPixmap(QRectF(r.translated(shift)), self.new, src)
+            if kind == "col":
+                p.drawPixmap(r.topLeft() + QPoint(round(36 * (1 - t)), 0), picture)
+            else:                                       # out from under what's above it, not over it
+                p.setClipRect(r)
+                p.drawPixmap(r.topLeft() - QPoint(0, round(14 * (1 - t))), picture)
+                p.setClipping(False)
 
 
 class GroupWidget(QWidget):
@@ -593,15 +598,27 @@ class Board(QWidget):
     def _finish_crossfade(self, cover, new_cols, new_groups):
         vp = self.scroll.viewport()
         self.setGraphicsEffect(None)
+        coming = [(w, "col") for w in new_cols] + [(w, "group") for w in new_groups]
+        for w, _ in coming:                    # the new picture without them (the column they glide in over)…
+            gone = QGraphicsOpacityEffect(w)
+            gone.setOpacity(0.0)
+            w.setGraphicsEffect(gone)
         new = self.grab(QRect(-self.x(), -self.y(), vp.width(), vp.height()))
+        focus = []
+        for w, kind in coming:                 # …and a picture of each on its own (on nothing: grab() would fill it in)
+            w.setGraphicsEffect(None)
+            picture = QPixmap(w.size() * new.devicePixelRatio())
+            picture.setDevicePixelRatio(new.devicePixelRatio())
+            picture.fill(Qt.transparent)
+            w.render(picture, renderFlags=QWidget.RenderFlag.DrawChildren)
+            focus.append((QRect(w.mapTo(vp, QPoint(0, 0)), w.size()), picture, kind))
         hidden = QGraphicsOpacityEffect(self)
         hidden.setOpacity(0.0)
         self.setGraphicsEffect(hidden)
-        focus = [(QRect(w.mapTo(vp, QPoint(0, 0)), w.size()), "col") for w in new_cols] + \
-                [(QRect(w.mapTo(vp, QPoint(0, 0)), w.size()), "group") for w in new_groups]
 
         def done():
             self.setGraphicsEffect(None)
+            cover.hide()                       # now, or the board and the picture of it show together for a frame
             cover.deleteLater()
         cover.run(new, focus, done)
 
