@@ -24,6 +24,16 @@ import os
 
 FP_CHUNK = 1 << 20            # fingerprint = size + first and last MiB (whole file when small)
 
+# what a file name can't have on the tablet (Android's shared storage refuses it), each swapped for a look-alike
+_LOOKALIKES = str.maketrans({":": "\ua789", "?": "\uff1f", "*": "\uff0a", '"': "\uff02", "<": "\uff1c", ">": "\uff1e",
+                             "|": "\uff5c", "\\": "\uff3c"})
+
+
+def safe_name(name: str) -> str:
+    """A book's file name both devices can use: "lec 1: the approach.pdf" becomes "lec 1꞉ the approach.pdf" (a colon
+    look-alike), and so on for ? * " < > | \\; control characters go. (The tablet can't create such files at all.)"""
+    return "".join(ch for ch in name.translate(_LOOKALIKES) if ord(ch) >= 32 and ord(ch) != 127)
+
 
 def fingerprint(path: str) -> str:
     size = os.path.getsize(path)
@@ -220,7 +230,7 @@ def _rebuild(recs, a, b, base):
             for _, gid, gr in sorted(children["G"].get(cid, []), key=order):
                 grp = {"id": gid, "title": gr["title"], "items": []}
                 for _, fp, br in sorted(children["B"].get(gid, []), key=order):
-                    name = _unique(br["name"], taken)
+                    name = _unique(safe_name(br["name"]), taken)
                     taken.add(name.lower())
                     all_books[fp] = {"name": name, "size": size_of(fp)}
                     grp["items"].append(fp)

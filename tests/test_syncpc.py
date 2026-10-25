@@ -58,6 +58,19 @@ def layout(lib):
 
 
 class SyncOnDiskTest(unittest.TestCase):
+    def test_a_name_the_tablet_cant_store_is_renamed_on_both(self):
+        # seen on the tablet: a book named "lec 1: the approach.pdf" on the computer stopped every sync
+        pc, tab = make("pc-colon"), make("tablet-colon")
+        for lib in (pc, tab):
+            lib.store.add_folder("Internal medicine")
+        pc.store.place_files(pc.store.folders[0]["id"], [pdf("lec 1: the approach")])
+        base = sync(pc, tab, None)
+        base = sync(pc, tab, base)                       # and again: nothing left to change
+        safe = "lec 1\ua789 the approach.pdf"
+        for lib in (pc, tab):
+            self.assertEqual([safe], os.listdir(os.path.join(lib.store.root, "Internal medicine")))
+            self.assertEqual([safe], [os.path.basename(p) for p in lib.store.files(lib.store.folders[0])])
+
     def test_full_story(self):
         pc, tab = make("pc"), make("tablet")
         # both have Internal medicine with the same two lectures, but different ids (made separately)

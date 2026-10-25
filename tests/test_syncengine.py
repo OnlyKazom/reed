@@ -115,6 +115,17 @@ class MergeTest(unittest.TestCase):
         m, _ = merge(None, a, b)
         self.assertEqual(sorted(["notes.pdf", "notes (2).pdf"]), sorted(v["name"] for v in m["books"].values()))
 
+    def test_names_the_tablet_cant_store_get_look_alikes(self):
+        # seen on the tablet: "lec 1: the approach.pdf" stopped every sync (Android refuses ':' in a file name)
+        a = lib(300, IM([("G1", "cardio", ["l1", "q"])]), names={"l1": "lec 1: the approach.pdf", "q": "why? *really*.pdf"})
+        m, _ = merge(copy.deepcopy(self.base), a, copy.deepcopy(self.base))
+        self.assertEqual("lec 1\ua789 the approach.pdf", m["books"]["l1"]["name"])
+        self.assertEqual("why\uff1f \uff0areally\uff0a.pdf", m["books"]["q"]["name"])
+        # a name that only matches another once swapped still gets its own
+        a = lib(300, IM([("G1", "cardio", ["x1", "x2"])]), names={"x1": "a:b.pdf", "x2": "a\ua789b.pdf"})
+        m, _ = merge(None, a, lib(200, IM([("G1", "cardio", [])])))
+        self.assertEqual(sorted(["a\ua789b.pdf", "a\ua789b (2).pdf"]), sorted(v["name"] for v in m["books"].values()))
+
     def test_a_name_without_extension_loses_to_one_with(self):
         a = lib(300, IM([("G1", "cardio", ["bl"])]), names={"bl": "Bailey Love"})
         b = lib(200, IM([("G1", "cardio", ["bl"])]), names={"bl": "Bailey Love.pdf"})
