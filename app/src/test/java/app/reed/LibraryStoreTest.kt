@@ -20,6 +20,15 @@ class LibraryStoreTest {
     private fun names(s: LibraryStore, id: String) =
         s.folder(id)!!.columns.map { c -> c.groups.map { g -> g.title to g.items.map { File(it).nameWithoutExtension.replace("Lecture ", "L") } } }
 
+
+    /** What the tablet's storage refuses in a name becomes a look-alike (the same swap as the computer's sync). */
+    @Test fun namesTheTabletCantStoreGetLookAlikes() {
+        assertEquals("lec 1\uA789 the approach.pdf", LibraryStore.safeFileName("lec 1: the approach.pdf"))
+        assertEquals("why\uFF1F \uFF0Areally\uFF0A \uFF02x\uFF02 \uFF1Ca\uFF1E\uFF5Cb\uFF3Cc.pdf", LibraryStore.safeFileName("why? *really* \"x\" <a>|b\\c.pdf"))
+        assertEquals("plain.pdf", LibraryStore.safeFileName("plain.pdf"))
+        assertEquals("tabhere.pdf", LibraryStore.safeFileName("tab\there.pdf"))
+    }
+
     @Test fun anatomyPhysiologyExample() {
         val s = store()
         val f = s.addFolder("Medicine", emoji = "🫀")

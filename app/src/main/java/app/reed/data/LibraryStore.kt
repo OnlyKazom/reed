@@ -185,7 +185,7 @@ class LibraryStore(root: File, file: File) {
     fun freeDirName(name: String, folder: Folder?) = dirName(name, folder)
 
     private fun dirName(name: String, folder: Folder?): String {
-        val base = name.replace('/', '-').trim().trim('.').ifEmpty { "Folder" }
+        val base = safeFileName(name.replace('/', '-')).trim().trim('.').ifEmpty { "Folder" }
         val taken = folders.filter { it !== folder }.map { it.dir }.toSet()
         var candidate = base
         var n = 2
@@ -511,6 +511,20 @@ class LibraryStore(root: File, file: File) {
             "#d29bff", "#a3a8b8", "#5fb3ff", "#ff7a7a", "#c7a27a", "#6be0ff")
 
         fun newId() = UUID.randomUUID().toString().replace("-", "").take(10)
+
+        /**
+         * A file or folder name this tablet's storage accepts: what Android refuses (: ? * " < > | \ and control
+         * characters) becomes a look-alike, so "lec 1: the approach.pdf" reads "lec 1꞉ the approach.pdf". The same swap
+         * as the computer's sync makes (reed.syncengine.safe_name), so both sides end up with one name.
+         */
+        fun safeFileName(name: String): String = buildString {
+            for (ch in name) when (ch) {
+                ':' -> append('\uA789'); '?' -> append('\uFF1F'); '*' -> append('\uFF0A'); '"' -> append('\uFF02')
+                '<' -> append('\uFF1C'); '>' -> append('\uFF1E'); '|' -> append('\uFF5C'); '\\' -> append('\uFF3C')
+                else -> if (ch.code >= 32 && ch.code != 127) append(ch)
+            }
+        }
+
         fun newGroup(title: String = "") = Group(newId(), title, mutableListOf())
         fun newColumn(title: String = "") = Column(newId(), title, mutableListOf(newGroup()))
     }

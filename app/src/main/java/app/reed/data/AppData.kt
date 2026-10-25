@@ -390,7 +390,7 @@ class AppData private constructor(context: Context) {
     fun renameFile(path: String, newName: String): String? {
         val f = File(path)
         val ext = if (f.name.contains('.')) "." + f.name.substringAfterLast('.') else ""
-        var name = newName.trim()
+        var name = LibraryStore.safeFileName(newName.trim())
         if (ext.isNotEmpty() && name.lowercase().endsWith(ext.lowercase())) name = name.dropLast(ext.length).trim()
         if (name.isEmpty() || name.contains('/')) return null
         val target = File(f.parentFile, name + ext)
@@ -409,7 +409,7 @@ class AppData private constructor(context: Context) {
                 if (c.moveToFirst()) name = c.getString(0)
             }
         }
-        return (name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file").replace('/', '-')
+        return LibraryStore.safeFileName((name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file").replace('/', '-'))
     }
 
     private fun extensionFor(uri: Uri, name: String): String {

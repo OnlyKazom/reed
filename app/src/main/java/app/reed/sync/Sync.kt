@@ -416,7 +416,7 @@ class SyncManager(private val data: AppData, private val context: Context) {
                         val ia = go.getJSONArray("items")
                         for (k in 0 until ia.length()) {
                             val fp = ia.getString(k)
-                            var target = File(fdir, books.getJSONObject(fp).getString("name"))
+                            var target = File(fdir, LibraryStore.safeFileName(books.getJSONObject(fp).getString("name")))   // (an older computer may send any name)
                             var cur = paths[fp]?.let(::File)?.takeIf { it.exists() }
                             if (cur == null && target.isFile && runCatching { fps.of(target) }.getOrNull() == fp.substringBefore('#')) cur = target
                             when {

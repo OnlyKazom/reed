@@ -96,6 +96,26 @@ class SyncIntegrationTest {
         assertEquals(data.sync.message, SyncManager.State.OK, data.sync.state)
     }
 
+    /** Seen on the tablet: a book named "lec 1: the approach.pdf" on the computer stopped every sync (Android refuses ':'). */
+    @Test fun aNameTheTabletCantStoreIsSwappedOnBoth() {
+        seedComputer("lec 1: the approach.pdf", "L2.pdf")
+        val data = AppData.get(context)
+        File(box, "data/reed/sync").mkdirs()
+        File(box, "data/reed/sync/pairing.json").writeText("""{"code": "246810", "expires": ${System.currentTimeMillis() + 60000}}""")
+        var pairErr: String? = "waiting"
+        data.sync.pair("127.0.0.1", port, "246 810") { pairErr = it }
+        waitFor("pairing") { pairErr != "waiting" }
+        waitFor("first sync") { data.sync.state == SyncManager.State.OK || data.sync.state == SyncManager.State.ERROR }
+        assertEquals(data.sync.message, SyncManager.State.OK, data.sync.state)
+        val safe = "lec 1\uA789 the approach.pdf"
+        assertEquals(listOf("L2.pdf", safe), data.store.files(data.store.folders.single()).map { File(it).name }.sorted())
+        assertEquals("the computer's file got the same name", listOf("L2.pdf", safe), computerBooks())
+        assertTrue(File(pcDocs, "Internal medicine/$safe").isFile)
+        assertFalse(File(pcDocs, "Internal medicine/lec 1: the approach.pdf").exists())
+        syncAndWait(data)                                     // and the next sync has nothing to change
+        assertEquals(listOf("L2.pdf", safe), computerBooks())
+    }
+
     @Test fun pairSyncBothWaysPositionsAndDeletion() {
         seedComputer("L1.pdf", "L2.pdf", "L3.pdf")
         val data = AppData.get(context)
