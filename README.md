@@ -18,6 +18,8 @@ Press **F1** in the app for all keyboard shortcuts.
 ./run.sh [file]
 ```
 
+Working on the code again: see [DEVELOPING.md](DEVELOPING.md).
+
 ## What it opens
 
 | Kind | Formats |
