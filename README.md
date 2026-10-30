@@ -35,15 +35,10 @@ works on phones too.
 
 ## Where things are kept
 
-Folders and their files live in the app's storage (`Android/data/app.reed/files/library`). Ink is
-kept by reed alongside (your PDFs aren't modified). Uninstalling the app removes them.
+Folders and their files live in `Documents/reed/` on the tablet; the library layout, ink, planner and a
+backup of the settings are in `Documents/reed/.reed/` (your PDFs aren't modified). They stay when the app is
+uninstalled, and a reinstalled reed takes them back once it's given access to all files.
 
 ## Build
 
-```sh
-./gradlew assembleRelease          # → app/build/outputs/apk/release/app-release.apk
-./gradlew testDebugUnitTest        # unit + screenshot tests on the PC (Robolectric)
-```
-
-Needs JDK 17+ and the Android SDK (platform 36). The PC tests use a desktop build of MuPDF's Java
-bindings in `testlibs/` (built from the MuPDF 1.28.5 sources with `make java`).
+See [DEVELOPING.md](DEVELOPING.md): getting the tools, building, testing, installing, and what to keep.
