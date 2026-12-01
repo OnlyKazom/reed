@@ -151,9 +151,10 @@ QToolButton:pressed {{ background: {secondary_rgba(0.32)}; }}
 QToolButton:checked {{ background: {secondary_rgba(0.38)}; }}
 QToolButton::menu-indicator {{ image: none; width: 0; }}
 
-/* drawn by reed.frames (smooth corners), so the stylesheet keeps out of the way */
-QToolButton#menuButton, QToolButton#menuButton:hover, QToolButton#menuButton:pressed,
-QToolButton#menuButton:checked {{ background: transparent; border: none; }}
+/* the window's own buttons at the end of the reader's toolbar: round, and close turns a soft red */
+QToolButton#winButton, QToolButton#winClose {{ border-radius: 15px; }}
+QToolButton#winClose:hover {{ background: rgba(226, 80, 92, 0.88); }}
+QToolButton#winClose:pressed {{ background: rgba(196, 58, 70, 0.95); }}
 
 QLabel#docTitle {{ font-weight: 600; padding: 0 6px; }}
 QLabel#dim {{ color: {TEXT_DIM.name()}; }}

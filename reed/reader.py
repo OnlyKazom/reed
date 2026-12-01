@@ -1,9 +1,10 @@
-"""Distraction-free reader: just the pages, with all controls folded behind one small button."""
+"""Distraction-free reader: just the pages. The controls drop down when you point at the top edge
+(or press M), and go away again when you move back down to the page (or click it)."""
 import hashlib
 import time
 import os
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QModelIndex, QObject, QPersistentModelIndex, QPropertyAnimation,
+from PySide6.QtCore import (QEasingCurve, QEvent, QModelIndex, QObject, QPersistentModelIndex, QPropertyAnimation, QTimer,
                             QRect, QRectF, QSize, Qt, QVariantAnimation, Signal)
 from PySide6.QtGui import QAction, QColor, QCursor, QIntValidator, QKeySequence, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QHeaderView,
@@ -11,13 +12,17 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphic
                                QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget)
 
 from reed import icons, theme
-from reed.frames import Frame, FrameButton
+from reed.frames import Frame
 from reed.formats import default_fit, display_name
 from reed.pdfcanvas import PdfCanvas
 from reed.renderclient import RenderClient
 
 PAD = 12          # distance of floating panels from the window edge
 BAR_H = 50
+REVEAL_ZONE = 10  # pointing this close to the top edge…
+REVEAL_MS = 140   # …for this long brings the controls (just passing through doesn't)
+HIDE_GAP = 28     # moving this far below them puts them away again…
+HIDE_MS = 220     # …after this long
 TOC_W = 320       # contents panel width until you drag its edge
 TOC_MIN_W = 220
 
@@ -42,8 +47,8 @@ def set_done(settings, path: str, done: bool):
     settings.setValue(f"{key}/done_t", now_ms())
 
 
-def _button(name, tip, slot=None, checkable=False, color=None):
-    b = QToolButton()
+def _button(name, tip, slot=None, checkable=False, color=None, object_name=""):
+    b = QToolButton(objectName=object_name)
     b.setIcon(icons.icon(name, color or "#e6e8f0"))
     b.setIconSize(QSize(19, 19))
     b.setToolTip(tip)
@@ -64,11 +69,12 @@ def _separator():
 
 class Panel(Frame):
     """Rounded translucent floating panel that fades in and out — and, with slide, also glides in
-    from the left (the contents panel)."""
+    from the left (the contents panel), with drop from above (the toolbar)."""
 
-    def __init__(self, parent, slide: int = 0):
+    def __init__(self, parent, slide: int = 0, drop: int = 0):
         super().__init__("panel", parent)
         self.slide = slide                       # how far it travels (px) while it fades in
+        self.drop = drop
         self._home = None                        # where it rests when fully shown
         self._shown = 1.0
         self._effect = QGraphicsOpacityEffect(self)
@@ -87,14 +93,13 @@ class Panel(Frame):
 
     def _placed(self):
         r = QRect(self._home)
-        if self.slide:
-            r.translate(-round(self.slide * (1 - self._shown)), 0)
+        r.translate(-round(self.slide * (1 - self._shown)), -round(self.drop * (1 - self._shown)))
         return r
 
     def _step(self, v):
         self._shown = v
         self._effect.setOpacity(v)
-        if self.slide and self._home is not None:
+        if (self.slide or self.drop) and self._home is not None:
             self.move(self._placed().topLeft())
 
     def fade(self, show: bool):
@@ -219,6 +224,12 @@ class ReaderView(QWidget):
         self.settings = settings
         self.path = None
         self.ui_visible = False
+        self._ui_pinned = False       # opened with M: stays until M again or a click on the page
+        self._at_top = False          # the pointer is at the top edge
+        self._reveal_timer = QTimer(self, singleShot=True, interval=REVEAL_MS)
+        self._reveal_timer.timeout.connect(lambda: self.set_ui_visible(True, pinned=False))
+        self._hide_timer = QTimer(self, singleShot=True, interval=HIDE_MS)
+        self._hide_timer.timeout.connect(lambda: self.set_ui_visible(False))
         self._find_open = False
         self._watching = False
         self._watcher = _PressWatcher(self._on_press_anywhere, self)
@@ -231,22 +242,8 @@ class ReaderView(QWidget):
         self.canvas.zoomChanged.connect(self._on_zoom)
         self.canvas.set_night(settings.value("night", False, type=bool))
 
-        # --- the only thing visible while reading
-        self.menu_btn = FrameButton(self, objectName="menuButton")
-        self.menu_btn.setIcon(icons.icon("menu", "#c9cdd8"))
-        self.menu_btn.setIconSize(QSize(18, 18))
-        self.menu_btn.setFixedSize(38, 38)
-        self.menu_btn.setCheckable(True)
-        self.menu_btn.setCursor(Qt.PointingHandCursor)
-        self.menu_btn.setFocusPolicy(Qt.NoFocus)
-        self.menu_btn.setToolTip("Show controls  (Ctrl+M)")
-        self.menu_btn.toggled.connect(self.set_ui_visible)
-        self._btn_effect = QGraphicsOpacityEffect(self.menu_btn)
-        self._btn_effect.setOpacity(0.45)
-        self.menu_btn.setGraphicsEffect(self._btn_effect)
-
-        # --- top toolbar
-        self.bar = Panel(self)
+        # --- top toolbar (drops down from the top edge)
+        self.bar = Panel(self, drop=18)
         self.title = QLabel(objectName="docTitle")
         self.page_field = QLineEdit(objectName="pageField", alignment=Qt.AlignCenter)
         self.page_field.setFixedWidth(52)
@@ -284,8 +281,16 @@ class ReaderView(QWidget):
         lay.addWidget(self.find_btn)
         lay.addWidget(self.night_btn)
         lay.addWidget(self.black_btn)
-        lay.addWidget(_button("fullscreen", "Full screen  (F11)", lambda: self.window().toggle_fullscreen()))
         lay.addWidget(_button("help", "Keyboard shortcuts  (F1)", self.helpRequested.emit))
+        lay.addSpacing(6)
+        lay.addWidget(_separator())
+        lay.addSpacing(6)
+        # the window's own buttons, for full screen (where the title bar is gone)
+        lay.addWidget(_button("minimize", "Minimize", lambda: self.window().showMinimized(), object_name="winButton"))
+        self.fullscreen_btn = _button("fullscreen", "Full screen  (F11)", lambda: self.window().toggle_fullscreen(),
+                                      object_name="winButton")
+        lay.addWidget(self.fullscreen_btn)
+        lay.addWidget(_button("close", "Close reed", lambda: self.window().close(), object_name="winClose"))
 
         # --- table of contents
         self.toc_panel = Panel(self, slide=56)                    # glides in from the left
@@ -339,7 +344,7 @@ class ReaderView(QWidget):
         fl.addWidget(_button("down", "Next  (Enter)", lambda: self.find(forward=True)))
         fl.addWidget(_button("close", "Close  (Esc)", lambda: self.hide_find()))
 
-        for w in (self.menu_btn, self.page_field, self.find_field, self.toc.viewport()):
+        for w in (self.page_field, self.find_field, self.toc.viewport(), self.canvas.viewport()):
             w.installEventFilter(self)
         self._make_shortcuts()
 
@@ -348,9 +353,7 @@ class ReaderView(QWidget):
     def resizeEvent(self, event):
         w, h = self.width(), self.height()
         self.canvas.setGeometry(self.rect())
-        self.menu_btn.move(PAD + 2, PAD + 6)
-        left = PAD + 2 + 38 + 10
-        self.bar.setGeometry(left, PAD, max(w - left - PAD, 200), BAR_H)
+        self.bar.setGeometry(PAD, PAD, max(w - 2 * PAD, 200), BAR_H)
         below = PAD + BAR_H + 10
         self.toc_panel.setGeometry(PAD, below, self._toc_panel_width(), max(h - below - PAD, 100))
         self.toc_grip.place()
@@ -381,11 +384,12 @@ class ReaderView(QWidget):
             if item is not None and pos.x() < self.toc.visualItemRect(item).left():
                 self._toc_clicked(item, 0)
                 return True
-        if obj is self.menu_btn:
-            if event.type() == QEvent.Enter:
-                self._btn_effect.setOpacity(1.0)
+        if obj is self.canvas.viewport():
+            if event.type() == QEvent.MouseMove:
+                self._pointer_at(event.position().y(), event.buttons())
             elif event.type() == QEvent.Leave:
-                self._btn_effect.setOpacity(1.0 if self.ui_visible else 0.45)
+                self._reveal_timer.stop()
+                self._at_top = False
         elif event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape and obj in (self.page_field,
                                                                                             self.find_field):
             if obj is self.find_field:
@@ -402,21 +406,52 @@ class ReaderView(QWidget):
 
     # ------------------------------------------------------------------ overlay UI
 
-    def set_ui_visible(self, visible: bool):
+    def set_ui_visible(self, visible: bool, pinned: bool = True):
+        """Show or hide the controls. Pinned (M, Ctrl+G): they stay until M again or a click on the page;
+        otherwise (pointing at the top edge) they go once you move back down to the page."""
+        self._reveal_timer.stop()
+        self._hide_timer.stop()
         self.ui_visible = visible
-        if self.menu_btn.isChecked() != visible:
-            self.menu_btn.setChecked(visible)
-            return          # toggled signal re-enters
-        self.menu_btn.setToolTip(("Hide" if visible else "Show") + " controls  (Ctrl+M)")
-        self._btn_effect.setOpacity(1.0 if visible or self.menu_btn.underMouse() else 0.45)
+        self._ui_pinned = visible and pinned
+        if visible:
+            self._sync_window_buttons()
         self.bar.fade(visible)
         self.scroll_panel.fade(visible and self.canvas.verticalScrollBar().maximum() > 0)
         self._place_find()
+        self._update_watch()
         if not visible and self.focusWidget() is self.page_field:
             self.canvas.setFocus()
 
     def toggle_ui(self):
         self.set_ui_visible(not self.ui_visible)
+
+    def _pointer_at(self, y, buttons):
+        """The pointer moved over the page: at the top edge the controls come; well below them they go
+        (unless they were opened with M, or you're typing a page number)."""
+        at_top = y <= REVEAL_ZONE and buttons == Qt.NoButton
+        if at_top and not self._at_top and not self.ui_visible:
+            self._reveal_timer.start()
+        elif not at_top:
+            self._reveal_timer.stop()
+        self._at_top = at_top
+        if self.ui_visible and not self._ui_pinned and self.focusWidget() is not self.page_field:
+            if y > self.bar.geometry().bottom() + HIDE_GAP:
+                if not self._hide_timer.isActive():
+                    self._hide_timer.start()
+            else:
+                self._hide_timer.stop()
+
+    def _sync_window_buttons(self):
+        full = self.window().isFullScreen()
+        self.fullscreen_btn.setIcon(icons.icon("fullscreen-exit" if full else "fullscreen", "#e6e8f0"))
+        self.fullscreen_btn.setToolTip(("Leave full screen" if full else "Full screen") + "  (F11)")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        handle = self.window().windowHandle()
+        if handle is not None and not getattr(self, "_state_hooked", False):
+            handle.windowStateChanged.connect(lambda *_: self._sync_window_buttons())
+            self._state_hooked = True
 
     def _toc_toggled(self, on):
         if on:
@@ -487,7 +522,7 @@ class ReaderView(QWidget):
     # ------------------------------------------------------------------ popups close when you click elsewhere
 
     def _update_watch(self):
-        need = self.toc_btn.isChecked() or self._find_open
+        need = self.toc_btn.isChecked() or self._find_open or self._ui_pinned
         app = QApplication.instance()
         if need and not self._watching:
             app.installEventFilter(self._watcher)
@@ -506,6 +541,9 @@ class ReaderView(QWidget):
             self.close_toc()
         if self._find_open and not self._inside(obj, self.find_panel, self.find_btn):
             self.hide_find(clear=False)       # the bar goes away; the highlighted matches stay until Esc
+        if self._ui_pinned and obj.window() is self.window() and \
+                not self._inside(obj, self.bar, self.toc_panel, self.find_panel, self.scroll_panel):
+            self.set_ui_visible(False)        # a click on the page puts the controls away
 
     def _fill_toc(self, toc):
         self.toc.clear()

@@ -6,7 +6,7 @@ paint their fill and border as one anti-aliased shape instead. Colours come from
 """
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QMenu, QSplitter, QSplitterHandle, QToolButton
+from PySide6.QtWidgets import QFrame, QMenu, QSplitter, QSplitterHandle
 
 from reed import theme
 
@@ -23,7 +23,7 @@ def paint_frame(p: QPainter, rect: QRectF, radius: float, fill: QColor, border: 
     p.restore()
 
 
-def style(kind: str, state: str = ""):
+def style(kind: str):
     """(radius, fill, border, border width) for each kind of frame."""
     s = theme.secondary
     if kind == "panel":                     # the reader's floating panels, the help sheet
@@ -36,14 +36,11 @@ def style(kind: str, state: str = ""):
         return 10, s(0.12), None, 0
     if kind == "menu":
         return 10, QColor(theme.MENU), s(0.85), 2
-    if kind == "button":                    # the reader's show-controls button
-        fill = {"checked": s(0.55), "hover": s(0.45)}.get(state, theme.panel_color())
-        return 11, fill, s(0.85), 2
     raise ValueError(kind)
 
 
-def paint(widget, kind: str, state: str = ""):
-    radius, fill, border, width = style(kind, state)
+def paint(widget, kind: str):
+    radius, fill, border, width = style(kind)
     p = QPainter(widget)
     paint_frame(p, QRectF(widget.rect()), radius, fill, border, width)
 
@@ -58,15 +55,6 @@ class Frame(QFrame):
     def paintEvent(self, event):
         if self.frame_kind:
             paint(self, self.frame_kind)
-
-
-class FrameButton(QToolButton):
-    """A tool button on a smooth rounded frame that lights up on hover and when checked."""
-
-    def paintEvent(self, event):
-        state = "checked" if self.isChecked() or self.isDown() else ("hover" if self.underMouse() else "")
-        paint(self, "button", state)
-        super().paintEvent(event)
 
 
 class Splitter(QSplitter):

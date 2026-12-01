@@ -15,7 +15,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pymupdf
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QEvent, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -182,6 +182,78 @@ class ReaderTest(unittest.TestCase):
         settle(800)
         self.assertEqual(self.canvas.fit_mode, "width")
         self.assertEqual(self.canvas.current_page(), 1)
+
+    # ------------------------------------------------------------------ the controls
+
+    def point(self, y, x=400):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QMouseEvent
+        vp = self.canvas.viewport()
+        QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(x, y), QPointF(vp.mapToGlobal(QPointF(x, y))),
+                                               Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+
+    def test_pointing_at_the_top_edge_brings_the_controls_and_moving_down_puts_them_away(self):
+        self.open(make_pdf("plain.pdf", [(612, 792)] * 3))
+        self.assertFalse(self.reader.bar.isVisible())
+        self.point(300)
+        self.point(2)
+        settle(400)
+        self.assertTrue(self.reader.bar.isVisible())
+        self.point(40)                                  # over the bar's own height: stays
+        settle(400)
+        self.assertTrue(self.reader.ui_visible)
+        self.point(300)                                 # well below it: goes
+        settle(600)
+        self.assertFalse(self.reader.ui_visible)
+        self.assertFalse(self.reader.bar.isVisible())
+
+    def test_passing_the_top_edge_quickly_does_nothing(self):
+        self.open(make_pdf("plain.pdf", [(612, 792)] * 3))
+        self.point(300)
+        self.point(3)
+        settle(40)
+        self.point(200)
+        settle(400)
+        self.assertFalse(self.reader.ui_visible)
+
+    def test_m_pins_the_controls_until_m_again_or_a_click_on_the_page(self):
+        self.open(make_pdf("plain.pdf", [(612, 792)] * 3))
+        QTest.keyClick(self.canvas, Qt.Key_M)
+        settle(300)
+        self.assertTrue(self.reader.bar.isVisible())
+        self.point(400)                                 # moving down doesn't put pinned controls away
+        settle(500)
+        self.assertTrue(self.reader.ui_visible)
+        QTest.mouseClick(self.reader.night_btn, Qt.LeftButton)       # using them doesn't either
+        settle(300)
+        self.assertTrue(self.reader.ui_visible)
+        self.assertTrue(self.reader.night_btn.isChecked())
+        QTest.mouseClick(self.canvas.viewport(), Qt.LeftButton, Qt.NoModifier, self.canvas.viewport().rect().center())
+        settle(400)
+        self.assertFalse(self.reader.ui_visible)
+        QTest.keyClick(self.canvas, Qt.Key_M)
+        settle(300)
+        self.assertTrue(self.reader.ui_visible)
+        QTest.keyClick(self.canvas, Qt.Key_M)
+        settle(300)
+        self.assertFalse(self.reader.ui_visible)
+        self.reader.set_night(False)
+
+    def test_the_window_buttons_are_in_the_bar(self):
+        self.open(make_pdf("plain.pdf", [(612, 792)] * 3))
+        from PySide6.QtWidgets import QToolButton
+        names = [b.objectName() for b in self.reader.bar.findChildren(QToolButton) if b.objectName()]
+        self.assertEqual(names, ["winButton", "winButton", "winClose"])
+        QTest.keyClick(self.canvas, Qt.Key_M)
+        settle(200)
+        QTest.mouseClick(self.reader.fullscreen_btn, Qt.LeftButton)
+        settle(400)
+        self.assertTrue(self.win.isFullScreen())
+        self.assertIn("Leave full screen", self.reader.fullscreen_btn.toolTip())
+        QTest.mouseClick(self.reader.fullscreen_btn, Qt.LeftButton)
+        settle(400)
+        self.assertFalse(self.win.isFullScreen())
+        self.assertTrue(self.reader.fullscreen_btn.toolTip().startswith("Full screen"))
 
 
 if __name__ == "__main__":

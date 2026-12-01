@@ -7,7 +7,7 @@ from reed.frames import Frame
 
 
 READER = [
-    ("Show / hide controls", "Ctrl+M  ·  M"),
+    ("Controls (click the page to close)", "Point at the top edge  ·  Ctrl+M  ·  M"),
     ("Back to library", "Esc  ·  Backspace  ·  Mouse back"),
     ("Scroll", "↑ ↓  ·  J K  ·  Wheel  ·  Drag empty space"),
     ("Screen down / up", "Space / Shift+Space  ·  PgDn / PgUp"),
