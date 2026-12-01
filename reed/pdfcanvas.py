@@ -9,6 +9,7 @@ import bisect
 import ctypes
 import gc
 import math
+import unicodedata
 from collections import Counter, OrderedDict
 
 from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt, QTimer, QUrl,
@@ -33,6 +34,7 @@ LINK_URI = 2                     # MuPDF link kind for web links
 REFLOW_MAX_FIT = 1.6             # e-book pages are laid out for reading size; "fit width" stops growing here
 FLIP_MS = 280                    # ← / → glide to the next whole page this fast
 HANDLE_R = 6.5                   # radius of the round grips at both ends of selected text (px)
+KEEP_IN_WORDS = "%‰#&@§"         # punctuation that belongs to the word it's on (a double-click keeps it)
 
 SEARCH_HIT = QColor(255, 210, 80, 110)
 SEARCH_CURRENT = QColor(255, 150, 40, 150)
@@ -101,7 +103,12 @@ class PageText:
             lo -= 1
         while hi < len(self.chars) - 1 and self.chars[hi + 1][5] == line and not self.chars[hi + 1][4].isspace():
             hi += 1
-        return lo, hi
+        # not the full stop, comma, bracket or quote around it (inside it stays: don't, COVID-19; so do 50%, #3)
+        punct = [unicodedata.category(c).startswith("P") and c not in KEEP_IN_WORDS
+                 for c in (self.chars[k][4] for k in range(lo, hi + 1))]
+        if all(punct):
+            return lo, hi                     # nothing but punctuation (a dash, an ellipsis): that, then
+        return lo + punct.index(False), hi - punct[::-1].index(False)
 
     def line_bounds(self, i: int):
         row = self.row[i]

@@ -256,5 +256,60 @@ class ReaderTest(unittest.TestCase):
         self.assertTrue(self.reader.fullscreen_btn.toolTip().startswith("Full screen"))
 
 
+    # ------------------------------------------------------------------ double-click: the word, not the comma
+
+    def test_double_click_selects_the_word_without_the_punctuation_next_to_it(self):
+        self.open(make_pdf("words.pdf", [(612, 792)], text={0: "The heart, (lungs) and kidney."}))
+        settle(1500, until=lambda: self.canvas.page_text(0) is not None)
+        text = self.canvas.page_text(0)
+        chars = "".join(c[4] for c in text.chars)
+        self.clock = 1_000_000
+        for word in ("heart", "lungs", "kidney"):
+            i = chars.index(word) + 2                                 # a letter in the middle of it
+            x0, y0, x1, y1, *_ = text.chars[i]
+            r, z = self.canvas._rects[0], self.canvas.page_scale(0)
+            from PySide6.QtCore import QPointF
+            from PySide6.QtGui import QMouseEvent
+            pos = QPointF(r.left() + (x0 + x1) / 2 * z - self.canvas.horizontalScrollBar().value(),
+                          r.top() + (y0 + y1) / 2 * z - self.canvas.verticalScrollBar().value())
+            vp = self.canvas.viewport()
+            for kind, ms, buttons in ((QEvent.MouseButtonPress, 0, Qt.LeftButton), (QEvent.MouseButtonRelease, 20, Qt.NoButton),
+                                      (QEvent.MouseButtonPress, 90, Qt.LeftButton), (QEvent.MouseButtonRelease, 110, Qt.NoButton)):
+                ev = QMouseEvent(kind, pos, vp.mapToGlobal(pos), Qt.LeftButton, buttons, Qt.NoModifier)
+                ev.setTimestamp(self.clock + ms)       # two clicks 90 ms apart: a double-click
+                QApplication.sendEvent(vp, ev)
+            self.clock += 10_000
+            self.assertEqual(self.canvas.selected_text(), word)
+
+
+class WordTest(unittest.TestCase):
+    """Which characters a double-click picks (PageText.word_bounds), without a window."""
+
+    def word(self, line, at):
+        from reed.pdfcanvas import PageText
+        text = PageText([(k * 6.0, 0.0, k * 6.0 + 5, 10.0, c, 0) for k, c in enumerate(line)])
+        lo, hi = text.word_bounds(line.index(at))
+        return line[lo:hi + 1]
+
+    def test_punctuation_at_the_ends_stays_out(self):
+        self.assertEqual(self.word("the heart, and", "ea"), "heart")
+        self.assertEqual(self.word("see (lungs).", "un"), "lungs")
+        self.assertEqual(self.word("“quoted” word", "uot"), "quoted")
+        self.assertEqual(self.word("end.", "e"), "end")
+        self.assertEqual(self.word("القلب، والرئة", "قل"), "القلب")          # the Arabic comma too
+
+    def test_punctuation_inside_stays_in(self):
+        self.assertEqual(self.word("don't stop", "on"), "don't")
+        self.assertEqual(self.word("COVID-19, again", "VI"), "COVID-19")
+        self.assertEqual(self.word("e.g. this", "e."), "e.g")
+
+    def test_symbols_and_marks_stay(self):
+        self.assertEqual(self.word("about 50% of", "50"), "50%")
+        self.assertEqual(self.word("كَتَبَ.", "كَ"), "كَتَبَ")                   # Arabic vowel marks are part of the word
+
+    def test_nothing_but_punctuation_is_kept_as_it_is(self):
+        self.assertEqual(self.word("wait ... then", "..."), "...")
+
+
 if __name__ == "__main__":
     unittest.main()
