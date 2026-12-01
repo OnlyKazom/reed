@@ -15,7 +15,9 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pymupdf
-from PySide6.QtCore import QPoint, QRect
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QMouseEvent, QWheelEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from reed import theme
@@ -93,6 +95,140 @@ class NewGroupTest(unittest.TestCase):
                 for y in range(slot.top(), slot.bottom(), 2):
                     self.assertGreaterEqual(im.pixelColor(x, y).alpha(), column_alpha - 2,
                                             f"the column shows behind the new group as it comes in (at {t}, {x},{y})")
+
+
+def mouse(widget, kind, pos, button=Qt.NoButton, buttons=Qt.LeftButton):
+    QApplication.sendEvent(widget, QMouseEvent(kind, QPointF(pos), QPointF(widget.mapToGlobal(pos)), button, buttons,
+                                               Qt.NoModifier))
+
+
+class DragTest(unittest.TestCase):
+    """Dragging a file inside the board: an in-app drag, so the wheel keeps scrolling."""
+
+    def setUp(self):
+        self.win = MainWindow()
+        self.win.resize(1100, 700)
+        self.win.show()
+        settle()
+        self.lib = self.win.library
+        store = self.lib.store
+        self.fid = store.add_folder("Drag")["id"]
+        paths = []
+        for k in range(30):
+            paths.append(os.path.join(SANDBOX, f"drag {k + 1:02}.pdf"))
+            doc = pymupdf.open()
+            doc.new_page().insert_text((72, 72), f"drag {k + 1}")
+            doc.save(paths[-1])
+        store.place_files(self.fid, paths[:10])
+        for gi, title in ((1, "B"), (2, "C")):
+            store.add_group(self.fid, 0, title)
+            store.place_files(self.fid, paths[gi * 10:gi * 10 + 10], 0, gi)
+        self.lib.open_folder(self.fid)
+        settle(800)
+        self.board = self.lib.board
+        self.vsb = self.lib.board_scroll.verticalScrollBar()
+        self.assertGreater(self.vsb.maximum(), 300)
+
+    def tearDown(self):
+        self.win.close()
+        settle(100)
+
+    def groups(self):
+        return self.lib.store.folder(self.fid)["columns"][0]["groups"]
+
+    def start_drag(self, row):
+        """Press on a file row and pull it a little: the drag starts. Later moves go to the row (it has the mouse)."""
+        mouse(row, QEvent.MouseButtonPress, QPoint(80, 20), Qt.LeftButton)
+        mouse(row, QEvent.MouseMove, QPoint(80, 40))
+        self.assertTrue(self.board._dragging)
+
+    def at(self, source, widget, pos):
+        """A point of widget, in source's coordinates."""
+        return source.mapFrom(self.win, widget.mapTo(self.win, pos))
+
+    def test_the_wheel_scrolls_while_dragging_and_the_board_stays_where_it_was_after_the_drop(self):
+        self.vsb.setValue(100)
+        settle(100)
+        source = self.board.columns[0].groups[0].rows[2]
+        path = source.path
+        self.start_drag(source)
+        vp = self.lib.board_scroll.viewport()
+        middle = QPoint(vp.width() // 3, vp.height() // 2)
+        mouse(source, QEvent.MouseMove, self.at(source, vp, middle))
+        # (a real wheel event goes to the widget under the pointer and on up to the view; one made here
+        # doesn't travel up, so it goes to the view directly)
+        QApplication.sendEvent(vp, QWheelEvent(QPointF(middle), QPointF(vp.mapToGlobal(middle)), QPoint(),
+                                               QPoint(0, -360), Qt.LeftButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+        settle(400)
+        self.assertGreater(self.vsb.value(), 250, "the wheel scrolled the board during the drag")
+        # onto the top edge of a file of group B or C that's on screen now (away from the view's edges)
+        k, gi, target = next((k, gi, r) for gi in (1, 2) for k, r in enumerate(self.board.columns[0].groups[gi].rows)
+                             if 80 < r.mapTo(vp, QPoint(0, 0)).y() < vp.height() - 120)
+        mouse(source, QEvent.MouseMove, self.at(source, target, QPoint(80, 4)))
+        settle(50)
+        self.assertTrue(self.board.indicator.isVisible())
+        before = self.vsb.value()
+        mouse(source, QEvent.MouseButtonRelease, self.at(source, target, QPoint(80, 4)), Qt.LeftButton, Qt.NoButton)
+        settle(600)
+        self.assertFalse(self.board._dragging)
+        self.assertIsNone(QApplication.overrideCursor())
+        self.assertEqual(self.groups()[gi]["items"].index(path), k)
+        self.assertNotIn(path, self.groups()[0]["items"])
+        self.assertEqual(self.vsb.value(), before, "the board stays where it was")
+
+    def test_esc_cancels_a_drag(self):
+        source = self.board.columns[0].groups[0].rows[0]
+        before = [list(g["items"]) for g in self.groups()]
+        self.start_drag(source)
+        target = self.board.columns[0].groups[1].rows[3]
+        mouse(source, QEvent.MouseMove, self.at(source, target, QPoint(80, 4)))
+        QTest.keyClick(QApplication.focusWidget() or self.win, Qt.Key_Escape)
+        mouse(source, QEvent.MouseButtonRelease, self.at(source, target, QPoint(80, 4)), Qt.LeftButton, Qt.NoButton)
+        settle(400)
+        self.assertFalse(self.board._dragging)
+        self.assertFalse(self.board.indicator.isVisible())
+        self.assertEqual([g["items"] for g in self.groups()], before)
+
+    def test_a_recent_file_dragged_onto_a_folder_card_lands_in_that_folder(self):
+        path = os.path.join(SANDBOX, "recent one.pdf")
+        doc = pymupdf.open()
+        doc.new_page()
+        doc.save(path)
+        other = self.lib.store.add_folder("Other")["id"]
+        self.lib.settings.setValue("recent", [path])
+        self.lib.go_home()
+        settle(400)
+        panel = self.lib.recent_panel
+        source = panel.rows.itemAt(0).widget()
+        card = next(c for c in self.lib.home.cards if c.folder["id"] == other)
+        mouse(source, QEvent.MouseButtonPress, QPoint(80, 20), Qt.LeftButton)
+        mouse(source, QEvent.MouseMove, QPoint(60, 40))
+        self.assertTrue(panel._dragging)
+        mouse(source, QEvent.MouseMove, self.at(source, card, card.rect().center()))
+        self.assertTrue(card.drop_target)
+        mouse(source, QEvent.MouseButtonRelease, self.at(source, card, card.rect().center()), Qt.LeftButton, Qt.NoButton)
+        settle(500)
+        self.assertFalse(panel._dragging)
+        files = self.lib.store.files(self.lib.store.folder(other))
+        self.assertEqual([os.path.basename(f) for f in files], ["recent one.pdf"])
+
+    def test_holding_a_file_just_inside_the_top_edge_scrolls_gently(self):
+        self.vsb.setValue(self.vsb.maximum())
+        settle(100)
+        source = self.board.columns[0].groups[2].rows[5]
+        self.start_drag(source)
+        vp = self.lib.board_scroll.viewport()
+        start = self.vsb.value()
+        mouse(source, QEvent.MouseMove, self.at(source, vp, QPoint(vp.width() // 3, 24)))   # 24 px from the edge
+        settle(500)
+        moved = start - self.vsb.value()
+        self.assertLess(moved, 80, "aiming near the edge doesn't race the board away")
+        mouse(source, QEvent.MouseMove, self.at(source, vp, QPoint(vp.width() // 3, 1)))    # right at it: quick
+        settle(300)
+        self.assertGreater(start - self.vsb.value() - moved, 100)
+        mouse(source, QEvent.MouseButtonRelease, self.at(source, vp, QPoint(vp.width() // 3, 200)), Qt.LeftButton,
+              Qt.NoButton)
+        settle(300)
 
 
 if __name__ == "__main__":

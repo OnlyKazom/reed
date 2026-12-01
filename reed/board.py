@@ -2,11 +2,11 @@
 import json
 import os
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl,
-                            QVariantAnimation, Signal)
+from PySide6.QtCore import (QEasingCurve, QEvent, QMimeData, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer,
+                            QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap)
-from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QMessageBox, QPushButton,
-                               QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
+                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from reed import anim, frames, theme
 from reed.formats import display_name, is_supported
@@ -19,6 +19,8 @@ MIN_COL_W = 300       # a column sharing the space never gets narrower than this
 MIN_RESIZE_W = 220    # …and one you resize yourself can go down to this
 MAX_COL_W = 1400
 HEADER_H = 32
+EDGE = 36             # dragging this close to an edge of the board's view scrolls it…
+EDGE_SPEED = 9        # …this many px per frame right at the edge (much less further in)
 
 
 def make_mime(payload: dict) -> QMimeData:
@@ -53,6 +55,106 @@ def drag_pixmap(widget: QWidget) -> QPixmap:
     p.drawPixmap(0, 0, src)
     p.end()
     return pm
+
+
+class InAppDrag(QObject):
+    """A drag that stays inside reed's window: a picture of the item follows the pointer, and the mouse wheel
+    keeps scrolling (during a system drag Wayland sends no wheel events at all). Leaving the window turns it
+    into a system drag, so things can still be dropped into other apps.
+
+    Drop targets are widgets with drag_over(payload, pos) -> bool, drag_off() and drop_action(payload, pos)
+    -> a callable or None (Board, HomeGrid). The host is whoever started it (it has _dragging / _deferred)."""
+
+    def __init__(self, host, widget, payload, hotspot, actions):
+        super().__init__(host)
+        self.host, self.source, self.payload, self.hotspot, self.actions = host, widget, payload, hotspot, actions
+        self.win = widget.window()
+        self.pixmap = drag_pixmap(widget)
+        self.ghost = QLabel(self.win)
+        self.ghost.setPixmap(self.pixmap)
+        self.ghost.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.ghost.adjustSize()
+        self.target = None
+        self.local = widget.mapTo(self.win, hotspot)          # the pointer, in window coordinates
+        self._refresh = QTimer(self, singleShot=True, interval=0)
+        self._refresh.timeout.connect(lambda: self._move(self.local))
+        host._dragging, host._deferred = True, None
+        QApplication.instance().installEventFilter(self)
+        QApplication.setOverrideCursor(Qt.ClosedHandCursor)
+        self.ghost.show()
+        self._move(self.local)
+
+    def eventFilter(self, obj, event):
+        t = event.type()
+        if obj is self.source and t == QEvent.MouseMove:
+            self._move(self.source.mapTo(self.win, event.position().toPoint()))
+            return True
+        if obj is self.source and t == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+            self._drop()
+            return True
+        if obj is self.source and t == QEvent.Hide:               # its board was rebuilt under it
+            self._end()
+        elif t == QEvent.Wheel:
+            self._refresh.start()           # once the view has scrolled: what's under the pointer now
+        elif t == QEvent.KeyPress and event.key() == Qt.Key_Escape:
+            self._end()
+            return True
+        return False
+
+    def _target_at(self, local):
+        w = self.win.childAt(local)
+        while w is not None and not hasattr(w, "drag_over"):
+            w = w.parentWidget()
+        return w
+
+    def _move(self, local):
+        self.local = local
+        if not self.win.rect().contains(local):
+            self._to_system_drag()
+            return
+        self.ghost.move(local - self.hotspot)
+        self.ghost.raise_()
+        target = self._target_at(local)
+        if target is not self.target and self.target is not None:
+            self.target.drag_off()
+        self.target = target
+        if target is not None:
+            target.drag_over(self.payload, target.mapFrom(self.win, local))
+
+    def _drop(self):
+        target = self._target_at(self.local)
+        action = target.drop_action(self.payload, target.mapFrom(self.win, self.local)) if target else None
+        self._end()
+        if action is not None:
+            QTimer.singleShot(0, action)          # after this mouse event: the store change rebuilds the board
+
+    def _end(self):
+        if self.ghost is None:
+            return
+        QApplication.instance().removeEventFilter(self)
+        QApplication.restoreOverrideCursor()
+        self.ghost.hide()
+        self.ghost.deleteLater()
+        self.ghost = None
+        if self.target is not None:
+            self.target.drag_off()
+        self.host._dragging = False
+        self.deleteLater()
+
+    def _to_system_drag(self):
+        self._end()
+        drag = QDrag(self.host)
+        drag.setMimeData(make_mime(self.payload))
+        drag.setPixmap(self.pixmap)
+        drag.setHotSpot(self.hotspot)
+        self.host._dragging = True
+        drag.exec(self.actions)
+        self.host._dragging = False
+        # our own moves are applied only now that the drag is over: the store update rebuilds the board,
+        # which must not happen while the dragged widget is still in use
+        if self.host._deferred:
+            action, self.host._deferred = self.host._deferred, None
+            action()
 
 
 class _Draggable(QWidget):
@@ -535,7 +637,8 @@ class Board(QWidget):
         self.indicator.hide()
         self._autoscroll = QTimer(self, interval=16)
         self._autoscroll.timeout.connect(self._do_autoscroll)
-        self._scroll_dir = QPoint()
+        self._scroll_v = QPointF()      # px per frame while a drag is held near an edge
+        self._drag_at = None            # (payload, pointer in viewport coordinates) of the drag going on
 
     # ------------------------------------------------------------------ building
 
@@ -817,19 +920,7 @@ class Board(QWidget):
     # ------------------------------------------------------------------ drag & drop
 
     def start_drag(self, widget, payload, hotspot):
-        drag = QDrag(self)
-        drag.setMimeData(make_mime(payload))
-        drag.setPixmap(drag_pixmap(widget))
-        drag.setHotSpot(hotspot)
-        self._dragging, self._deferred = True, None
-        drag.exec(Qt.MoveAction)
-        self._dragging = False
-        self._end_drag_feedback()
-        # Apply our own moves only after the drag has finished: the store update rebuilds
-        # the board, which must not happen while the dragged widget is still in use.
-        if self._deferred:
-            action, self._deferred = self._deferred, None
-            action()
+        InAppDrag(self, widget, payload, hotspot, Qt.MoveAction)
 
     def _rect_in_board(self, w: QWidget) -> QRect:
         return QRect(w.mapTo(self, QPoint(0, 0)), w.size())
@@ -893,66 +984,82 @@ class Board(QWidget):
         else:
             event.ignore()
 
-    def dragMoveEvent(self, event):
-        payload = read_mime(event.mimeData())
-        if not self._accepts(payload):
-            event.ignore()
-            return
-        pos = event.position().toPoint()
-        target, rect = self._target(payload, pos)
+    def drag_over(self, payload, pos: QPoint) -> bool:
+        """Show where a drop at pos would land (False: it can't land here)."""
+        target, rect = self._target(payload, pos) if self._accepts(payload) else (None, None)
         if target is None:
-            event.ignore()
-            return
+            self.drag_off()
+            return False
         self.indicator.setGeometry(rect)
         self.indicator.show()
         self.indicator.raise_()
-        internal = payload.get("folder") == self.fid
-        event.setDropAction(Qt.MoveAction if internal else Qt.CopyAction)
-        event.accept()
-        # scroll when dragging near the edges of the visible area
+        # near an edge of the visible area the board scrolls: slowly at first, faster the closer you get,
+        # so aiming at a spot near the edge doesn't race the board away (and the wheel scrolls too)
         vp = self.scroll.viewport()
-        p = vp.mapFrom(self, pos)
-        edge = 48
-        dx = -1 if p.x() < edge else (1 if p.x() > vp.width() - edge else 0)
-        dy = -1 if p.y() < edge else (1 if p.y() > vp.height() - edge else 0)
-        self._scroll_dir = QPoint(dx, dy)
-        if (dx or dy) and not self._autoscroll.isActive():
+        p = self.mapTo(vp, pos)              # (the board is inside the view: map up to it)
+        self._drag_at = (payload, p)
+
+        def speed(inside):        # inside: distance from the edge into the view
+            return 0.0 if inside >= EDGE else min(1.0, (EDGE - inside) / EDGE) ** 2 * EDGE_SPEED
+
+        self._scroll_v = QPointF(speed(vp.width() - p.x()) - speed(p.x()), speed(vp.height() - p.y()) - speed(p.y()))
+        if not self._scroll_v.isNull() and not self._autoscroll.isActive():
             self._autoscroll.start()
+        return True
 
     def _do_autoscroll(self):
-        if self._scroll_dir.isNull():
+        if self._scroll_v.isNull() or self._drag_at is None:
             self._autoscroll.stop()
             return
         h, v = self.scroll.horizontalScrollBar(), self.scroll.verticalScrollBar()
-        h.setValue(h.value() + self._scroll_dir.x() * 14)
-        v.setValue(v.value() + self._scroll_dir.y() * 14)
+        before = (h.value(), v.value())
+        h.setValue(h.value() + round(self._scroll_v.x()))
+        v.setValue(v.value() + round(self._scroll_v.y()))
+        if (h.value(), v.value()) != before:          # the marker keeps up with what's under the pointer now
+            payload, p = self._drag_at
+            self.drag_over(payload, self.mapFrom(self.scroll.viewport(), p))
 
-    def _end_drag_feedback(self):
+    def drag_off(self):
         self.indicator.hide()
         self._autoscroll.stop()
-        self._scroll_dir = QPoint()
+        self._scroll_v = QPointF()
+        self._drag_at = None
+
+    def drop_action(self, payload, pos: QPoint):
+        """What a drop at pos does, as a callable to run once the drag is over (None: nothing lands)."""
+        target, _ = self._target(payload, pos) if self._accepts(payload) else (None, None)
+        self.drag_off()
+        if target is None:
+            return None
+        fid = self.fid
+        if target[0] == "column":
+            return lambda: self.store.move_column(fid, payload["ci"], target[1])
+        if target[0] == "group":
+            return lambda: self.store.move_group(fid, payload["ci"], payload["gi"], target[1], target[2])
+        paths = payload["paths"] if payload["kind"] == "files" else [payload["path"]]
+        return lambda: self.store.place_files(fid, paths, target[1], target[2], target[3])
+
+    # system drags: files from a file manager, or our own items brought back from outside the window
+
+    def dragMoveEvent(self, event):
+        payload = read_mime(event.mimeData())
+        if not self.drag_over(payload, event.position().toPoint()):
+            event.ignore()
+            return
+        event.setDropAction(Qt.MoveAction if payload.get("folder") == self.fid else Qt.CopyAction)
+        event.accept()
 
     def dragLeaveEvent(self, event):
-        self._end_drag_feedback()
+        self.drag_off()
 
     def dropEvent(self, event):
         payload = read_mime(event.mimeData())
-        target, _ = self._target(payload, event.position().toPoint()) if self._accepts(payload) else (None, None)
-        self._end_drag_feedback()
-        if target is None:
+        action = self.drop_action(payload, event.position().toPoint())
+        if action is None:
             event.ignore()
             return
-        internal = payload.get("folder") == self.fid
-        event.setDropAction(Qt.MoveAction if internal else Qt.CopyAction)
+        event.setDropAction(Qt.MoveAction if payload.get("folder") == self.fid else Qt.CopyAction)
         event.accept()
-        fid = self.fid
-        if target[0] == "column":
-            action = lambda: self.store.move_column(fid, payload["ci"], target[1])
-        elif target[0] == "group":
-            action = lambda: self.store.move_group(fid, payload["ci"], payload["gi"], target[1], target[2])
-        else:
-            paths = payload["paths"] if payload["kind"] == "files" else [payload["path"]]
-            action = lambda: self.store.place_files(fid, paths, target[1], target[2], target[3])
         if self._dragging:
             self._deferred = action
         else:

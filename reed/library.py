@@ -4,7 +4,7 @@ import re
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
-from PySide6.QtGui import QAction, QColor, QConicalGradient, QDesktopServices, QDrag, QFont, QFontMetrics, \
+from PySide6.QtGui import QAction, QColor, QConicalGradient, QDesktopServices, QFont, QFontMetrics, \
     QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (QApplication, QColorDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLayout,
                                QLineEdit, QMessageBox,
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QColorDialog, QFileDialog, QFrame, 
 
 from reed import anim, frames, icons, theme
 from reed.frames import Menu, Splitter
-from reed.board import CHECK_W, Board, _Draggable, drag_pixmap, make_mime, paint_check, read_mime
+from reed.board import CHECK_W, Board, InAppDrag, _Draggable, paint_check, read_mime
 from reed.formats import dialog_filter, display_name, is_supported
 from reed.folderstyle import FolderDialog, emoji_font, paint_folder
 from reed.reader import doc_key, is_done, set_done
@@ -87,20 +87,7 @@ class DragHost:
     """Mixin: run a drag and apply the resulting change only once the drag is over."""
 
     def start_drag(self, widget, payload, hotspot, actions=Qt.MoveAction):
-        drag = QDrag(self)
-        drag.setMimeData(make_mime(payload))
-        drag.setPixmap(drag_pixmap(widget))
-        drag.setHotSpot(hotspot)
-        self._dragging, self._deferred = True, None
-        drag.exec(actions)
-        self._dragging = False
-        self.end_drag_feedback()
-        if self._deferred:
-            action, self._deferred = self._deferred, None
-            action()
-
-    def end_drag_feedback(self):
-        pass
+        InAppDrag(self, widget, payload, hotspot, actions)
 
     def run_drop(self, action):
         if getattr(self, "_dragging", False):
@@ -261,7 +248,7 @@ class HomeGrid(DragHost, QWidget):
                 card.drop_target = True
                 card.update()
 
-    def end_drag_feedback(self):
+    def drag_off(self):
         self.indicator.hide()
         self._set_hover(None)
 
@@ -283,55 +270,60 @@ class HomeGrid(DragHost, QWidget):
         else:
             event.ignore()
 
-    def dragMoveEvent(self, event):
-        payload = read_mime(event.mimeData())
-        pos = event.position().toPoint()
-        if payload is None:
-            event.ignore()
-            return
+    def drag_over(self, payload, pos) -> bool:
+        """Show where a drop at pos would land (False: it can't land here)."""
+        if payload is None or payload["kind"] not in ("folder", "file", "files"):
+            self.drag_off()
+            return False
         if payload["kind"] == "folder":
             _, rect = self._reorder_target(pos)
             if rect is not None:
                 self.indicator.setGeometry(rect)
                 self.indicator.show()
                 self.indicator.raise_()
-            event.setDropAction(Qt.MoveAction)
-            event.accept()
-            return
+            return True
         card = self._card_at(pos)
         self._set_hover(card)
+        return card is not None
+
+    def drop_action(self, payload, pos):
+        """What a drop at pos does, as a callable to run once the drag is over (None: nothing lands)."""
+        store = self.view.store
+        self.drag_off()
+        if payload is None or payload["kind"] not in ("folder", "file", "files"):
+            return None
+        if payload["kind"] == "folder":
+            index, _ = self._reorder_target(pos)
+            return lambda: store.move_folder(payload["id"], index)
+        card = self._card_at(pos)
         if card is None:
+            return None
+        paths = payload["paths"] if payload["kind"] == "files" else [payload["path"]]
+        fid = card.folder["id"]
+        return lambda: store.place_files(fid, paths)
+
+    # system drags: files from a file manager, or our own items brought back from outside the window
+
+    def dragMoveEvent(self, event):
+        payload = read_mime(event.mimeData())
+        if not self.drag_over(payload, event.position().toPoint()):
             event.ignore()
-        else:
-            event.setDropAction(Qt.CopyAction)
-            event.accept()
+            return
+        event.setDropAction(Qt.MoveAction if payload["kind"] == "folder" else Qt.CopyAction)
+        event.accept()
 
     def dragLeaveEvent(self, event):
-        self.end_drag_feedback()
+        self.drag_off()
 
     def dropEvent(self, event):
         payload = read_mime(event.mimeData())
-        pos = event.position().toPoint()
-        store = self.view.store
-        self.end_drag_feedback()
-        if payload is None:
+        action = self.drop_action(payload, event.position().toPoint())
+        if action is None:
             event.ignore()
             return
-        if payload["kind"] == "folder":
-            index, _ = self._reorder_target(pos)
-            event.setDropAction(Qt.MoveAction)
-            event.accept()
-            self.run_drop(lambda: store.move_folder(payload["id"], index))
-            return
-        card = self._card_at(pos)
-        if card is None:
-            event.ignore()
-            return
-        paths = payload["paths"] if payload["kind"] == "files" else [payload["path"]]
-        event.setDropAction(Qt.CopyAction)
+        event.setDropAction(Qt.MoveAction if payload["kind"] == "folder" else Qt.CopyAction)
         event.accept()
-        fid = card.folder["id"]
-        self.run_drop(lambda: store.place_files(fid, paths))
+        self.run_drop(action)
 
 
 # ---------------------------------------------------------------------- recently opened
