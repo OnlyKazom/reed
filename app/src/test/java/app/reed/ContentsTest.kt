@@ -74,10 +74,11 @@ class ContentsTest {
         compose.onRoot().captureRoboImage(File(TestSupport.shots, "contents-unfolded.png").path)
         compose.onNodeWithText("Chapter 2").performTouchInput { longClick() }
         compose.onAllNodesWithText("Section 2.2").assertCountEquals(0)
-        // the arrow unfolds too; a tap on a title jumps
-        compose.onAllNodesWithContentDescription("Unfold")[0].performClick()       // Chapter 1
-        compose.onNodeWithText("Section 1.1").assertExists()
-        assertEquals(null, picked)
+        // a tap anywhere on a chapter's row goes there, on its arrow too (folding is the long-press's job)
+        compose.onAllNodesWithContentDescription("Unfold")[0].performClick()       // Chapter 1's arrow
+        assertEquals("Chapter 1", picked?.title)
+        compose.onAllNodesWithText("Section 1.1").assertCountEquals(0)
+        compose.onNodeWithText("Chapter 1").performTouchInput { longClick() }
         compose.onNodeWithText("Section 1.1").performClick()
         assertEquals("Section 1.1", picked?.title)
 

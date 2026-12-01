@@ -25,7 +25,8 @@ class DocInfo(
     val reflowable: Boolean,
 )
 
-class TocEntry(val level: Int, val title: String, val page: Int)
+/** A contents entry: its page (-1 if none) and where its heading is on that page (points from the top, if known). */
+class TocEntry(val level: Int, val title: String, val page: Int, val y: Float? = null)
 
 class LinkInfo(val rect: RectF, val page: Int, val y: Float?, val uri: String?)
 
@@ -194,12 +195,17 @@ class DocEngine(
             val toc = mutableListOf<TocEntry>()
             fun walk(items: Array<com.artifex.mupdf.fitz.Outline>?, level: Int) {
                 for (o in items.orEmpty()) {
-                    val page = runCatching { o.uri?.let { doc.pageNumberFromLocation(doc.resolveLink(it)) } }.getOrNull() ?: -1
-                    toc += TocEntry(level, o.title ?: "", page)
+                    val dest = runCatching { o.uri?.let { doc.resolveLinkDestination(it) } }.getOrNull()
+                    val page = dest?.let { runCatching { doc.pageNumberFromLocation(it) }.getOrNull() }?.takeIf { it in sizes.indices } ?: -1
+                    // the heading's place on its page: several sub-chapters can start on one page
+                    val y = dest?.takeIf { page >= 0 && it.hasY() }?.y?.takeIf { it > 0f && it < sizes[page][1] }
+                    toc += TocEntry(level, o.title ?: "", page, y)
                     walk(o.down, level + 1)
                 }
             }
             runCatching { walk(doc.loadOutline(), 1) }
+            // a chapter without a page of its own goes where the next entry does (its first sub-chapter, usually)
+            for (i in toc.indices.reversed()) if (toc[i].page < 0) toc.getOrNull(i + 1)?.let { toc[i] = TocEntry(toc[i].level, toc[i].title, it.page, it.y) }
             val title = runCatching { doc.getMetaData(Document.META_INFO_TITLE) }.getOrNull().orEmpty()
             DocInfo(path, sizes, title, toc, doc.isReflowable)
         }

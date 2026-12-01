@@ -81,6 +81,18 @@ class DocEngineTest {
         assertEquals(t.size * 4, t.boxes.size)
     }
 
+    @Test fun contentsKnowWhereEachHeadingIs() {
+        val info = open("contents.pdf")
+        assertEquals(listOf("Part one", "Early section", "Mid-page section", "Part two (no page of its own)",
+            "First chapter of part two"), info.toc.map { it.title })
+        val mid = info.toc[2]
+        assertEquals(2, mid.page)
+        assertEquals("a sub-chapter halfway down its page knows where", 500f, mid.y!!, 1f)
+        val partTwo = info.toc[3]
+        assertEquals("a chapter without a page goes to its first sub-chapter", 4, partTwo.page)
+        assertEquals(info.toc[4].y, partTwo.y)
+    }
+
     @Test fun clipRenderingIsTheRightPartOfThePage() {
         val info = open("sample.pdf")
         val full = render(info, 0, 2f)

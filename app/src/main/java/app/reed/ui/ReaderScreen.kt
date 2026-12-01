@@ -318,7 +318,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
                     tocWidth = w.value.coerceIn(240f, maxOf(260f, screenW * 0.8f))
                     if (done) data.prefs.edit().putFloat("toc_width", tocWidth).apply()
                 }) { entry ->
-                if (entry.page >= 0) view.goToPage(entry.page)
+                if (entry.page >= 0) view.goToPage(entry.page, entry.y)      // to the heading itself
                 tocOpen = false
             }
         }
@@ -502,13 +502,12 @@ internal fun Contents(toc: List<TocEntry>, page: Int, modifier: Modifier, width:
                     val marked = i in path
                     val color = if (marked) Reed.secondary else Reed.text
                     val weight = if (marked) FontWeight.Bold else FontWeight.Normal
-                    // tap: go there · long-press (or the arrow): open / fold its sub-chapters
+                    // tap (anywhere on the row, the arrow too): go there · long-press: open / fold its sub-chapters
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                         .combinedClickable(onClick = { onPick(e) }, onLongClick = if (hasKids[i]) ({ toggle(i) }) else null)
                         .padding(start = (4 + 18 * (e.level - 1)).dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(40.dp).then(if (hasKids[i]) Modifier.clip(CircleShape).clickable { toggle(i) } else Modifier),
-                            contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                             if (hasKids[i]) Icon(ReedIcons.get(if (i in open) "down" else "right"), if (i in open) "Fold" else "Unfold",
                                 Modifier.size(20.dp), tint = if (marked) Reed.secondary else Reed.dim)
                         }
