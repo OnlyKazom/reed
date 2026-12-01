@@ -112,6 +112,26 @@ def page_chars(page: pymupdf.Page):
     return chars
 
 
+def contents(doc: pymupdf.Document, sizes):
+    """The outline as [level, title, page (1-based, -1 if it has none), y of the heading in points or None].
+    Walked by hand: get_toc(simple=False) also gives the heading's place, but takes seconds in big books."""
+    out = []
+
+    def walk(item, level):
+        while item and item.this.m_internal:          # (how get_toc itself spots the end / no outline at all)
+            page = item.page if item.page is not None and 0 <= item.page < len(sizes) else -1
+            y = item.y if page >= 0 and not item.is_external else None
+            if y is None or not (0 < y < sizes[page][1]):     # (NaN fails this too)
+                y = None
+            out.append([level, item.title or "", page + 1 if page >= 0 else -1, y])
+            if item.down:
+                walk(item.down, level + 1)
+            item = item.next
+
+    walk(doc.outline, 1)
+    return out
+
+
 def page_links(page: pymupdf.Page):
     mat = page.rotation_matrix if page.rotation else None
     links = []
@@ -210,7 +230,7 @@ class Worker:
                 for i in range(doc.page_count):
                     r = doc[i].rect
                     sizes.append((r.width, r.height))
-            reply.update(ok=True, sizes=sizes, toc=doc.get_toc(simple=True), reflowable=doc.is_reflowable,
+            reply.update(ok=True, sizes=sizes, toc=contents(doc, sizes), reflowable=doc.is_reflowable,
                          title=(doc.metadata or {}).get("title") or "")
         except Exception as exc:
             reply["error"] = str(exc)

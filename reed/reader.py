@@ -374,6 +374,13 @@ class ReaderView(QWidget):
         if obj is self.toc.viewport() and event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick) \
                 and event.button() == Qt.RightButton:
             return self._toc_right_clicked(event.position().toPoint())
+        if obj is self.toc.viewport() and event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+            # a left click on a chapter's fold arrow goes there too (folding is the right button's job)
+            pos = event.position().toPoint()
+            item = self.toc.itemAt(pos)
+            if item is not None and pos.x() < self.toc.visualItemRect(item).left():
+                self._toc_clicked(item, 0)
+                return True
         if obj is self.menu_btn:
             if event.type() == QEvent.Enter:
                 self._btn_effect.setOpacity(1.0)
@@ -472,7 +479,8 @@ class ReaderView(QWidget):
     def _toc_clicked(self, item, _col):
         page = item.data(0, Qt.UserRole)
         if page is not None and page >= 0:
-            self.canvas.go_to_page(page, animate=False)
+            # to the heading itself: several sub-chapters can start on one page
+            self.canvas.go_to_page(page, animate=False, y_pt=item.data(0, Qt.UserRole + 1))
         self.close_toc()
         self.canvas.setFocus()
 
@@ -503,12 +511,19 @@ class ReaderView(QWidget):
         self.toc.clear()
         self._toc_marked = []
         stack = [(0, self.toc.invisibleRootItem())]
-        for level, title, page, *_ in toc:
+        nxt, y_nxt = -1, None
+        resolved = []
+        for level, title, page, y in reversed(toc):    # an entry without a page of its own goes where the
+            if page > 0:                                # next one does (its first sub-chapter, usually)
+                nxt, y_nxt = page, y
+            resolved.append((level, title, nxt, y_nxt if page <= 0 else y))
+        for level, title, page, y in reversed(resolved):
             while stack and stack[-1][0] >= level:
                 stack.pop()
             parent = stack[-1][1] if stack else self.toc.invisibleRootItem()
             item = QTreeWidgetItem(parent, [title.strip() or "—", str(page) if page > 0 else ""])
             item.setData(0, Qt.UserRole, page - 1)
+            item.setData(0, Qt.UserRole + 1, y)            # where the heading is on its page (points)
             item.setToolTip(0, f"{title}  —  page {page}")
             item.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
             item.setForeground(1, theme.TEXT_DIM)
