@@ -94,7 +94,7 @@ class ReaderTest(unittest.TestCase):
         self.reader._toc_clicked(self.item("Mid-page section"), 0)
         settle(100)
         r = self.canvas._rects[2]
-        heading = r.top() + 500 * self.canvas.zoom
+        heading = r.top() + 500 * self.canvas.page_scale(2)
         top = self.canvas.verticalScrollBar().value()
         self.assertGreater(top, before)
         self.assertTrue(top < heading < top + self.canvas.viewport().height() / 3)
@@ -111,6 +111,77 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(self.canvas.current_page(), 4)
         self.assertFalse(part_two.isExpanded())
         self.assertFalse(self.reader.toc_btn.isChecked())
+
+    # ------------------------------------------------------------------ pages fill the width
+
+    def width_zoom(self):
+        return self.canvas._width_zoom()
+
+    def test_a_few_wider_pages_dont_shrink_the_whole_book(self):
+        sizes = [(609, 792)] * 4 + [(797, 612)] + [(609, 792)] * 2
+        self.open(make_pdf("wide.pdf", sizes, text={4: "wide page words"}))
+        widths = {round(r.width()) for r in self.canvas._rects}
+        self.assertEqual(widths, {self.canvas.viewport().width() - 2 * 32})
+        # text on the wide page is still found where it's drawn
+        self.canvas.go_to_page(4)
+        settle(1500, until=lambda: self.canvas.page_text(4) is not None)
+        x0, y0, x1, y1, *_ = self.canvas.page_text(4).chars[0]
+        r, z = self.canvas._rects[4], self.canvas.page_scale(4)
+        view = type(r.topLeft())(r.left() + (x0 + x1) / 2 * z - self.canvas.horizontalScrollBar().value(),
+                                 r.top() + (y0 + y1) / 2 * z - self.canvas.verticalScrollBar().value())
+        self.assertEqual(self.canvas._hit(view)[:2], ("text", 4))
+
+    def flip_to_page_2(self):
+        self.open(make_pdf("flip.pdf", [(612, 792)] * 5))
+        self.assertEqual(self.canvas.fit_mode, "width")
+        QTest.keyClick(self.canvas, Qt.Key_Right)
+        settle(500)
+        self.assertLess(self.canvas.zoom, self.width_zoom() - 0.05)   # the page is shown whole
+
+    def wheel(self, notches=-1):
+        from PySide6.QtCore import QPoint, QPointF
+        from PySide6.QtGui import QWheelEvent
+        vp = self.canvas.viewport()
+        pos = QPointF(vp.width() / 2, vp.height() / 2)
+        ev = QWheelEvent(pos, vp.mapToGlobal(pos), QPoint(), QPoint(0, 120 * notches), Qt.NoButton, Qt.NoModifier,
+                         Qt.NoScrollPhase, False)
+        QApplication.sendEvent(vp, ev)
+
+    def test_the_wheel_after_an_arrow_glides_back_to_the_full_width(self):
+        self.flip_to_page_2()
+        page = self.canvas._centre_page()
+        self.wheel()
+        settle(500)
+        self.assertEqual(self.canvas.fit_mode, "width")
+        self.assertAlmostEqual(self.canvas.zoom, self.width_zoom())
+        self.assertEqual(self.canvas._centre_page(), page)            # still on the same page
+        before = self.canvas.verticalScrollBar().value()
+        self.wheel()                                                   # and then the wheel scrolls as usual
+        settle(400)
+        self.assertGreater(self.canvas.verticalScrollBar().value(), before)
+
+    def test_dragging_after_an_arrow_glides_back_to_the_full_width(self):
+        from PySide6.QtCore import QPoint
+        self.flip_to_page_2()
+        vp = self.canvas.viewport()
+        start = QPoint(12, vp.height() // 2)                           # the empty space beside the page
+        QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, start)
+        for dy in range(0, 60, 6):
+            QTest.mouseMove(vp, start - QPoint(0, dy), 16)
+        settle(500)
+        QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, start - QPoint(0, 60))
+        settle(100)
+        self.assertEqual(self.canvas.fit_mode, "width")
+        self.assertAlmostEqual(self.canvas.zoom, self.width_zoom())
+
+    def test_a_book_left_after_an_arrow_opens_filling_the_width(self):
+        self.flip_to_page_2()
+        self.win.show_library()
+        settle(500)
+        self.win.open_pdf(os.path.join(SANDBOX, "flip.pdf"))
+        settle(800)
+        self.assertEqual(self.canvas.fit_mode, "width")
+        self.assertEqual(self.canvas.current_page(), 1)
 
 
 if __name__ == "__main__":

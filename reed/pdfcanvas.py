@@ -9,7 +9,7 @@ import bisect
 import ctypes
 import gc
 import math
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 
 from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
@@ -166,6 +166,8 @@ class PdfCanvas(QAbstractScrollArea):
         self._max_fit = MAX_ZOOM
         self.night = False
         self._sizes = []         # page sizes in points
+        self._k = []             # per page: how much it's scaled so that every page shows as wide as most are
+        self._shown = []         # page sizes in points after that scaling (what the layout works with)
         self._rects = []         # page rects in canvas pixels
         self._tops = []
         self._zoom = 1.0
@@ -206,6 +208,12 @@ class PdfCanvas(QAbstractScrollArea):
         self._flip.finished.connect(self._flip_done)
         self._flip_path = None   # (page, zoom from, zoom to, screen pos from, screen pos to, fit at the end)
         self._flip_rest = None   # (page, h, v, zoom) where the last ← / → left the view
+        self._unflip = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=FLIP_MS,
+                                         easingCurve=QEasingCurve.OutCubic)
+        self._unflip.valueChanged.connect(self._unflip_step)
+        self._unflip.finished.connect(self._unflip_done)
+        self._unflip_zooms = None    # (zoom from, zoom to) while gliding back to filling the width
+        self._anchor = None          # [(page, x, y) in page points, view point] kept in place during that glide
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
         self.horizontalScrollBar().valueChanged.connect(self.viewport().update)
 
@@ -217,6 +225,11 @@ class PdfCanvas(QAbstractScrollArea):
         self.path, self.password = path, password
         self._max_fit = REFLOW_MAX_FIT if info.get("reflowable") else MAX_ZOOM
         self._sizes = [tuple(s) for s in info["sizes"]]
+        # A few pages wider (or narrower) than the rest — a fold-out table, a landscape figure — would otherwise
+        # set the zoom for the whole book and leave every other page with empty space at its sides.
+        common = Counter(round(w, 1) for w, _ in self._sizes).most_common(1)[0][0]
+        self._k = [common / w for w, _ in self._sizes]
+        self._shown = [(common, h * k) for (_, h), k in zip(self._sizes, self._k)]
         self._fit = "width"
         self._relayout()
         self.verticalScrollBar().setValue(0)
@@ -229,7 +242,7 @@ class PdfCanvas(QAbstractScrollArea):
         if self.path is not None:
             self.client.send({"op": "close", "path": self.path})
         self.path = None
-        self._sizes, self._rects, self._tops = [], [], []
+        self._sizes, self._k, self._shown, self._rects, self._tops = [], [], [], [], []
         self._cache.clear()
         self._cache_pixels = 0
         self._detail.clear()
@@ -258,6 +271,10 @@ class PdfCanvas(QAbstractScrollArea):
     def current_page(self) -> int:
         return max(self._current_page, 0)
 
+    def page_scale(self, i: int) -> float:
+        """View pixels per point of page i."""
+        return self._zoom * self._k[i]
+
     def set_night(self, on: bool):
         self.night = on
         self._schedule_wants()
@@ -271,10 +288,10 @@ class PdfCanvas(QAbstractScrollArea):
             self.verticalScrollBar().setRange(0, 0)
             self.horizontalScrollBar().setRange(0, 0)
             return
-        max_w = max(w for w, h in self._sizes)
-        max_h = max(h for w, h in self._sizes)
+        max_w = self._shown[0][0]                     # (all pages show equally wide)
+        max_h = max(h for w, h in self._shown)
         if self._fit == "width":
-            self._zoom = min((vw - 2 * MARGIN) / max_w, self._max_fit)
+            self._zoom = self._width_zoom()
         elif self._fit == "page":
             self._zoom = min((vw - 2 * MARGIN) / max_w, (vh - 2 * GAP) / max_h, self._max_fit)
         self._zoom = min(max(self._zoom, MIN_ZOOM), MAX_ZOOM)
@@ -282,13 +299,13 @@ class PdfCanvas(QAbstractScrollArea):
         content_w = max(vw, max_w * z + 2 * MARGIN)
         self._rects, self._tops = [], []
         # pages shorter than the view get room above/below, so the first and last can sit centred too
-        y = max(GAP, (vh - self._sizes[0][1] * z) / 2)
-        for w, h in self._sizes:
+        y = max(GAP, (vh - self._shown[0][1] * z) / 2)
+        for w, h in self._shown:
             pw, ph = w * z, h * z
             self._rects.append(QRectF((content_w - pw) / 2, y, pw, ph))
             self._tops.append(y)
             y += ph + GAP
-        content_h = y - GAP + max(GAP, (vh - self._sizes[-1][1] * z) / 2)
+        content_h = y - GAP + max(GAP, (vh - self._shown[-1][1] * z) / 2)
         vsb, hsb = self.verticalScrollBar(), self.horizontalScrollBar()
         vsb.setRange(0, max(0, math.ceil(content_h - vh)))
         vsb.setPageStep(vh)
@@ -299,6 +316,11 @@ class PdfCanvas(QAbstractScrollArea):
         self.zoomChanged.emit(self._zoom)
         self.layoutChanged.emit()
         self.viewport().update()
+
+    def _width_zoom(self):
+        """The zoom at which pages fill the view's width."""
+        z = min((self.viewport().width() - 2 * MARGIN) / self._shown[0][0], self._max_fit)
+        return min(max(z, MIN_ZOOM), MAX_ZOOM)
 
     def _page_at_y(self, y: float) -> int:
         return min(max(bisect.bisect_right(self._tops, y) - 1, 0), len(self._tops) - 1)
@@ -397,17 +419,21 @@ class PdfCanvas(QAbstractScrollArea):
             return
         page = min(max(page, 0), len(self._rects) - 1)
         r = self._rects[page]
-        y = r.top() - GAP / 2 if y_pt is None else r.top() + y_pt * self._zoom - 40
+        y = r.top() - GAP / 2 if y_pt is None else r.top() + y_pt * self.page_scale(page) - 40
         self.scroll_to(y, animate)
 
     def _stop_motion(self):
         self._kinetic.stop()
         self._scroll_anim.stop()
         self._flip.stop()
+        if self._unflip.state() == QVariantAnimation.Running:     # a glide back to the width gets there at once
+            self._unflip.stop()
+            self._unflip_step(1.0)
+            self._unflip_done()
 
     def _page_fit_zoom(self, i):
         """The zoom at which page i fits the view whole."""
-        w, h = self._sizes[i]
+        w, h = self._shown[i]
         vw, vh = self.viewport().width(), self.viewport().height()
         z = min((vw - 2 * MARGIN) / w, (vh - 2 * GAP) / h, self._max_fit)
         return min(max(z, MIN_ZOOM), MAX_ZOOM)
@@ -453,7 +479,7 @@ class PdfCanvas(QAbstractScrollArea):
         v1 = min(max(round(r1.center().y() - vh / 2), 0), vsb.maximum())
         s1 = QPointF(r1.left() - h1, r1.top() - v1)
         fit = "page" if all(abs(self._page_fit_zoom(j) - z1) < 1e-6 for j in {0, i, len(self._sizes) - 1}) \
-            and len(set(self._sizes)) == 1 else None
+            and len(set(self._shown)) == 1 else None
         self._flip_path = (i, z0, z1, s0, s1, fit)
         if animate and (z1 != z0 or (s1 - s0).manhattanLength() > 1):
             self._flip_step(0.0)
@@ -483,21 +509,63 @@ class PdfCanvas(QAbstractScrollArea):
         self._schedule_wants()
         self._flip_rest = (i, self.horizontalScrollBar().value(), self.verticalScrollBar().value(), self._zoom)
 
+    def _gliding_back(self):
+        return self._unflip.state() == QVariantAnimation.Running
+
+    def _leave_flip(self, pos: QPointF, grab=None) -> bool:
+        """Scrolling on from a page ← / → showed whole: glide back to filling the width, keeping the spot
+        under the pointer (or the grabbed spot, while panning) where it is. True if a glide started."""
+        if self._flipped_page() is None:
+            return False
+        self._flip.stop()
+        self._flip_rest = None
+        z1 = self._width_zoom()
+        if abs(z1 - self._zoom) < 1e-6:
+            self._fit = "width"
+            return False
+        self._fit = None
+        self._anchor = [grab or self._grab(pos), pos]
+        self._unflip_zooms = (self._zoom, z1)
+        self._unflip.start()
+        return True
+
+    def _unflip_step(self, t):
+        z0, z1 = self._unflip_zooms
+        self._set_zoom_raw(z1 if t >= 1 else z0 * (z1 / z0) ** t)
+        self._place(*self._anchor)
+
+    def _unflip_done(self):
+        self._fit = "width"
+        self._want_delay = 0
+        self._schedule_wants()
+
+    def _grab(self, pos: QPointF):
+        """The spot under a view point, as (page, x, y) in page points."""
+        i, x, y, _ = self._locate(pos)
+        return i, x, y
+
+    def _place(self, grab, pos: QPointF):
+        """Scroll so that a grabbed spot is at a view point."""
+        i, x, y = grab
+        r, z = self._rects[i], self.page_scale(i)
+        self.horizontalScrollBar().setValue(round(r.left() + x * z - pos.x()))
+        self.verticalScrollBar().setValue(round(r.top() + y * z - pos.y()))
+
     # ------------------------------------------------------------------ rendering
 
-    def _scale(self):
-        return round(self._zoom * self.devicePixelRatioF(), 4)
+    def _scale(self, i):
+        return round(self.page_scale(i) * self.devicePixelRatioF(), 4)
 
-    def _cache_key(self):
-        return self._scale(), self.night
+    def _cache_key(self, i):
+        return self._scale(i), self.night
 
     def _base_scale(self, i):
         """Scale for the whole-page image: the view's scale, capped so one page stays a sane size."""
         w, h = self._sizes[i]
-        return round(min(self._scale(), math.sqrt(BASE_PIXELS / (w * h))), 4)
+        return round(min(self._scale(i), math.sqrt(BASE_PIXELS / (w * h))), 4)
 
     def _needs_detail(self, i):
-        return self._scale() > self._base_scale(i) + 1e-6
+        return self._scale(i) > self._base_scale(i) + 1e-6
 
     def _fresh(self, i):
         c = self._cache.get(i)
@@ -510,12 +578,12 @@ class PdfCanvas(QAbstractScrollArea):
         ox, oy = self.horizontalScrollBar().value(), self.verticalScrollBar().value()
         view = QRectF(ox - vw * margin, oy - vh * margin, vw * (1 + 2 * margin), vh * (1 + 2 * margin))
         vis = view.intersected(r)
-        z = self._zoom
+        z = self.page_scale(i)
         return QRectF((vis.left() - r.left()) / z, (vis.top() - r.top()) / z, vis.width() / z, vis.height() / z)
 
     def _detail_ok(self, i):
         d = self._detail.get(i)
-        return d is not None and d[0] == self._cache_key() and d[1].contains(self._visible_clip(i))
+        return d is not None and d[0] == self._cache_key(i) and d[1].contains(self._visible_clip(i))
 
     def _visible_pages(self):
         if not self._rects:
@@ -554,7 +622,7 @@ class PdfCanvas(QAbstractScrollArea):
                 p.drawText(r, Qt.AlignCenter, "Loading…")
             detail = self._detail.get(i)
             if detail is not None and detail[0][1] == self.night:
-                z, clip, pm = self._zoom, detail[1], detail[2]
+                z, clip, pm = self.page_scale(i), detail[1], detail[2]
                 target = QRectF(r.left() + clip.left() * z, r.top() + clip.top() * z, clip.width() * z, clip.height() * z)
                 p.drawPixmap(target, pm, QRectF(pm.rect()))
             self._paint_overlays(p, i, r)
@@ -579,7 +647,7 @@ class PdfCanvas(QAbstractScrollArea):
             p.drawEllipse(knob, HANDLE_R, HANDLE_R)
 
     def _paint_overlays(self, p: QPainter, i: int, r: QRectF):
-        z = self._zoom
+        z = self.page_scale(i)
 
         def to_view(x0, y0, x1, y1):
             return QRectF(r.left() + x0 * z, r.top() + y0 * z, (x1 - x0) * z, (y1 - y0) * z)
@@ -617,7 +685,7 @@ class PdfCanvas(QAbstractScrollArea):
             if self._needs_detail(i) and not self._detail_ok(i):
                 c = self._visible_clip(i, DETAIL_MARGIN)
                 if c.width() > 0 and c.height() > 0:
-                    items.append((i, self._scale(), (round(c.left(), 2), round(c.top(), 2),
+                    items.append((i, self._scale(i), (round(c.left(), 2), round(c.top(), 2),
                                                      round(c.right(), 2), round(c.bottom(), 2))))
         if visible:             # prefetch the neighbours too, after what's on screen
             for i in (visible[-1] + 1, visible[-1] + 2, visible[0] - 1):
@@ -678,7 +746,7 @@ class PdfCanvas(QAbstractScrollArea):
             cached = self._cache.get(i)
             if cached is not None and cached[0] == (self._base_scale(i), self.night) and key != cached[0]:
                 return       # we already have this page at the current zoom
-        elif key != self._cache_key():
+        elif key != self._cache_key(i):
             return           # a detail for a zoom level we've already left
         img = QImage(msg["samples"], msg["w"], msg["h"], msg["stride"], QImage.Format_RGB888).copy()
         if self.night:
@@ -730,8 +798,8 @@ class PdfCanvas(QAbstractScrollArea):
         if y > self._rects[i].bottom() and i + 1 < len(self._rects):
             if y - self._rects[i].bottom() > self._rects[i + 1].top() - y:
                 i += 1
-        r = self._rects[i]
-        return i, (x - r.left()) / self._zoom, (y - r.top()) / self._zoom, r.contains(x, y)
+        r, z = self._rects[i], self.page_scale(i)
+        return i, (x - r.left()) / z, (y - r.top()) / z, r.contains(x, y)
 
     def _hit(self, pos: QPointF):
         """What lies under the pointer: ('link', ...), ('text', page, idx) or None."""
@@ -787,7 +855,7 @@ class PdfCanvas(QAbstractScrollArea):
             return None
         x0, y0, x1, y1, _, _ = text.chars[idx]
         r = self._rects[page].translated(-self.horizontalScrollBar().value(), -self.verticalScrollBar().value())
-        z = self._zoom
+        z = self.page_scale(page)
         x = r.left() + (x1 * z + 1 if end else x0 * z - 1)
         top, bottom = QPointF(x, r.top() + y0 * z), QPointF(x, r.top() + y1 * z)
         if bottom.y() < -40 or top.y() > self.viewport().height() + 40:
@@ -905,14 +973,14 @@ class PdfCanvas(QAbstractScrollArea):
     def _reveal_hit(self):
         page, k = self._cur_hit
         x0, y0, x1, y1 = self._hits[page][k]
-        r = self._rects[page]
-        top = r.top() + y0 * self._zoom
+        r, z = self._rects[page], self.page_scale(page)
+        top = r.top() + y0 * z
         vsb = self.verticalScrollBar()
         vh = self.viewport().height()
         if not (vsb.value() + 60 < top < vsb.value() + vh - 80):
             self.scroll_to(top - vh / 3)
         hsb = self.horizontalScrollBar()
-        left = r.left() + x0 * self._zoom
+        left = r.left() + x0 * z
         if not (hsb.value() < left < hsb.value() + self.viewport().width() - 40):
             hsb.setValue(round(left - self.viewport().width() / 3))
         self.viewport().update()
@@ -950,8 +1018,7 @@ class PdfCanvas(QAbstractScrollArea):
     def _press(self, event, pos, t):
         hit = self._hit(pos)
         if hit and hit[0] == "link":
-            return {"mode": "link", "link": hit[1], "start": pos,
-                    "h": self.horizontalScrollBar().value(), "v": self.verticalScrollBar().value()}
+            return {"mode": "link", "link": hit[1], "start": pos, "grab": self._grab(pos)}
         if hit and hit[0] == "text":
             _, page, idx = hit
             drag = {"mode": "select"}
@@ -971,8 +1038,7 @@ class PdfCanvas(QAbstractScrollArea):
         # empty area: pan
         self.clear_selection()
         self.viewport().setCursor(Qt.ClosedHandCursor)
-        return {"mode": "pan", "start": pos, "h": self.horizontalScrollBar().value(),
-                "v": self.verticalScrollBar().value(), "trail": [(t, pos)]}
+        return {"mode": "pan", "start": pos, "grab": self._grab(pos), "trail": [(t, pos)]}
 
     def mouseDoubleClickEvent(self, event):
         self.mousePressEvent(event)      # click counting happens in mousePressEvent
@@ -1000,9 +1066,13 @@ class PdfCanvas(QAbstractScrollArea):
             else:
                 return
         if drag["mode"] == "pan":
-            d = pos - drag["start"]
-            self.horizontalScrollBar().setValue(round(drag["h"] - d.x()))
-            self.verticalScrollBar().setValue(round(drag["v"] - d.y()))
+            # the grabbed spot follows the pointer (also while the zoom glides back to the width)
+            if not drag.get("moved") and (pos - drag["start"]).manhattanLength() > 3:
+                drag["moved"] = True
+                self._leave_flip(pos, drag["grab"])
+            if self._gliding_back():
+                self._anchor[1] = pos
+            self._place(drag["grab"], pos)
             drag["trail"] = (drag["trail"] + [(event.timestamp(), pos)])[-6:]
         elif drag["mode"] == "select":
             target = pos + drag.get("offset", QPointF())     # a grip aims at the character it sits on
@@ -1052,7 +1122,7 @@ class PdfCanvas(QAbstractScrollArea):
                 speed = math.hypot(v.x(), v.y())
                 if speed > 90:
                     v *= 90 / speed
-                if speed > 3:
+                if speed > 3 and not self._gliding_back():
                     self._velocity = v
                     self._kinetic.start()
         self.mouseMoveEvent(event)        # refresh cursor shape
@@ -1076,11 +1146,13 @@ class PdfCanvas(QAbstractScrollArea):
         if not self._rects:
             return
         self._kinetic.stop()
-        self._flip.stop()
         if event.modifiers() & Qt.ControlModifier:
             steps = event.angleDelta().y() / 120
             self.zoom_by(1.12 ** steps, event.position())
             return
+        if self._gliding_back() or self._leave_flip(event.position()):
+            return                       # the first notch after ← / → brings back the full width
+        self._flip.stop()
         hsb = self.horizontalScrollBar()
         # Touchpad: follow the fingers exactly. Touchpad scrolling always comes in gesture phases;
         # a mouse wheel's notches don't — on Wayland Qt still attaches a 15 px "pixel delta" to
@@ -1109,6 +1181,9 @@ class PdfCanvas(QAbstractScrollArea):
             return super().keyPressEvent(event)
         key, mods = event.key(), event.modifiers()
         vh = self.viewport().height()
+        if key in (Qt.Key_Down, Qt.Key_J, Qt.Key_Up, Qt.Key_K, Qt.Key_PageDown, Qt.Key_PageUp, Qt.Key_Space) and \
+                (self._gliding_back() or self._leave_flip(QPointF(self.viewport().width() / 2, vh / 2))):
+            return                       # scrolling on from a page ← / → showed whole: back to the full width first
         if key == Qt.Key_Down or key == Qt.Key_J:
             self.scroll_by(70)
         elif key == Qt.Key_Up or key == Qt.Key_K:

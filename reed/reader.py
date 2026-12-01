@@ -728,11 +728,7 @@ class ReaderView(QWidget):
 
     def _restore_state(self):
         key = f"docs/{doc_key(self.path)}"
-        fit = self.settings.value(f"{key}/fit", default_fit(self.path))
-        if fit:
-            self.canvas.set_fit(fit)
-        else:
-            self.canvas.set_zoom(float(self.settings.value(f"{key}/zoom", 1.0)))
+        self.canvas.set_fit(default_fit(self.path))     # books always open filling the width (whatever zoom you left)
         self.canvas.set_position(int(self.settings.value(f"{key}/page", 0)),
                                  float(self.settings.value(f"{key}/frac", 0.0)))
         self._restored = self.canvas.position()
