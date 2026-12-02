@@ -27,18 +27,19 @@ class Backdrop(QWidget):
         self._picture = None
         self._scaled = None
         self._small = None        # a tiny copy of what's painted, to measure brightness from
+        self._frost = None        # a much smaller copy: stretched back up it's the blur behind glassy panels
         self.reload()
 
     def reload(self):
         # (through QImage: QPixmap(path) is cached by file name, and a new picture is saved under the same one)
         pm = QPixmap.fromImage(QImage(background_path())) if os.path.exists(background_path()) else QPixmap()
         self._picture = None if pm.isNull() else pm
-        self._scaled = self._small = None
+        self._scaled = self._small = self._frost = None
         self.update()
         self.changed.emit()
 
     def resizeEvent(self, event):
-        self._scaled = self._small = None
+        self._scaled = self._small = self._frost = None
         super().resizeEvent(event)
         self.changed.emit()
 
@@ -64,6 +65,24 @@ class Backdrop(QWidget):
                 total += 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF()
                 n += 1
         return total / n
+
+    def paint_frost(self, p: QPainter, widget: QWidget, clip):
+        """Paint, into widget (with p, clipped to the path clip), the background picture behind it, blurred:
+        the glass of a see-through panel. Does nothing without a picture (plain paper looks the same blurred)."""
+        if self._picture is None or self.width() <= 0 or not self.isAncestorOf(widget):
+            return
+        if self._frost is None:          # shrunk to 1/28 and stretched back up in two smooth steps: frosted, no blocks
+            w = max(6, self.width() // 28)
+            h = max(6, self.height() // 28)
+            big = self._picture.toImage().scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            tiny = big.copy((big.width() - w) // 2, (big.height() - h) // 2, w, h)
+            self._frost = QPixmap.fromImage(tiny.scaled(w * 5, h * 5, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+        at = widget.mapTo(self, widget.rect().topLeft())
+        p.save()
+        p.setClipPath(clip)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.drawPixmap(QRect(-at.x(), -at.y(), self.width(), self.height()), self._frost)
+        p.restore()
 
     def paintEvent(self, event):
         p = QPainter(self)

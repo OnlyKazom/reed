@@ -43,13 +43,16 @@ def _sketch(w: float, h: float, radius: float, seed: int, amount: float, phase_s
     return path
 
 
-def _sheet(p: QPainter, rect: QRectF, radius: float, opacity: float, seed: int):
-    """A sheet of paper with an ink outline drawn by hand."""
+def _sheet(p: QPainter, rect: QRectF, radius: float, opacity: float, seed: int, glass=None):
+    """A sheet of paper with an ink outline drawn by hand. glass(p, outline) paints what's behind it, blurred,
+    first: the paper is then see-through like frosted glass."""
     r = rect.adjusted(2, 2, -2, -2)          # room for the wobble
     if r.width() < 4 or r.height() < 4:
         return
     outline = _sketch(round(r.width()), round(r.height()), radius, seed, WOBBLE).translated(r.topLeft())
     pencil = _sketch(round(r.width()), round(r.height()), radius, seed, WOBBLE * 1.4, 1).translated(r.topLeft() + QPointF(0.5, 0.6))
+    if glass is not None:
+        glass(p, outline)
     paper = QColor(theme.SHEET)
     paper.setAlphaF(opacity)
     p.fillPath(outline, paper)
@@ -66,7 +69,10 @@ def paint(widget, kind: str):
     p.setRenderHint(QPainter.Antialiasing)
     rect = QRectF(widget.rect())
     if kind in SHEETS:
-        _sheet(p, rect, SHEETS[kind], theme.panel_opacity, seed=zlib.crc32(f"{kind} {widget.width() // 7} {widget.height() // 7}".encode()) & 0xFFFF)
+        # the library's panels lie on the background picture: frosted glass (the reader's float over the pages)
+        backdrop = getattr(widget.window(), "backdrop", None) if kind in ("column", "side") else None
+        glass = (lambda painter, clip: backdrop.paint_frost(painter, widget, clip)) if backdrop is not None else None
+        _sheet(p, rect, SHEETS[kind], theme.panel_opacity, glass=glass, seed=zlib.crc32(f"{kind} {widget.width() // 7} {widget.height() // 7}".encode()) & 0xFFFF)
     elif kind == "group":                   # a group inside a column: just a faint pencil wash
         path = QPainterPath()
         path.addRoundedRect(rect.adjusted(2, 1, -2, -1), 9, 9)
