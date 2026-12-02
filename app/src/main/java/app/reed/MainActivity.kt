@@ -4,10 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -31,15 +31,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import app.reed.data.AppData
 import app.reed.ui.DragController
 import app.reed.ui.LibraryScreen
 import app.reed.ui.ReaderScreen
-import androidx.compose.ui.graphics.toArgb
 import app.reed.ui.Reed
 import app.reed.ui.ReedTheme
 import app.reed.ui.dragFingers
@@ -51,10 +51,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT))   // dark icons on paper
         val data = AppData.get(this)
-        Reed.secondary = androidx.compose.ui.graphics.Color(data.int("secondary", Reed.secondary.toArgb()))
-        applyBackdrop(data)
         handleIntent(intent)
         setContent {
             ReedTheme { App(data, openRequest) }
@@ -93,36 +91,6 @@ class MainActivity : ComponentActivity() {
             }
         }.start()
     }
-
-    /**
-     * The library shows the home-screen wallpaper through a dark tint (blurred where the device
-     * supports window blur, Android 12+), like the translucent window of desktop reed.
-     */
-    private fun applyBackdrop(data: AppData) {
-        if (!data.bool("transparent", true)) {
-            window.setBackgroundDrawableResource(R.color.backdrop)
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-            return
-        }
-        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-        if (Build.VERSION.SDK_INT >= 31) {
-            val wm = getSystemService(WindowManager::class.java)
-            fun update(enabled: Boolean) {
-                if (enabled) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    window.attributes = window.attributes.apply { blurBehindRadius = (60 * resources.displayMetrics.density).toInt() }
-                } else window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                blurOn.value = enabled
-            }
-            update(wm.isCrossWindowBlurEnabled)
-            wm.addCrossWindowBlurEnabledListener(mainExecutor) { update(it) }
-        }
-    }
-
-    companion object {
-        val blurOn = mutableStateOf(false)
-    }
 }
 
 @Composable
@@ -130,12 +98,16 @@ private fun App(data: AppData, openRequest: androidx.compose.runtime.MutableStat
     val drag = remember { DragController() }
     val reading = openRequest.value
     val animate = data.bool("animations", true)
-    val transparent = data.bool("transparent", true)
-    // tint over the (blurred) wallpaper: lighter when the system blurs it, darker when it can't
-    val tint = if (!transparent) 1f else if (MainActivity.blurOn.value) 0.72f else 0.88f
+    // plain paper, or the picture you chose (Settings), filling the window, washed over with paper so text stays easy to read
+    val bitmap = data.background
+    val picture = remember(bitmap) { bitmap?.asImageBitmap() }
     Box(Modifier.fillMaxSize().dragFingers(drag).drawBehind {
-        drawRect(Reed.backdrop.copy(alpha = tint))
-        drawRect(Brush.radialGradient(listOf(Reed.accent.copy(alpha = 0.10f), Color.Transparent), Offset(size.width * 0.15f, 0f), size.maxDimension * 0.6f))
+        if (picture == null) { drawRect(Reed.paper); return@drawBehind }
+        val scale = maxOf(size.width / picture.width, size.height / picture.height)
+        val w = picture.width * scale; val h = picture.height * scale
+        drawImage(picture, dstOffset = IntOffset(((size.width - w) / 2).roundToInt(), ((size.height - h) / 2).roundToInt()),
+            dstSize = IntSize(w.roundToInt(), h.roundToInt()))
+        drawRect(Reed.paper.copy(alpha = data.pictureFade))
     }) {
         AnimatedContent(reading, label = "screen", transitionSpec = {
             if (!animate) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
@@ -143,7 +115,7 @@ private fun App(data: AppData, openRequest: androidx.compose.runtime.MutableStat
             else (fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 1.035f)) togetherWith (fadeOut(tween(120)) + scaleOut(tween(180), targetScale = 0.965f))
         }) { path ->
             if (path == null) LibraryScreen(data, drag, onOpen = { openRequest.value = it })
-            else Box(Modifier.fillMaxSize().background(Reed.backdrop)) { ReaderScreen(data, path, onBack = { openRequest.value = null }) }
+            else Box(Modifier.fillMaxSize().background(Color.Black)) { ReaderScreen(data, path, onBack = { openRequest.value = null }) }
         }
         // the item being dragged follows the finger, and a line shows where it would land
         drag.item?.let { item ->

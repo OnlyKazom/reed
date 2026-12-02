@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -91,9 +92,11 @@ fun IconBtn(
     icon: String, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     selected: Boolean = false, enabled: Boolean = true, tint: Color = Reed.text, size: Dp = 44.dp, onLongClick: (() -> Unit)? = null,
 ) {
+    val density = LocalDensity.current.density
+    val dots = remember(density) { tone(density, 0.85f) }
     Box(
         modifier.size(size).clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Reed.secondary(0.38f) else Color.Transparent)
+            .then(if (selected) Modifier.background(Reed.ink(0.05f)).background(dots) else Modifier)     // selected: screentone
             .then(if (onLongClick != null) Modifier.combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
                   else Modifier.clickable(enabled = enabled, onClick = onClick)),
         contentAlignment = Alignment.Center,
@@ -102,20 +105,19 @@ fun IconBtn(
     }
 }
 
-/** Rounded translucent floating panel, like the overlays in desktop reed: tinted and outlined in the frame colour. */
-fun Modifier.panel(shape: RoundedCornerShape = RoundedCornerShape(16.dp)) =
-    this.clip(shape).background(Reed.panel).border(2.dp, Reed.frame, shape)
+/** A floating panel, like the overlays in desktop reed: a sheet of paper with a hand-drawn ink outline. */
+fun Modifier.panel(radius: Dp = 16.dp) = this.sketch(Reed.panel, radius)
 
-/** A dropdown menu in reed's look: tinted with the frame colour, with a rounded frame-colour outline. */
+/** A dropdown menu in reed's look: a sheet of paper with an ink outline. */
 @Composable
 fun ReedMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
     DropdownMenu(expanded, onDismissRequest, shape = RoundedCornerShape(12.dp), containerColor = Reed.menu,
-        border = BorderStroke(2.dp, Reed.secondary(0.85f)), content = content)
+        border = BorderStroke(1.3.dp, Reed.ink(0.85f)), content = content)
 
 /**
- * The folder artwork, like desktop reed: a see-through folder — a lightly tinted back with a faint edge
- * and a glass front with a crisp edge in the folder's colour (nothing but the tint shows through it).
- * [open] (0..1, may overshoot a little) opens it: a sheet of paper slides up and the front tips forward.
+ * The folder artwork, like desktop reed: inked like the rest of the sketchbook, a pale wash of the folder's
+ * colour inside ink lines, the back a little paler than the front. [open] (0..1, may overshoot a little)
+ * opens it: a sheet of paper slides up and the front tips forward.
  */
 @Composable
 fun FolderArt(color: Color, emoji: String, modifier: Modifier = Modifier, lifted: Boolean = false, open: Float = if (lifted) 1f else 0f) {
@@ -125,7 +127,8 @@ fun FolderArt(color: Color, emoji: String, modifier: Modifier = Modifier, lifted
         val w = minOf(size.width, size.height * 1.3f); val h = w * 0.76f
         val x = (size.width - w) / 2; val y = (size.height - h) / 2 - 2.dp.toPx() * t
         val r = CornerRadius(w * 0.10f)
-        fun tint(alpha: Float, light: Float = 0f) = lerp(color, Color.White, light).copy(alpha = alpha.coerceIn(0f, 1f))
+        val base = wash(color)
+        fun tint(alpha: Float, light: Float = 0f) = lerp(base, Color.White, light).copy(alpha = alpha.coerceIn(0f, 1f))
         val tab = Path().apply { addRoundRect(RoundRect(Rect(x, y, x + w * 0.40f, y + h * 0.28f), r)) }
         val body = Path().apply { addRoundRect(RoundRect(Rect(x, y + h * 0.1f, x + w, y + h), r)) }
         val back = Path.combine(PathOperation.Union, tab, body)
@@ -133,13 +136,17 @@ fun FolderArt(color: Color, emoji: String, modifier: Modifier = Modifier, lifted
         val frontRect = Rect(x, y + h * 0.3f + drop, x + w, y + h)
         val front = Path().apply { addRoundRect(RoundRect(frontRect, r)) }
         clipPath(front, ClipOp.Difference) {           // the back and the sheet only where the glass doesn't cover them
-            drawPath(back, lerp(color, Color.Black, 0.1f).copy(alpha = 0.22f))
-            drawPath(back, tint(0.5f, 0.2f), style = Stroke(maxOf(1.2f, w * 0.011f)))
-            if (t > 0.01f) drawRoundRect(Color(0xFFF5F6FA).copy(alpha = (0.92f * minOf(1f, t * 1.5f))),
-                Offset(x + w * 0.12f, y + h * 0.32f - h * 0.24f * t), Size(w * 0.76f, h * 0.42f), CornerRadius(w * 0.05f))
+            drawPath(back, tint(0.55f, 0.25f))
+            drawPath(back, Reed.ink(0.55f), style = Stroke(maxOf(1.1f, w * 0.010f)))
+            if (t > 0.01f) {
+                val k = minOf(1f, t * 1.5f)
+                val at = Offset(x + w * 0.12f, y + h * 0.32f - h * 0.24f * t); val sz = Size(w * 0.76f, h * 0.42f)
+                drawRoundRect(Color(0xFFFFFFFC).copy(alpha = 0.98f * k), at, sz, CornerRadius(w * 0.05f))
+                drawRoundRect(Reed.ink(0.6f * k), at, sz, CornerRadius(w * 0.05f), style = Stroke(maxOf(0.9f, w * 0.008f)))
+            }
         }
-        drawPath(front, Brush.verticalGradient(listOf(tint(0.40f + 0.06f * t, 0.08f), tint(0.24f + 0.04f * t)), frontRect.top, frontRect.bottom))
-        drawPath(front, tint(0.95f, 0.25f), style = Stroke(maxOf(1.4f, w * 0.013f)))
+        drawPath(front, Brush.verticalGradient(listOf(tint(0.95f), lerp(base, Color.Black, 0.04f).copy(alpha = 0.85f)), frontRect.top, frontRect.bottom))
+        drawPath(front, Reed.ink(0.88f), style = Stroke(maxOf(1.3f, w * 0.012f), cap = StrokeCap.Round, join = StrokeJoin.Round))
         if (emoji.isNotEmpty()) {
             val layout = measurer.measure(emoji, TextStyle(fontSize = (frontRect.height * 0.46f / density / fontScale).sp))
             drawText(layout, topLeft = Offset(frontRect.center.x - layout.size.width / 2f, frontRect.center.y - layout.size.height / 2f))
@@ -161,9 +168,9 @@ fun CheckMark(progress: Float, appearing: Boolean, modifier: Modifier = Modifier
         if (appearing && progress < 1f) {
             val t = progress
             val ring = 1 - (1 - t) * (1 - t) * (1 - t)
-            drawCircle(Reed.secondary(0.6f * (1 - ring)), (6 + 11 * ring) * u, c, style = Stroke((0.5f + 2f * (1 - ring)) * u))
+            drawCircle(Reed.ink(0.6f * (1 - ring)), (6 + 11 * ring) * u, c, style = Stroke((0.5f + 2f * (1 - ring)) * u))
             val pop = backOut(minOf(1f, t / 0.5f))
-            drawCircle(Reed.secondary(0.24f * (1 - maxOf(0f, (t - 0.55f) / 0.45f))), 10 * pop * u, c)
+            drawCircle(Reed.ink(0.24f * (1 - maxOf(0f, (t - 0.55f) / 0.45f))), 10 * pop * u, c)
             val drawn = PathMeasure().apply { setPath(tick, false) }
             val part = Path()
             val f = ((t - 0.06f) / 0.5f).coerceIn(0f, 1f).let { 1 - (1 - it) * (1 - it) * (1 - it) }
@@ -191,7 +198,7 @@ fun Thumb(path: String, modifier: Modifier = Modifier) {
     Box(modifier, contentAlignment = Alignment.Center) {
         val b = bitmap
         if (b != null) Image(b.asImageBitmap(), null, Modifier.clip(RoundedCornerShape(3.dp)), contentScale = ContentScale.Fit)
-        else Box(Modifier.fillMaxSize(0.8f).clip(RoundedCornerShape(3.dp)).background(Color(0xFF464A5C)))
+        else Box(Modifier.fillMaxSize(0.8f).clip(RoundedCornerShape(3.dp)).background(Color(0xFFE2DCD0)))
     }
 }
 
@@ -295,11 +302,10 @@ fun ReedAlert(
         SideEffect { (view.parent as? DialogWindowProvider)?.window?.let(::plainWindow) }
         val shown = remember { Animatable(0f) }
         LaunchedEffect(Unit) { shown.animateTo(1f, tween(110)) }
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.background(Color.Black.copy(alpha = 0.45f))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.background(Reed.ink(0.25f))
             .pointerInput(Unit) { detectTapGestures { onDismissRequest() } }.imePadding().padding(24.dp),
             contentAlignment = Alignment.Center) {
-            Column(Modifier.widthIn(min = 280.dp, max = 600.dp).clip(RoundedCornerShape(24.dp)).background(containerColor)
-                .border(2.dp, Reed.frame, RoundedCornerShape(24.dp))
+            Column(Modifier.widthIn(min = 280.dp, max = 600.dp).sketch(containerColor, 24.dp)
                 .pointerInput(Unit) { detectTapGestures { } }          // taps on the card don't close it
                 .padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 12.dp)) {
                 title()
@@ -333,7 +339,7 @@ fun <T> once(callback: (T) -> Unit): (T) -> Unit {
 
 @Composable
 fun Hint(text: String, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(56.dp).padding(4.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp)),
+    Box(modifier.fillMaxWidth().height(56.dp).padding(4.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, Reed.border, RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center) { Text(text, style = Reed.small) }
 }
 

@@ -43,6 +43,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -78,11 +80,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.graphicsLayer
 import android.content.Intent
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -228,7 +225,7 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Moving your files, notes and reading positions to Documents/reed… $done of $all", style = Reed.body)
                 androidx.compose.material3.LinearProgressIndicator({ if (all == 0) 1f else done / all.toFloat() }, Modifier.fillMaxWidth(),
-                    color = Reed.secondary, trackColor = Reed.secondary(0.2f))
+                    color = Reed.ink, trackColor = Reed.ink(0.2f))
             }
         })
     }
@@ -288,8 +285,10 @@ private fun Header(
     data: AppData,
 ) {
     var settings by remember { mutableStateOf(false) }
-    var customColour by remember { mutableStateOf(false) }
-    if (customColour) CustomColourDialog(data) { customColour = false }
+    val context = LocalContext.current
+    val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null && !data.setBackground(uri)) Toast.makeText(context, "That file couldn't be opened as a picture", Toast.LENGTH_SHORT).show()
+    }
     var syncDialog by remember { mutableStateOf(false) }
     if (syncDialog) SyncDialog(data) { syncDialog = false }
     Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -331,12 +330,17 @@ private fun Header(
         Box {
             IconBtn("sliders", "Settings", { settings = true })
             ReedMenu(settings, { settings = false }) {
-                SettingSwitch("Transparent background", data, "transparent", true)
                 SettingSwitch("Animate opening files", data, "animations", true)
-                HorizontalDivider(color = Reed.secondary(0.45f))
-                Text("Frame colour", style = Reed.small, modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 6.dp))
-                FrameColourPicker(data, onCustom = { settings = false; customColour = true })
-                HorizontalDivider(color = Reed.secondary(0.45f), modifier = Modifier.padding(top = 8.dp))
+                HorizontalDivider(color = Reed.ink(0.2f))
+                DropdownMenuItem({ Text("Background picture…", color = Reed.text) }, { settings = false; pickPicture.launch("image/*") })
+                if (data.background != null) {
+                    DropdownMenuItem({ Text("No picture (plain paper)", color = Reed.text) }, { settings = false; data.setBackground(null) })
+                    Text("Picture fade", style = Reed.small, modifier = Modifier.padding(start = 16.dp, top = 6.dp))
+                    Slider(data.pictureFade, { data.changePictureFade(it) }, valueRange = 0f..0.85f,
+                        modifier = Modifier.width(240.dp).padding(horizontal = 12.dp),
+                        colors = SliderDefaults.colors(thumbColor = Reed.ink, activeTrackColor = Reed.ink, inactiveTrackColor = Reed.ink(0.2f)))
+                }
+                HorizontalDivider(color = Reed.ink(0.2f), modifier = Modifier.padding(top = 4.dp))
                 DropdownMenuItem({ Text("Sync with computer…", color = Reed.text) }, { settings = false; syncDialog = true })
                 DropdownMenuItem({ Text("Gestures & pen", color = Reed.text) }, { settings = false; onHelp() })
             }
@@ -361,7 +365,7 @@ private fun SyncButton(data: AppData, onLongClick: () -> Unit) {
     val spin by androidx.compose.animation.core.rememberInfiniteTransition(label = "sync").animateFloat(0f, 360f,
         androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.LinearEasing)), label = "spin")
     val tint = when (s.state) {
-        app.reed.sync.SyncManager.State.SYNCING -> Reed.secondary
+        app.reed.sync.SyncManager.State.SYNCING -> Reed.ink
         app.reed.sync.SyncManager.State.ERROR -> Reed.danger
         else -> Reed.dim
     }
@@ -426,15 +430,15 @@ private fun SyncDialog(data: AppData, onClose: () -> Unit) {
                     }
                     list.orEmpty().forEach { f ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .background(if (pick == f) Reed.secondary(0.3f) else Reed.secondary(0.08f))
+                            .background(if (pick == f) Reed.ink(0.3f) else Reed.ink(0.08f))
                             .clickable { pick = f; manual = false }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(ReedIcons.get("sync"), null, Modifier.size(18.dp), tint = Reed.secondary)
+                            Icon(ReedIcons.get("sync"), null, Modifier.size(18.dp), tint = Reed.ink)
                             Spacer(Modifier.width(10.dp))
                             Text(f.name, style = Reed.body, modifier = Modifier.weight(1f))
                             Text(f.host, style = Reed.small)
                         }
                     }
-                    if (!manual) Text("Type its address instead", style = Reed.small.copy(color = Reed.secondary),
+                    if (!manual) Text("Type its address instead", style = Reed.small.copy(color = Reed.ink),
                         modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { manual = true; pick = null }.padding(4.dp))
                     else LabeledField("Computer's address (e.g. 192.168.10.115)", address, { address = it }, KeyboardType.Uri)
                     if (pick != null || manual) LabeledField("Code shown on the computer", code, { code = it.filter(Char::isDigit).take(6) }, KeyboardType.Number)
@@ -451,10 +455,10 @@ private fun SyncDialog(data: AppData, onClose: () -> Unit) {
 private fun LabeledField(label: String, value: String, onChange: (String) -> Unit, type: KeyboardType) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = Reed.small)
-        BasicTextField(value, onChange, singleLine = true, textStyle = Reed.heading, cursorBrush = SolidColor(Reed.secondary),
+        BasicTextField(value, onChange, singleLine = true, textStyle = Reed.heading, cursorBrush = SolidColor(Reed.ink),
             keyboardOptions = KeyboardOptions(keyboardType = type),
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0x14FFFFFF))
-                .border(1.dp, Reed.secondary(0.5f), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp))
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Reed.wash)
+                .border(1.dp, Reed.ink(0.5f), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp))
     }
 }
 
@@ -490,9 +494,9 @@ private fun SafeHomeCard(data: AppData) {
             .recoverCatching { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
     }
     val locked = data.home == AppData.Home.LOCKED
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 10.dp).panel(RoundedCornerShape(14.dp))
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 10.dp).panel(14.dp)
         .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(ReedIcons.get("shield"), null, Modifier.size(24.dp), tint = Reed.secondary)
+        Icon(ReedIcons.get("shield"), null, Modifier.size(24.dp), tint = Reed.ink)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(if (locked) "reed can't reach your library" else "Keep your library safe", style = Reed.body.copy(fontWeight = FontWeight.SemiBold))
@@ -501,79 +505,13 @@ private fun SafeHomeCard(data: AppData) {
                       "Move it to Documents/reed (reed needs “All files access” for that).", style = Reed.small)
         }
         Spacer(Modifier.width(10.dp))
-        Box(Modifier.clip(RoundedCornerShape(10.dp)).background(Reed.secondary(0.35f)).clickable {
+        Box(Modifier.clip(RoundedCornerShape(10.dp)).background(Reed.ink(0.35f)).clickable {
             if (locked) allowAccess()
             else { data.askedForSafeHome(); if (data.canUseSafeHome()) data.moveToSafeHome() else allowAccess() }
         }.padding(horizontal = 14.dp, vertical = 9.dp)) {
             Text(if (locked) "Allow access" else "Keep it safe", style = Reed.body)
         }
         if (!locked) IconBtn("close", "Not now", { hidden = true }, size = 36.dp, tint = Reed.dim)
-    }
-}
-
-/** Round swatches for the frame colour; the last one (a little colour wheel) opens a chooser for any colour. */
-@Composable
-private fun FrameColourPicker(data: AppData, onCustom: () -> Unit) {
-    val presets = Reed.frameColors.map { Color(it.second) }
-    val custom = Reed.secondary !in presets
-    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        presets.forEachIndexed { i, c ->
-            Swatch(SolidColor(c), chosen = c == Reed.secondary, label = Reed.frameColors[i].first) { setFrameColour(data, c) }
-        }
-        Swatch(if (custom) SolidColor(Reed.secondary) else Brush.sweepGradient(presets + presets.first()), chosen = custom,
-            label = "Choose any colour", plus = !custom, onClick = onCustom)
-    }
-}
-
-@Composable
-private fun Swatch(fill: Brush, chosen: Boolean, label: String, plus: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.size(34.dp).clip(CircleShape).clickable(onClickLabel = label, onClick = onClick)
-        .then(if (chosen) Modifier.border(2.dp, Reed.text, CircleShape).padding(5.dp) else Modifier.padding(2.dp))
-        .clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
-        if (plus) Text("+", style = Reed.heading.copy(color = Color(0xD9281E18)))
-    }
-}
-
-fun setFrameColour(data: AppData, c: Color) {
-    Reed.secondary = c
-    data.prefs.edit().putInt("secondary", c.toArgb()).apply()
-}
-
-/** Pick any colour: a hue strip and a lightness strip, with a live preview. */
-@Composable
-private fun CustomColourDialog(data: AppData, onClose: () -> Unit) {
-    val start = remember { Reed.secondary }
-    val hsl = remember { FloatArray(3).also { androidx.core.graphics.ColorUtils.colorToHSL(start.toArgb(), it) } }
-    var hue by remember { mutableFloatStateOf(hsl[0]) }
-    var light by remember { mutableFloatStateOf(hsl[2].coerceIn(0.35f, 0.85f)) }
-    val pick = Color.hsl(hue, 0.75f, light)
-    ReedAlert(onDismissRequest = onClose,
-        confirmButton = { androidx.compose.material3.TextButton({ setFrameColour(data, pick); onClose() }) { Text("Use this colour", color = Reed.text) } },
-        dismissButton = { androidx.compose.material3.TextButton(onClose) { Text("Cancel", color = Reed.dim) } },
-        title = { Text("Frame colour", style = Reed.heading) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(pick.copy(alpha = 0.18f))
-                    .border(2.dp, pick, RoundedCornerShape(12.dp)))
-                ColourStrip(Brush.horizontalGradient((0..6).map { Color.hsl(it * 60f % 360f, 0.75f, 0.62f) }), hue / 360f) { hue = it * 359.9f }
-                ColourStrip(Brush.horizontalGradient(listOf(Color.hsl(hue, 0.75f, 0.35f), Color.hsl(hue, 0.75f, 0.85f))),
-                    (light - 0.35f) / 0.5f) { light = 0.35f + it * 0.5f }
-            }
-        })
-}
-
-/** A colour strip you tap or drag along; value is 0..1. */
-@Composable
-private fun ColourStrip(fill: Brush, value: Float, onValue: (Float) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(15.dp)).background(fill)
-        .pointerInput(Unit) {
-            detectTapGestures { onValue((it.x / size.width).coerceIn(0f, 1f)) }
-        }
-        .pointerInput(Unit) {
-            detectHorizontalDragGestures { change, _ -> onValue((change.position.x / size.width).coerceIn(0f, 1f)) }
-        }) {
-        val x = (maxWidth - 26.dp) * value.coerceIn(0f, 1f)
-        Box(Modifier.padding(start = x, top = 2.dp).size(26.dp).border(3.dp, Color.White, CircleShape))
     }
 }
 
@@ -591,7 +529,7 @@ private fun SettingSwitch(label: String, data: AppData, key: String, def: Boolea
 
 @Composable
 fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "Search your library…") {
-    Row(modifier.height(42.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x10FFFFFF)).border(1.dp, Reed.border, RoundedCornerShape(12.dp))
+    Row(modifier.height(42.dp).clip(RoundedCornerShape(12.dp)).background(Reed.wash).border(1.dp, Reed.border, RoundedCornerShape(12.dp))
         .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(ReedIcons.get("search"), null, Modifier.size(18.dp), tint = Reed.dim)
         Spacer(Modifier.width(8.dp))
@@ -632,6 +570,8 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
         drag.onFling = { _, v -> if (v.y != 0f) gliding = scope.launch { grid.scroll { with(fling) { performFling(-v.y) } } } }
         onDispose { drag.onScroll = null; drag.onFling = null }
     }
+    val density = LocalDensity.current.density
+    val dots = remember(density) { tone(density, 0.5f) }
     LazyVerticalGrid(GridCells.Adaptive(176.dp), Modifier.fillMaxSize(), state = grid, contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         items(store.folders, key = { it.id }) { f ->
@@ -643,7 +583,7 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
             val open by animateFloatAsState(if (pressed || target) 1f else 0f,
                 spring(dampingRatio = 0.42f, stiffness = 380f), label = "open")
             Box(Modifier.height(206.dp).clip(RoundedCornerShape(18.dp))
-                .background(if (target) Reed.accent.copy(alpha = 0.3f) else Color.Transparent)
+                .then(if (target) Modifier.background(dots) else Modifier)              // dropping onto it: screentone
                 .trackBounds(cardRects, f.id)
                 .dragSource(drag) { DragItem.Folder(f.id, f.name) }
                 .clickable(press, LocalIndication.current) { onOpenFolder(f.id) }) {
@@ -668,7 +608,7 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
         item {
             Box(Modifier.height(206.dp).clip(RoundedCornerShape(18.dp)).clickable { onDialog(LibDialog.NewFolder) }, contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(120.dp, 110.dp).border(1.5.dp, Color(0x40FFFFFF), RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(120.dp, 110.dp).border(1.5.dp, Reed.border, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
                         Text("+", fontSize = 34.sp, color = Reed.dim)
                     }
                     Gap(10.dp)
@@ -836,8 +776,7 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
                 LaunchedEffect(Unit) { knownColumns += col.id; appear.animateTo(1f, tween(340, easing = FastOutSlowInEasing)) }
                 Column(Modifier.width(colWidth).fillMaxHeight()
                     .graphicsLayer { alpha = appear.value; translationX = (1 - appear.value) * 40.dp.toPx() }
-                    .clip(RoundedCornerShape(16.dp)).background(Reed.card)
-                    .border(2.dp, Reed.frame, RoundedCornerShape(16.dp)).trackBounds(geo.columns, ci).padding(8.dp)) {
+                    .sketch(Reed.card, 16.dp, seed = ci).trackBounds(geo.columns, ci).padding(8.dp)) {
                     if (multi || col.title.isNotEmpty()) ColumnHeader(store, folder, ci, col, drag, onDialog)
                     LazyColumn(Modifier.weight(1f), state = list) {
                         col.groups.forEachIndexed { gi, g ->
@@ -884,7 +823,7 @@ private fun ColumnHeader(store: LibraryStore, folder: LibraryStore.Folder, ci: I
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(44.dp).dragSource(drag) { DragItem.Column(ci, col.title.ifEmpty { "Column ${ci + 1}" }) }
         .clickable { onDialog(LibDialog.RenameColumn(ci, col.title)) }.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(col.title.ifEmpty { "Column ${ci + 1}" }, style = Reed.heading.copy(color = if (col.title.isEmpty()) Reed.secondary(0.7f) else Reed.secondary), modifier = Modifier.weight(1f))
+        Text(col.title.ifEmpty { "Column ${ci + 1}" }, style = Reed.heading.copy(color = if (col.title.isEmpty()) Reed.ink(0.7f) else Reed.ink), modifier = Modifier.weight(1f))
         Box {
             IconBtn("more", "Column options", { menu = true }, size = 36.dp, tint = Reed.dim)
             ReedMenu(menu, { menu = false }) {
@@ -895,7 +834,7 @@ private fun ColumnHeader(store: LibraryStore, folder: LibraryStore.Folder, ci: I
             }
         }
     }
-    HorizontalDivider(color = Reed.secondary(0.6f), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+    HorizontalDivider(color = Reed.ink(0.6f), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
 }
 
 @Composable
@@ -905,7 +844,7 @@ private fun GroupHeader(data: AppData, store: LibraryStore, folder: LibraryStore
     // the name takes the room; the count and ⋮ sit at the right edge, in line with the files' ⋮
     Row(Modifier.fillMaxWidth().height(42.dp).dragSource(drag) { DragItem.Group(ci, gi, g.title) }
         .clickable { onDialog(LibDialog.RenameGroup(ci, gi, g.title)) }.padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(g.title, style = Reed.body.copy(fontWeight = FontWeight.Bold, color = mix(Reed.secondary, Color.White, 0.12f)), maxLines = 1,
+        Text(g.title, style = Reed.body.copy(fontWeight = FontWeight.Bold, color = Reed.text), maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Text(if (done > 0) "$done/${g.items.size}" else "${g.items.size}", style = Reed.small, modifier = Modifier.padding(start = 8.dp))
         Box {
@@ -1006,9 +945,9 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
     for (f in store.folders) for (p in store.files(f)) where.getOrPut(p) { mutableListOf() } += f.name
     var renaming by remember { mutableStateOf<String?>(null) }
     var clearing by remember { mutableStateOf(false) }
-    Column(modifier.clip(RoundedCornerShape(18.dp)).background(Reed.card).border(2.dp, Reed.frame, RoundedCornerShape(18.dp)).padding(12.dp)) {
+    Column(modifier.sketch(Reed.card, 18.dp, seed = 7).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Recently opened", style = Reed.heading.copy(color = Reed.secondary), modifier = Modifier.weight(1f))
+            Text("Recently opened", style = Reed.heading.copy(color = Reed.ink), modifier = Modifier.weight(1f))
             if (list.isNotEmpty()) Text("Clear", style = Reed.small, modifier = Modifier.clip(RoundedCornerShape(8.dp))
                 .clickable { clearing = true }.padding(horizontal = 10.dp, vertical = 6.dp))
         }
@@ -1045,7 +984,7 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
             }
         }
         Gap(8.dp)
-        Row(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x12FFFFFF)).clickable(onClick = onOpenFile),
+        Row(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(Reed.wash).clickable(onClick = onOpenFile),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Icon(ReedIcons.get("file"), null, Modifier.size(18.dp), tint = Reed.text)
             Spacer(Modifier.width(8.dp)); Text("Open a file…", style = Reed.body)
@@ -1096,11 +1035,11 @@ private fun GroupProgress(done: Int, total: Int) {
     val fill by animateFloatAsState(if (total == 0) 0f else done / total.toFloat(), tween(700, easing = FastOutSlowInEasing), label = "fill")
     if (shown <= 0.01f) return
     val shape = RoundedCornerShape(4.dp)
-    val end = if (fill >= 0.999f) mix(Reed.secondary, Color.White, 0.3f) else mix(Reed.secondary, Color.White, 0.1f)
+    val end = Reed.ink(if (fill >= 0.999f) 0.9f else 0.7f)                 // darker ink once all done
     Box(Modifier.fillMaxWidth().height(18.dp * shown).padding(start = 10.dp, end = 12.dp, bottom = 10.dp)
-        .graphicsLayer { alpha = shown }.clip(shape).background(Reed.secondary(0.2f))) {
+        .graphicsLayer { alpha = shown }.clip(shape).background(Reed.ink(0.14f))) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(fill.coerceIn(0f, 1f)).clip(shape)
-            .background(Brush.horizontalGradient(listOf(mix(Reed.secondary, Color.Black, 0.12f), end))))
+            .background(Brush.horizontalGradient(listOf(Reed.ink(0.55f), end))))
     }
 }
 

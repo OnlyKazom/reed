@@ -254,8 +254,6 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     var night = false
         set(v) { field = v; invalidate() }
-    var blackBackground = false
-        set(v) { field = v; invalidate() }
 
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val nightFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
@@ -723,7 +721,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     fun hasVisiblePages() = visiblePages().all { fresh(it) }
 
     override fun onDraw(c: Canvas) {
-        c.drawColor(if (blackBackground) Color.BLACK else BACKDROP)
+        c.drawColor(BACKDROP)
         if (rects.isEmpty()) return
         paperPaint.color = if (night) Color.rgb(36, 38, 46) else Color.rgb(250, 250, 248)
         bitmapPaint.colorFilter = if (night) nightFilter else null
@@ -745,7 +743,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             c.restore()
         }
         if ((tool == Tool.ERASER || inkGesture && inkTool == Tool.ERASER) && hoverX >= 0) {
-            cursorPaint.color = if (night || blackBackground) Color.WHITE else Color.DKGRAY
+            cursorPaint.color = if (night) Color.WHITE else Color.DKGRAY
             c.drawCircle(hoverX, hoverY, ERASER_RADIUS_DP * density, cursorPaint)
         }
         drawPicked(c)
@@ -754,13 +752,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         scheduleWants()
     }
 
-    /** Selected text: a soft tint of the frame colour (kept light on paper, dark on night pages). */
-    private fun selectionColor(night: Boolean): Int {
-        val hsl = FloatArray(3)
-        androidx.core.graphics.ColorUtils.colorToHSL(app.reed.ui.Reed.secondary.toArgb(), hsl)
-        return if (night) androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf(hsl[0], hsl[1] * 0.75f, min(hsl[2], 0.22f)))
-               else androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf(hsl[0], hsl[1] * 0.9f, hsl[2].coerceIn(0.81f, 0.88f)))
-    }
+    /** Selected text: a warm pencil grey (light on paper, dark on night pages), as in desktop reed. */
+    private fun selectionColor(night: Boolean): Int = if (night) Color.rgb(78, 74, 68) else Color.rgb(212, 205, 192)
 
     private fun inkColor(color: Int): Int = if (!night) color else Color.argb(Color.alpha(color),
         (222 - 0.753f * Color.red(color)).toInt(), (224 - 0.753f * Color.green(color)).toInt(), (230 - 0.745f * Color.blue(color)).toInt())
@@ -1276,7 +1269,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     private fun drawGrips(c: Canvas) {
         if (selAnchor == null) return
         val knobR = GRIP_KNOB_DP * density
-        val color = androidx.core.graphics.ColorUtils.blendARGB(app.reed.ui.Reed.secondary.toArgb(), Color.BLACK, 0.12f)
+        val color = androidx.core.graphics.ColorUtils.blendARGB(app.reed.ui.Reed.ink.toArgb(), Color.BLACK, 0.12f)
         for (end in 0..1) {
             val g = grip(end) ?: continue
             gripPaint.style = Paint.Style.STROKE; gripPaint.strokeWidth = 2 * density; gripPaint.color = color
@@ -1539,7 +1532,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     }
 
     private fun drawPicked(c: Canvas) {
-        val color = app.reed.ui.Reed.secondary.toArgb()
+        val color = if (night) Color.rgb(232, 229, 222) else app.reed.ui.Reed.ink.toArgb()     // ink that shows on night pages too
         lasso?.let { l ->
             if (l.size < 4) return@let
             val path = Path().apply { moveTo(l[0], l[1]); for (k in 2 until l.size step 2) lineTo(l[k], l[k + 1]) }
@@ -1616,7 +1609,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         const val GRIP_TOUCH_DP = 24f         // how close a finger has to land to take hold of it
         const val PICK_DP = 10f               // how close to pen ink a long press picks it up
         const val TURN_SNAP_DEG = 4f          // picked ink turned this close to upright (or on its side) settles there
-        val BACKDROP = Color.rgb(20, 22, 30)
+        val BACKDROP = Color.BLACK               // the pages always sit on black
 
         fun round3(v: Float) = (v * 1000).roundToInt() / 1000f
         fun withAlpha(color: Int, alpha: Int) = Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))

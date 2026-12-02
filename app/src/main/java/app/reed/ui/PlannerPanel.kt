@@ -81,11 +81,11 @@ fun PlannerPanel(data: AppData, folderId: String?, modifier: Modifier = Modifier
     val deadlines = folderId == null
     val nDone = if (deadlines) planner.deadlines(true).size else planner.todos(folderId!!, true).size
 
-    Column(modifier.clip(RoundedCornerShape(18.dp)).background(Reed.card).border(2.dp, Reed.frame, RoundedCornerShape(18.dp)).padding(12.dp)) {
+    Column(modifier.sketch(Reed.card, 18.dp, seed = 3).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(if (showingDone) (if (deadlines) "Completed deadlines" else "Completed to-dos") else (if (deadlines) "Deadlines" else "To-do"),
-                    style = Reed.heading.copy(color = Reed.secondary))
+                    style = Reed.heading.copy(color = Reed.ink))
                 Text(if (deadlines) (if (showingDone) "" else "Closest first") else folder?.name.orEmpty(), style = Reed.small)
             }
             if (!showingDone && deadlines) IconBtn("plus", "Add a deadline", { adding = !adding }, size = 38.dp)
@@ -133,7 +133,7 @@ private fun Ring(done: Boolean, onToggled: (Boolean) -> Unit) {
         }
     }, contentAlignment = Alignment.Center) {
         if (tick.value < 1f || !done) androidx.compose.foundation.Canvas(Modifier.size(16.dp)) {
-            drawCircle(Reed.secondary(if (tick.value > 0f) 0.3f else 0.6f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
+            drawCircle(Reed.ink(if (tick.value > 0f) 0.3f else 0.6f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
         }
         if (tick.value > 0f) CheckMark(tick.value, appearing)
     }
@@ -155,11 +155,11 @@ private fun DeadlineRow(planner: Planner, d: Planner.Deadline, onEdit: () -> Uni
             }
             val (fg, bg) = when (urgency) {
                 "late" -> Reed.danger to Reed.danger.copy(alpha = 0.22f)
-                "soon" -> Reed.secondary to Reed.secondary(0.3f)
-                "week" -> Reed.secondary to Reed.secondary(0.14f)
+                "soon" -> Reed.ink to Reed.ink(0.3f)
+                "week" -> Reed.ink to Reed.ink(0.14f)
                 else -> Reed.dim to Color.Transparent
             }
-            Text(label, style = Reed.small.copy(color = if (urgency == "later") Reed.dim else mix(fg, Color.White, 0.15f),
+            Text(label, style = Reed.small.copy(color = if (urgency == "later") Reed.dim else fg,
                 fontWeight = if (urgency == "late" || urgency == "soon") FontWeight.Bold else FontWeight.Normal),
                 modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(12.dp)).background(bg).padding(horizontal = 10.dp, vertical = 4.dp))
         }
@@ -190,7 +190,7 @@ private fun TodoList(planner: Planner, fid: String, showingDone: Boolean, onRena
                     scaleX = if (lifted) 1.02f else 1f; scaleY = scaleX
                 }) {
                     Row(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(10.dp))
-                        .background(if (lifted) Reed.secondary(0.22f) else Color.Transparent)
+                        .background(if (lifted) Reed.ink(0.22f) else Color.Transparent)
                         .combinedClickable(onClick = { if (!showingDone) onRename(t) }, onLongClick = { menu = true }),
                         verticalAlignment = Alignment.CenterVertically) {
                         Ring(t.done) { planner.setDone(t.id, it, fid) }
@@ -226,10 +226,10 @@ private fun TodoList(planner: Planner, fid: String, showingDone: Boolean, onRena
 
 @Composable
 private fun InlineField(value: String, onChange: (String) -> Unit, placeholder: String, onDone: () -> Unit, modifier: Modifier = Modifier) {
-    BasicTextField(value, onChange, singleLine = true, textStyle = Reed.body, cursorBrush = SolidColor(Reed.secondary),
+    BasicTextField(value, onChange, singleLine = true, textStyle = Reed.body, cursorBrush = SolidColor(Reed.ink),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { onDone() }),
         decorationBox = { inner -> Box(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) { if (value.isEmpty()) Text(placeholder, style = Reed.body.copy(color = Reed.dim)); inner() } },
-        modifier = modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x14FFFFFF)).border(1.dp, Reed.secondary(0.4f), RoundedCornerShape(10.dp)))
+        modifier = modifier.clip(RoundedCornerShape(10.dp)).background(Reed.wash).border(1.dp, Reed.ink(0.4f), RoundedCornerShape(10.dp)))
 }
 
 @Composable
@@ -246,7 +246,7 @@ private fun DeadlineAdder(onAdd: (String, LocalDate) -> Unit, onCancel: () -> Un
     Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         InlineField(text, { text = it }, "What's due?", { if (text.isNotBlank()) onAdd(text.trim(), date) }, Modifier.weight(1f))
         Text(date.format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())), style = Reed.body,
-            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Reed.secondary(0.2f)).clickable { picking = true }.padding(horizontal = 12.dp, vertical = 10.dp))
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Reed.ink(0.2f)).clickable { picking = true }.padding(horizontal = 12.dp, vertical = 10.dp))
         IconBtn("check", "Add", { if (text.isNotBlank()) onAdd(text.trim(), date) else onCancel() }, size = 40.dp)
     }
     if (picking) DatePick(date) { d -> picking = false; d?.let { date = it } }
@@ -263,10 +263,10 @@ private fun DatePick(initial: LocalDate, onDone: (LocalDate?) -> Unit) {
         title = { },
         text = {
             DatePicker(state, title = null, headline = null, showModeToggle = false,
-                colors = DatePickerDefaults.colors(containerColor = Color.Transparent, selectedDayContainerColor = Reed.secondary,
-                    selectedDayContentColor = onSecondary(), todayDateBorderColor = Reed.secondary, todayContentColor = Reed.secondary,
+                colors = DatePickerDefaults.colors(containerColor = Color.Transparent, selectedDayContainerColor = Reed.ink,
+                    selectedDayContentColor = Reed.sheet, todayDateBorderColor = Reed.ink, todayContentColor = Reed.ink,
                     dayContentColor = Reed.text, weekdayContentColor = Reed.dim, navigationContentColor = Reed.text,
-                    subheadContentColor = Reed.dim, yearContentColor = Reed.text, selectedYearContainerColor = Reed.secondary))
+                    subheadContentColor = Reed.dim, yearContentColor = Reed.text, selectedYearContainerColor = Reed.ink))
         })
 }
 
@@ -285,7 +285,7 @@ private fun DeadlineDialog(title: String, date: LocalDate, onDone: (Pair<String,
                 InlineField(text, { text = it }, "What's due?", {}, Modifier.fillMaxWidth())
                 Text("When", style = Reed.small)
                 Text(d.format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.getDefault())), style = Reed.body,
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Reed.secondary(0.2f)).clickable { picking = true }.padding(horizontal = 12.dp, vertical = 10.dp))
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Reed.ink(0.2f)).clickable { picking = true }.padding(horizontal = 12.dp, vertical = 10.dp))
             }
         })
     if (picking) DatePick(d) { r -> picking = false; r?.let { d = it } }

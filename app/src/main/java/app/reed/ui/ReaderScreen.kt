@@ -138,7 +138,6 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     var canUndo by remember { mutableStateOf(false) }
     var canRedo by remember { mutableStateOf(false) }
     var night by remember { mutableStateOf(data.bool("night", false)) }
-    var black by remember { mutableStateOf(data.bool("black_bg", false)) }
     var tool by remember { mutableStateOf(runCatching { Tool.valueOf(data.prefs.getString("tool", "PEN")!!) }.getOrDefault(Tool.PEN)) }
     var penColor by remember { mutableIntStateOf(data.int("pen_color", Reed.penColors[0])) }
     var penWidth by remember { mutableFloatStateOf(data.float("pen_width", Reed.penWidths[1])) }
@@ -196,7 +195,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             override fun onInkChanged(canUndo_: Boolean, canRedo_: Boolean) { canUndo = canUndo_; canRedo = canRedo_ }
         }
     }
-    LaunchedEffect(night, black) { view.night = night; view.blackBackground = black }
+    LaunchedEffect(night) { view.night = night }
     LaunchedEffect(ui) { view.pinScrollbar = ui }          // the scrollbar stays up while the controls are open
     LaunchedEffect(tool, penColor, penWidth, markerColor, markerWidth) {
         view.tool = tool; view.penColor = penColor; view.penWidth = penWidth; view.markerColor = markerColor; view.markerWidth = markerWidth
@@ -284,11 +283,11 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp)) {
             Toolbar(
                 title = info?.title?.ifEmpty { null } ?: Formats.displayName(path), page = page, pages = info?.sizes?.size ?: 0,
-                night = night, black = black, hasToc = !info?.toc.isNullOrEmpty(), tocOpen = tocOpen,
+                night = night, hasToc = !info?.toc.isNullOrEmpty(), tocOpen = tocOpen,
                 onBack = onBack, onPage = { view.goToPage(it) },
                 onZoomOut = { view.zoomBy(1 / 1.2f) }, onZoomIn = { view.zoomBy(1.2f) },
                 onToc = { tocOpen = !tocOpen }, onSearch = { searchOpen = true }, onShare = { share(context, path) },
-                onNight = { night = !night; data.setBool("night", night) }, onBlack = { black = !black; data.setBool("black_bg", black) },
+                onNight = { night = !night; data.setBool("night", night) },
                 popups = popups,
             )
         }
@@ -337,7 +336,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
 
         // picked-up pen ink: drag it to move it (two fingers pinch and twist it), or delete it from here
         FloatingBar(inkPicked, { inkBox }, top = if (ui) 80.dp else 8.dp) {
-            Row(Modifier.height(56.dp).panel(RoundedCornerShape(28.dp)).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.height(56.dp).panel(28.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn("trash", "Delete", { view.deletePicked() })
             }
         }
@@ -369,9 +368,9 @@ private fun share(context: Context, path: String) {
 
 @Composable
 private fun Toolbar(
-    title: String, page: Int, pages: Int, night: Boolean, black: Boolean, hasToc: Boolean, tocOpen: Boolean,
+    title: String, page: Int, pages: Int, night: Boolean, hasToc: Boolean, tocOpen: Boolean,
     onBack: () -> Unit, onPage: (Int) -> Unit, onZoomOut: () -> Unit, onZoomIn: () -> Unit,
-    onToc: () -> Unit, onSearch: () -> Unit, onShare: () -> Unit, onNight: () -> Unit, onBlack: () -> Unit, popups: HashMap<String, Rect>,
+    onToc: () -> Unit, onSearch: () -> Unit, onShare: () -> Unit, onNight: () -> Unit, popups: HashMap<String, Rect>,
 ) {
     var pageText by remember(page) { mutableStateOf("${page + 1}") }
     Row(Modifier.fillMaxWidth().height(56.dp).panel().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -381,7 +380,7 @@ private fun Toolbar(
             textStyle = TextStyle(color = Reed.text, textAlign = TextAlign.Center), cursorBrush = SolidColor(Reed.accent),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { pageText.toIntOrNull()?.let { onPage(it - 1) } }),
-            modifier = Modifier.width(56.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x14FFFFFF)).padding(vertical = 8.dp))
+            modifier = Modifier.width(56.dp).clip(RoundedCornerShape(8.dp)).background(Reed.wash).padding(vertical = 8.dp))
         Text(" / $pages", style = Reed.small, modifier = Modifier.padding(end = 8.dp))
         IconBtn("zoom-out", "Zoom out", onZoomOut)
         IconBtn("zoom-in", "Zoom in", onZoomIn)
@@ -390,7 +389,6 @@ private fun Toolbar(
         IconBtn("search", "Find", onSearch, modifier = Modifier.onGloballyPositioned { popups["search-button"] = it.boundsInRoot() })
         IconBtn("share", "Share", onShare)
         IconBtn("moon", "Night pages", onNight, selected = night)
-        IconBtn("contrast", "Black background", onBlack, selected = black)
     }
 }
 
@@ -403,7 +401,7 @@ private fun InkPalette(
 ) {
     @Composable fun Divider() = Box(Modifier.padding(vertical = 6.dp).width(24.dp).height(1.dp).background(Reed.border))
     // a slim column down the right edge (it scrolls if the screen is too short for it)
-    Column(Modifier.width(54.dp).panel(RoundedCornerShape(27.dp)).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+    Column(Modifier.width(54.dp).panel(27.dp).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         IconBtn("hand", "Hand: the pen scrolls", { onTool(Tool.NONE) }, selected = tool == Tool.NONE, size = 38.dp)
         IconBtn("pen", "Pen", { onTool(Tool.PEN) }, selected = tool == Tool.PEN, size = 38.dp)
@@ -469,7 +467,7 @@ private fun InkTip(color: Color, chosen: Boolean, chisel: Boolean, onClick: () -
         .padding(end = 9.dp), contentAlignment = Alignment.CenterEnd) {
         Box(Modifier.width(length).height(if (chisel) 14.dp else 11.dp).clip(shape)
             .background(Brush.verticalGradient(listOf(color, lerp(color, Color.Black, 0.22f))))
-            .border(1.dp, Color.White.copy(alpha = if (chosen) 0.55f else 0.16f), shape))
+            .border(1.dp, Reed.ink(if (chosen) 0.7f else 0.2f), shape))
     }
 }
 
@@ -496,7 +494,7 @@ internal fun Contents(toc: List<TocEntry>, page: Int, modifier: Modifier, width:
                 items(visible, key = { it }) { i ->
                     val e = toc[i]
                     val marked = i in path
-                    val color = if (marked) Reed.secondary else Reed.text
+                    val color = if (marked) Reed.ink else Reed.text
                     val weight = if (marked) FontWeight.Bold else FontWeight.Normal
                     // tap (anywhere on the row, the arrow too): go there · long-press: open / fold its sub-chapters
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -505,11 +503,11 @@ internal fun Contents(toc: List<TocEntry>, page: Int, modifier: Modifier, width:
                         verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                             if (hasKids[i]) Icon(ReedIcons.get(if (i in open) "down" else "right"), if (i in open) "Fold" else "Unfold",
-                                Modifier.size(20.dp), tint = if (marked) Reed.secondary else Reed.dim)
+                                Modifier.size(20.dp), tint = if (marked) Reed.ink else Reed.dim)
                         }
                         Text(e.title.ifBlank { "—" }, style = Reed.body.copy(color = color, fontWeight = weight), maxLines = 2,
                             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
-                        if (e.page >= 0) Text("${e.page + 1}", style = Reed.small.copy(color = if (marked) Reed.secondary else Reed.dim, fontWeight = weight),
+                        if (e.page >= 0) Text("${e.page + 1}", style = Reed.small.copy(color = if (marked) Reed.ink else Reed.dim, fontWeight = weight),
                             modifier = Modifier.padding(start = 8.dp))
                     }
                 }
@@ -524,7 +522,7 @@ internal fun Contents(toc: List<TocEntry>, page: Int, modifier: Modifier, width:
                     onDragEnd = { onWidth(with(d) { w.toDp() }, true) },
                 ) { change, dx -> change.consume(); w += dx; onWidth(with(d) { w.toDp() }, false) }
             }, contentAlignment = Alignment.Center) {
-            Box(Modifier.width(4.dp).height(48.dp).clip(RoundedCornerShape(2.dp)).background(Reed.secondary(0.7f)))
+            Box(Modifier.width(4.dp).height(48.dp).clip(RoundedCornerShape(2.dp)).background(Reed.ink(0.7f)))
         }
     }
 }
@@ -565,7 +563,7 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, status: String, 
 @Composable
 private fun SelectionBar(shown: Boolean, anchor: () -> RectF, top: Dp, onCopy: () -> Unit, onHighlight: (Int) -> Unit, onSearch: () -> Unit) {
     FloatingBar(shown, anchor, top) {
-        Row(Modifier.height(56.dp).panel(RoundedCornerShape(28.dp)).padding(horizontal = 10.dp),
+        Row(Modifier.height(56.dp).panel(28.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             IconBtn("copy", "Copy", onCopy)
             Reed.markerColors.take(4).forEach { c ->
