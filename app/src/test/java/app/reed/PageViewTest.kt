@@ -560,6 +560,40 @@ class PageViewTest {
         assertEquals("page=0 whole=true centred=true", whole(0).substringBefore(" rect"))
     }
 
+    /** After ← / → showed a page whole, scrolling on with a finger glides back to filling the width. */
+    @Test fun scrollingAfterAnArrowGlidesBackToTheFullWidth() {
+        val code = android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+        view.onKeyDown(code, android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+        shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        assertEquals("page", view.fit)
+        assertTrue("shown whole: narrower than the view", view.pageOnScreen(1).width() < 2000)
+        drag(1280f, 1200f, 1000f)
+        shadowOf(Looper.getMainLooper()).idleFor(600, TimeUnit.MILLISECONDS)
+        assertEquals("width", view.fit)
+        val r = view.pageOnScreen(1)
+        assertEquals("fills the width again", 2560f - 2 * 28f, r.width(), 1f)
+    }
+
+    /** A few pages wider than the rest don't shrink the whole book; text on them is still found where it's drawn. */
+    @Test fun aFewWiderPagesDontShrinkTheWholeBook() {
+        var info: DocInfo? = null
+        engine.open(TestSupport.sample("wide.pdf").path) { info = it.getOrThrow() }
+        waitFor { info != null }
+        view.open(info!!)
+        settle()
+        val widths = (0 until view.pageCount).map { view.pageOnScreen(it).width() }
+        assertTrue("every page as wide: $widths", widths.all { kotlin.math.abs(it - (2560f - 2 * 28f)) < 1f })
+        view.goToPage(4)
+        settle()
+        waitFor { view.hasText(4) }
+        val words = view.pageText(4)!!
+        val at = view.charPoint(4, words.indexOf("words") + 2)!!
+        assertTrue("on screen: $at", at.y in 0f..1600f)
+        longPress(at.x to at.y)
+        assertEquals("the word, without the brackets and full stop", "words", view.selectedText())
+        settle(); shot("pageview-wide-page.png")
+    }
+
     @Test fun scrollbarStaysWhileControlsAreOpen() {
         view.pinScrollbar = true
         shadowOf(Looper.getMainLooper()).idleFor(3000, TimeUnit.MILLISECONDS)

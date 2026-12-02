@@ -78,6 +78,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     var path: String? = null; private set
     private var sizes: List<FloatArray> = emptyList()
+    private var k = FloatArray(0)                        // per page: how much it's scaled so every page shows as wide as most are
+    private var shown: List<FloatArray> = emptyList()    // page sizes in points after that scaling (what the layout works with)
     private var rects: Array<RectF> = emptyArray()
     private var tops = FloatArray(0)
     private var contentW = 0f
@@ -86,6 +88,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     var zoom = 1f; private set
     var fit: String? = "width"; private set
+    /** View pixels per point of page i. */
+    private fun ps(i: Int) = zoom * k[i]
     private var offX = 0f
     private var offY = 0f
     private var currentPage = -1
@@ -348,6 +352,11 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         close()
         path = info.path
         sizes = info.sizes
+        // a few pages wider (or narrower) than the rest — a fold-out table, a landscape figure — would otherwise set the
+        // zoom for the whole book and leave every other page with empty space at its sides
+        val common = (sizes.groupingBy { Math.round(it[0] * 10) }.eachCount().maxByOrNull { it.value }?.key ?: 10) / 10f
+        k = FloatArray(sizes.size) { common / sizes[it][0] }
+        shown = sizes.mapIndexed { i, s -> floatArrayOf(common, s[1] * k[i]) }
         maxFit = if (info.reflowable) 1.7f * density else Float.MAX_VALUE
         fit = "width"
         relayout()
@@ -358,7 +367,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     fun close() {
         path?.let { engine.close(it) }
         path = null
-        sizes = emptyList(); rects = emptyArray(); tops = FloatArray(0)
+        sizes = emptyList(); k = FloatArray(0); shown = emptyList(); rects = emptyArray(); tops = FloatArray(0)
         cache.values.forEach { it.bitmap.recycle() }; cache.clear(); cacheBytes = 0
         detail.values.forEach { it.bitmap.recycle() }; detail.clear()
         texts.clear(); links.clear()
@@ -382,8 +391,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     private fun fitZoom(mode: String): Float {
         if (sizes.isEmpty() || width == 0) return zoom
-        val maxW = sizes.maxOf { it[0] }
-        val maxH = sizes.maxOf { it[1] }
+        val maxW = shown.maxOf { it[0] }
+        val maxH = shown.maxOf { it[1] }
         val byWidth = (width - 2 * margin) / maxW
         return if (mode == "page") min(byWidth, (height - 2 * gap) / maxH) else byWidth
     }
@@ -395,16 +404,16 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         if (sizes.isEmpty() || width == 0) return
         fit?.let { zoom = min(fitZoom(it), maxFit) }
         zoom = zoom.coerceIn(minZoom(), maxZoom())
-        val maxW = sizes.maxOf { it[0] }
+        val maxW = shown.maxOf { it[0] }
         contentW = max(width.toFloat(), maxW * zoom + 2 * margin)
         // pages shorter than the view get room above/below, so the first and last can sit centred too
-        var y = max(gap, (height - sizes.first()[1] * zoom) / 2)
-        rects = Array(sizes.size) { i ->
-            val pw = sizes[i][0] * zoom; val ph = sizes[i][1] * zoom
+        var y = max(gap, (height - shown.first()[1] * zoom) / 2)
+        rects = Array(shown.size) { i ->
+            val pw = shown[i][0] * zoom; val ph = shown[i][1] * zoom
             RectF((contentW - pw) / 2, y, (contentW + pw) / 2, y + ph).also { y += ph + gap }
         }
         tops = FloatArray(rects.size) { rects[it].top }
-        contentH = y - gap + max(gap, (height - sizes.last()[1] * zoom) / 2)
+        contentH = y - gap + max(gap, (height - shown.last()[1] * zoom) / 2)
         clampOffsets()
         callbacks.onZoom(zoom, fit)
         scheduleWants()
@@ -458,7 +467,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     // ================================================================== zoom & navigation
 
     fun setFit(mode: String) {
-        flipAnim?.cancel()
+        flipAnim?.cancel(); unflipAnim?.cancel()
         scroller.forceFinished(true)
         val (page, frac) = position()
         fit = mode
@@ -496,7 +505,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     fun goToPage(page: Int, yPt: Float? = null, animate: Boolean = false) {
         if (rects.isEmpty()) return
         val i = page.coerceIn(0, rects.size - 1)
-        val target = if (yPt == null) rects[i].top - gap / 2 else rects[i].top + yPt * zoom - 60 * density
+        val target = if (yPt == null) rects[i].top - gap / 2 else rects[i].top + yPt * ps(i) - 60 * density
         scrollTo(target, animate)
     }
 
@@ -515,7 +524,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     private var flipRest: FloatArray? = null             // offX, offY, zoom where the last flip ended
 
     private fun pageFitZoom(i: Int): Float {
-        val z = min(min((width - 2 * margin) / sizes[i][0], (height - 2 * gap) / sizes[i][1]), maxFit)
+        val z = min(min((width - 2 * margin) / shown[i][0], (height - 2 * gap) / shown[i][1]), maxFit)
         return z.coerceIn(minZoom(), maxZoom())
     }
 
@@ -541,7 +550,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     fun showPage(page: Int, animate: Boolean = true) {
         if (rects.isEmpty()) return
         val i = page.coerceIn(0, rects.size - 1)
-        flipAnim?.cancel()
+        flipAnim?.cancel(); unflipAnim?.cancel()
         scroller.forceFinished(true)
         val z0 = zoom
         val s0x = rects[i].left - offX; val s0y = rects[i].top - offY            // where the page is on screen now
@@ -551,7 +560,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         val e1x = (rects[i].centerX() - width / 2f).coerceIn(0f, max(0f, contentW - width))
         val e1y = (rects[i].centerY() - height / 2f).coerceIn(0f, max(0f, contentH - height))
         val s1x = rects[i].left - e1x; val s1y = rects[i].top - e1y
-        val uniform = sizes.all { it[0] == sizes[0][0] && it[1] == sizes[0][1] }
+        val uniform = shown.all { it[0] == shown[0][0] && it[1] == shown[0][1] }
         flipTarget = i
         fun step(t: Float) {
             val z = if (t >= 1f) z1 else z0 * Math.pow((z1 / z0).toDouble(), t.toDouble()).toFloat()
@@ -581,6 +590,31 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         }
     }
 
+    // ---- scrolling on from a page shown whole: back to filling the width
+
+    private var unflipAnim: ValueAnimator? = null
+
+    /** Glide back to filling the width after ← / → showed a page whole, keeping the spot under (fx, fy) in place. */
+    private fun leaveFlip(fx: Float, fy: Float) {
+        if (flippedPage() == null) return
+        flipAnim?.cancel(); flipRest = null
+        val target = min(fitZoom("width"), maxFit).coerceIn(minZoom(), maxZoom())
+        if (abs(target - zoom) < 1e-4f) { fit = "width"; return }
+        unflipAnim = ValueAnimator.ofFloat(zoom, target).apply {
+            duration = FLIP_MS
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { gestureActive = it.animatedFraction < 1f; zoomTo(it.animatedValue as Float, fx, fy) }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                var cancelled = false                   // a pinch, a flip or a new fit took over
+                override fun onAnimationCancel(a: android.animation.Animator) { cancelled = true; gestureActive = false }
+                override fun onAnimationEnd(a: android.animation.Animator) { if (!cancelled) { fit = "width"; gestureActive = false; relayout() } }
+            })
+            start()
+        }
+    }
+
+    private fun gliding() = unflipAnim?.isRunning == true
+
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean = when (keyCode) {
         android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { flip(1); true }
         android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { flip(-1); true }
@@ -606,10 +640,10 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
     private fun baseScale(i: Int): Float {
         val w = sizes[i][0]; val h = sizes[i][1]
-        return round3(min(zoom, sqrt(BASE_PIXELS / (w * h))))
+        return round3(min(ps(i), sqrt(BASE_PIXELS / (w * h))))
     }
 
-    private fun needsDetail(i: Int) = zoom > baseScale(i) + 1e-3f
+    private fun needsDetail(i: Int) = ps(i) > baseScale(i) + 1e-3f
 
     private fun fresh(i: Int) = cache[i]?.scale == baseScale(i)
 
@@ -619,12 +653,13 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         val view = RectF(offX - width * marginFrac, offY - height * marginFrac,
             offX + width * (1 + marginFrac), offY + height * (1 + marginFrac))
         if (!view.intersect(r)) return RectF()
-        return RectF((view.left - r.left) / zoom, (view.top - r.top) / zoom, (view.right - r.left) / zoom, (view.bottom - r.top) / zoom)
+        val z = ps(i)
+        return RectF((view.left - r.left) / z, (view.top - r.top) / z, (view.right - r.left) / z, (view.bottom - r.top) / z)
     }
 
     private fun detailOk(i: Int): Boolean {
         val d = detail[i] ?: return false
-        return d.scale == round3(zoom) && d.clip.contains(visibleClip(i, 0f))
+        return d.scale == round3(ps(i)) && d.clip.contains(visibleClip(i, 0f))
     }
 
     private fun scheduleWants() {
@@ -639,7 +674,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         vis.filter { !fresh(it) }.forEach { items += DocEngine.RenderItem(it, baseScale(it), null) }
         for (i in vis) if (needsDetail(i) && !detailOk(i)) {
             val c = visibleClip(i, 0.5f)
-            if (c.width() > 0 && c.height() > 0) items += DocEngine.RenderItem(i, round3(zoom), c)
+            if (c.width() > 0 && c.height() > 0) items += DocEngine.RenderItem(i, round3(ps(i)), c)
         }
         if (vis.isNotEmpty()) for (i in listOf(vis.last() + 1, vis.last() + 2, vis.first() - 1)) {
             if (i in sizes.indices && !fresh(i)) items += DocEngine.RenderItem(i, baseScale(i), null)
@@ -655,7 +690,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     override fun onRendered(path: String, page: Int, scale: Float, clip: RectF?, bitmap: Bitmap) {
         if (path != this.path || page !in sizes.indices) { bitmap.recycle(); return }
         if (clip != null) {
-            if (scale != round3(zoom)) { bitmap.recycle(); return }
+            if (scale != round3(ps(page))) { bitmap.recycle(); return }
             detail.put(page, Detail(scale, clip, bitmap))?.bitmap?.recycle()
         } else {
             val old = cache[page]
@@ -698,13 +733,14 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             val cached = cache[i]
             if (cached != null) c.drawBitmap(cached.bitmap, null, r, bitmapPaint) else c.drawRect(r, paperPaint)
             detail[i]?.let { d ->
-                val t = RectF(r.left + d.clip.left * zoom, r.top + d.clip.top * zoom, r.left + d.clip.right * zoom, r.top + d.clip.bottom * zoom)
+                val z = ps(i)
+                val t = RectF(r.left + d.clip.left * z, r.top + d.clip.top * z, r.left + d.clip.right * z, r.top + d.clip.bottom * z)
                 c.drawBitmap(d.bitmap, null, t, bitmapPaint)
             }
             c.save()
             c.clipRect(r)
             c.translate(r.left, r.top)
-            c.scale(zoom, zoom)
+            c.scale(ps(i), ps(i))
             drawPageOverlays(c, i)
             c.restore()
         }
@@ -834,6 +870,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             if (selecting) return true
+            leaveFlip(e2.x, e2.y)
             offX += dx; offY += dy
             onScrolled()
             if (dy != 0f) showBar()
@@ -841,7 +878,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         }
 
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-            if (selecting) return true
+            if (selecting || gliding()) return true           // (a fling's path is worked out at one zoom)
             scroller.fling(offX.roundToInt(), offY.roundToInt(), -vx.roundToInt(), -vy.roundToInt(),
                 0, max(0f, contentW - width).roundToInt(), 0, max(0f, contentH - height).roundToInt())
             flinging = true
@@ -885,7 +922,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     })
 
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        override fun onScaleBegin(d: ScaleGestureDetector): Boolean { gestureActive = true; twoFingerTap = false; return !selecting }
+        override fun onScaleBegin(d: ScaleGestureDetector): Boolean { unflipAnim?.cancel(); gestureActive = true; twoFingerTap = false; return !selecting }
         override fun onScale(d: ScaleGestureDetector): Boolean { zoomTo(zoom * d.scaleFactor, d.focusX, d.focusY); return true }
         override fun onScaleEnd(d: ScaleGestureDetector) { gestureActive = false; scheduleWants() }
     }).apply { isQuickScaleEnabled = false }
@@ -1083,8 +1120,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     private fun addSample(sx: Float, sy: Float, pressure: Float) {
         if (inkTool == Tool.ERASER) { eraseTo(sx, sy); return }
         val r = rects.getOrNull(inkPage) ?: return
-        val x = (sx + offX - r.left) / zoom
-        val y = (sy + offY - r.top) / zoom
+        val x = (sx + offX - r.left) / ps(inkPage)
+        val y = (sy + offY - r.top) / ps(inkPage)
         // light smoothing of pressure (sensors are a little noisy); skip points that don't move
         val p = if (lastPressure < 0) pressure else lastPressure + (pressure - lastPressure) * 0.5f
         lastPressure = p
@@ -1108,7 +1145,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             for (i in max(0, near - 1)..min(rects.size - 1, near + 1)) {
                 val r = rects[i]
                 if (cx < r.left - radius || cx > r.right + radius || cy < r.top - radius || cy > r.bottom + radius) continue
-                if (ink.erase(i, (cx - r.left) / zoom, (cy - r.top) / zoom, radius / zoom)) changed = true
+                val z = ps(i)
+                if (ink.erase(i, (cx - r.left) / z, (cy - r.top) / z, radius / z)) changed = true
             }
         }
         eraseX = vx; eraseY = vy
@@ -1123,11 +1161,12 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         val r = rects.getOrNull(inkPage)
         if (predicted != null && r != null && pts.size >= 3) {
             val extra = FloatArrayList()
+            val z = ps(inkPage)
             for (h in 0 until predicted.historySize) {
-                extra.add((predicted.getHistoricalX(0, h) + offX - r.left) / zoom)
-                extra.add((predicted.getHistoricalY(0, h) + offY - r.top) / zoom); extra.add(pts[pts.size - 1])
+                extra.add((predicted.getHistoricalX(0, h) + offX - r.left) / z)
+                extra.add((predicted.getHistoricalY(0, h) + offY - r.top) / z); extra.add(pts[pts.size - 1])
             }
-            extra.add((predicted.x + offX - r.left) / zoom); extra.add((predicted.y + offY - r.top) / zoom); extra.add(pts[pts.size - 1])
+            extra.add((predicted.x + offX - r.left) / z); extra.add((predicted.y + offY - r.top) / z); extra.add(pts[pts.size - 1])
             pts += extra.toArray()
             predicted.recycle()
         }
@@ -1148,7 +1187,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         val i = pageAtY(cy)
         val r = rects[i]
         if (!r.contains(cx, cy)) return null
-        return Triple(i, (cx - r.left) / zoom, (cy - r.top) / zoom)
+        return Triple(i, (cx - r.left) / ps(i), (cy - r.top) / ps(i))
     }
 
     private fun followLink(link: LinkInfo) {
@@ -1166,7 +1205,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         val cy = vy + offY
         val i = pageAtY(cy)
         val t = texts[i] ?: return
-        val idx = t.nearest((vx + offX - rects[i].left) / zoom, (cy - rects[i].top) / zoom) ?: return
+        val idx = t.nearest((vx + offX - rects[i].left) / ps(i), (cy - rects[i].top) / ps(i)) ?: return
         if (selFocus != (i to idx)) { selFocus = i to idx; invalidate() }
     }
 
@@ -1203,8 +1242,9 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         var box: RectF? = null
         for ((p, r) in selBoxes) {
             if (p >= rects.size) continue
-            val s = RectF(rects[p].left + r.left * zoom - offX, rects[p].top + r.top * zoom - offY,
-                rects[p].left + r.right * zoom - offX, rects[p].top + r.bottom * zoom - offY)
+            val z = ps(p)
+            val s = RectF(rects[p].left + r.left * z - offX, rects[p].top + r.top * z - offY,
+                rects[p].left + r.right * z - offX, rects[p].top + r.bottom * z - offY)
             if (box == null) box = s else box.union(s)
         }
         return box
@@ -1223,13 +1263,14 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         if (idx !in 0 until t.size || page >= rects.size) return null
         val box = t.charBox(idx)
         val r = rects[page]
-        val x = r.left + (if (end == 0) box.left else box.right) * zoom - offX
-        val top = r.top + box.top * zoom - offY
-        val bottom = r.top + box.bottom * zoom - offY
+        val z = ps(page)
+        val x = r.left + (if (end == 0) box.left else box.right) * z - offX
+        val top = r.top + box.top * z - offY
+        val bottom = r.top + box.bottom * z - offY
         if (bottom < -40 * density || top > height + 40 * density) return null
         val knobR = GRIP_KNOB_DP * density
         return Grip(x, top, bottom, if (end == 0) top - knobR else bottom + knobR,
-            r.left + box.centerX() * zoom - offX, r.top + box.centerY() * zoom - offY)
+            r.left + box.centerX() * z - offX, r.top + box.centerY() * z - offY)
     }
 
     private fun drawGrips(c: Canvas) {
@@ -1280,7 +1321,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     internal fun charPoint(page: Int, idx: Int): android.graphics.PointF? {
         val t = texts[page] ?: return null
         val b = t.charBox(idx); val r = rects[page]
-        return android.graphics.PointF(r.left + b.centerX() * zoom - offX, r.top + b.centerY() * zoom - offY)
+        return android.graphics.PointF(r.left + b.centerX() * ps(page) - offX, r.top + b.centerY() * ps(page) - offY)
     }
     internal fun gripKnob(end: Int): android.graphics.PointF? = grip(end)?.let { android.graphics.PointF(it.x, it.knobY) }
     internal fun pageText(page: Int): String? = texts[page]?.let { it.text(0, it.size - 1) }
@@ -1309,7 +1350,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     private fun pickAt(vx: Float, vy: Float): Boolean {
         val (i, x, y) = locate(vx, vy) ?: return false
         val page = ink.pages[i] ?: return false
-        val r = PICK_DP * density / zoom
+        val r = PICK_DP * density / ps(i)
         val strokes = page.strokes.filter { it.tool == Tool.PEN && InkGeometry.hits(it, x, y, r) }    // (not highlighter: that's over text you may want to select)
         val texts = page.texts.filter { it.contains(x, y, r) }
         if (strokes.isEmpty() && texts.isEmpty()) return false
@@ -1333,10 +1374,11 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         var len = 0f
         for (k in 2 until pts.size step 2) len += hypot(pts[k] - pts[k - 2], pts[k + 1] - pts[k - 1])
         if (len < 24 * density) return                     // it hardly moved: nothing was drawn round
-        val outline = FloatArray(pts.size) { k -> if (k % 2 == 0) (pts[k] + offX - r.left) / zoom else (pts[k] + offY - r.top) / zoom }
+        val z = ps(lassoPage)
+        val outline = FloatArray(pts.size) { k -> if (k % 2 == 0) (pts[k] + offX - r.left) / z else (pts[k] + offY - r.top) / z }
         val page = ink.pages[lassoPage] ?: return
         // anything it touches: any part inside the loop, or the loop's own line running over it
-        val touch = 4 * density / zoom
+        val touch = 4 * density / z
         fun onLine(hit: (Float, Float) -> Boolean) = (outline.indices step 2).any { hit(outline[it], outline[it + 1]) }
         val strokes = page.strokes.filter { s ->
             (s.points.indices step 3).any { InkGeometry.inside(outline, s.points[it], s.points[it + 1]) } ||
@@ -1373,8 +1415,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         return if (all.isEmpty()) null else RectF(all[0]).apply { all.forEach { union(it) } }
     }
 
-    private fun toScreen(page: Int, x: Float, y: Float) = PointF(rects[page].left + x * zoom - offX, rects[page].top + y * zoom - offY)
-    private fun toPage(page: Int, vx: Float, vy: Float) = PointF((vx + offX - rects[page].left) / zoom, (vy + offY - rects[page].top) / zoom)
+    private fun toScreen(page: Int, x: Float, y: Float) = PointF(rects[page].left + x * ps(page) - offX, rects[page].top + y * ps(page) - offY)
+    private fun toPage(page: Int, vx: Float, vy: Float) = PointF((vx + offX - rects[page].left) / ps(page), (vy + offY - rects[page].top) / ps(page))
 
     /** One upright box round the picked ink, where it is on screen now (following a drag). */
     private fun pickedBox(): RectF? {
@@ -1391,7 +1433,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         val p = picked ?: return null
         if (p.page >= rects.size) return null
         val b = pickedContent() ?: return null
-        val pad = 6 * density / zoom
+        val pad = 6 * density / ps(p.page)
         b.inset(-pad, -pad)
         val pts = floatArrayOf(b.left, b.top, b.right, b.top, b.right, b.bottom, b.left, b.bottom)
         drag.mapPoints(pts)
@@ -1554,9 +1596,9 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         val (page, k) = curHit ?: return
         val h = hits[page]?.getOrNull(k) ?: return
         val r = rects[page]
-        val top = r.top + h.top * zoom
+        val top = r.top + h.top * ps(page)
         if (top < offY + 80 * density || top > offY + height - 120 * density) scrollTo(top - height / 3f, true)
-        val left = r.left + h.left * zoom
+        val left = r.left + h.left * ps(page)
         if (left < offX || left > offX + width - 40 * density) { offX = left - width / 3f; onScrolled() }
         invalidate()
     }

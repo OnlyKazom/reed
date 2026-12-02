@@ -167,11 +167,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
                 info = doc
                 view.open(doc)
                 val pos = data.position(path)
-                when {
-                    pos == null -> view.setFit(Formats.defaultFit(path))
-                    pos.fit != null -> view.setFit(pos.fit)
-                    else -> view.zoomTo(pos.zoom)
-                }
+                view.setFit(Formats.defaultFit(path))       // books always open filling the width (whatever zoom you left)
                 pos?.let { view.setPosition(it.page, it.frac) }
                 data.addRecent(path)
                 view.requestFocus()                 // so a keyboard's ← / → reach the pages
