@@ -291,10 +291,7 @@ private fun Header(
     }
     var syncDialog by remember { mutableStateOf(false) }
     if (syncDialog) SyncDialog(data) { syncDialog = false }
-    // over a background picture (a dark one too) the header sits on a paper bar, so it stays readable
-    val onPicture = data.background != null
-    Row(Modifier.fillMaxWidth().height(56.dp).then(if (onPicture) Modifier.sketch(Reed.panel, 16.dp, seed = 5).padding(end = 6.dp) else Modifier),
-        verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
         if (folder != null) {
             IconBtn("back", "All folders", onBack)
             if (folder.emoji.isNotEmpty()) Text(folder.emoji, fontSize = 26.sp, modifier = Modifier.padding(start = 4.dp, end = 6.dp))
@@ -586,7 +583,6 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
             val open by animateFloatAsState(if (pressed || target) 1f else 0f,
                 spring(dampingRatio = 0.42f, stiffness = 380f), label = "open")
             Box(Modifier.height(206.dp).clip(RoundedCornerShape(18.dp))
-                .then(if (data.background != null) Modifier.sketch(Reed.card, 18.dp, seed = f.id.hashCode()) else Modifier)   // on paper over a picture
                 .then(if (target) Modifier.background(dots) else Modifier)              // dropping onto it: screentone
                 .trackBounds(cardRects, f.id)
                 .dragSource(drag) { DragItem.Folder(f.id, f.name) }
@@ -610,9 +606,7 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
             }
         }
         item {
-            Box(Modifier.height(206.dp).clip(RoundedCornerShape(18.dp))
-                .then(if (data.background != null) Modifier.sketch(Reed.card, 18.dp, seed = 11) else Modifier)
-                .clickable { onDialog(LibDialog.NewFolder) }, contentAlignment = Alignment.Center) {
+            Box(Modifier.height(206.dp).clip(RoundedCornerShape(18.dp)).clickable { onDialog(LibDialog.NewFolder) }, contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(120.dp, 110.dp).border(1.5.dp, Reed.border, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
                         Text("+", fontSize = 34.sp, color = Reed.dim)
@@ -920,8 +914,7 @@ private fun SearchResults(data: AppData, query: String, onOpen: (String) -> Unit
         }
     }
     data.recents().filter { it !in seen && match(Formats.displayName(it)) }.forEach { files += it to "Recently opened" }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp)
-        .then(if (data.background != null) Modifier.sketch(Reed.card, 18.dp, seed = 13).padding(6.dp) else Modifier)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
         if (folders.isEmpty() && files.isEmpty()) item { Text("Nothing in your library matches “$query”.", style = Reed.small, modifier = Modifier.padding(30.dp)) }
         if (folders.isNotEmpty()) item { Text("Folders", style = Reed.small, modifier = Modifier.padding(10.dp)) }
         items(folders, key = { "f" + it.id }) { f ->
