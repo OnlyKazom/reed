@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -41,6 +42,7 @@ import app.reed.data.AppData
 import app.reed.ui.DragController
 import app.reed.ui.LibraryScreen
 import app.reed.ui.ReaderScreen
+import app.reed.ui.Glass
 import app.reed.ui.Reed
 import app.reed.ui.ReedTheme
 import app.reed.ui.dragFingers
@@ -103,6 +105,7 @@ private fun App(data: AppData, openRequest: androidx.compose.runtime.MutableStat
     // plain paper, or the picture you chose (Settings), filling the window, washed over with paper so text stays easy to read
     val bitmap = data.background
     val picture = remember(bitmap) { bitmap?.asImageBitmap() }
+    LaunchedEffect(bitmap, data.windowSize) { Glass.update(bitmap, data.windowSize.first, data.windowSize.second) }   // for glassy panels
     Box(Modifier.fillMaxSize().dragFingers(drag).onSizeChanged { data.windowSize = it.width to it.height }.drawBehind {
         if (picture == null) { drawRect(Reed.paper); return@drawBehind }
         val scale = maxOf(size.width / picture.width, size.height / picture.height)

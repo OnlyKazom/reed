@@ -81,7 +81,7 @@ fun PlannerPanel(data: AppData, folderId: String?, modifier: Modifier = Modifier
     val deadlines = folderId == null
     val nDone = if (deadlines) planner.deadlines(true).size else planner.todos(folderId!!, true).size
 
-    Column(modifier.sketch(Reed.card, 18.dp, seed = 3).padding(12.dp)) {
+    Column(modifier.sketch(Reed.card, 18.dp, seed = 3, glass = true).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(if (showingDone) (if (deadlines) "Completed deadlines" else "Completed to-dos") else (if (deadlines) "Deadlines" else "To-do"),

@@ -18,6 +18,15 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import app.reed.data.AppData
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -77,7 +86,20 @@ private fun sketchPath(origin: Offset, size: Size, radius: Float, seed: Int, amo
  * A sheet of paper ([fill], usually [Reed.panel] or [Reed.card]) with an ink outline drawn by hand. Replaces
  * `.clip(shape).background(fill).border(…)` for panels, columns and menus; content is clipped to the rounded shape.
  */
-fun Modifier.sketch(fill: Color, radius: Dp = 16.dp, seed: Int = 0): Modifier = this.clip(RoundedCornerShape(radius)).drawWithCache {
+fun Modifier.sketch(fill: Color, radius: Dp = 16.dp, seed: Int = 0, glass: Boolean = false): Modifier =
+    if (glass) this.composed {
+        // frosted glass: the background picture behind the panel, blurred, under its see-through paper
+        var at by remember { mutableStateOf(Offset.Zero) }
+        this.onGloballyPositioned { at = it.positionInRoot() }.sketchDraw(fill, radius, seed) { outline ->
+            val frost = Glass.image
+            if (frost != null) clipPath(outline) {
+                drawImage(frost, dstOffset = IntOffset(-at.x.roundToInt(), -at.y.roundToInt()), dstSize = Glass.window,
+                    filterQuality = FilterQuality.High)
+            }
+        }
+    } else this.sketchDraw(fill, radius, seed, null)
+
+private fun Modifier.sketchDraw(fill: Color, radius: Dp, seed: Int, behind: (DrawScope.(Path) -> Unit)?): Modifier = this.clip(RoundedCornerShape(radius)).drawWithCache {
     val inset = 2.dp.toPx()
     val r = radius.toPx()
     val s = Size(size.width - 2 * inset, size.height - 2 * inset)
@@ -88,6 +110,7 @@ fun Modifier.sketch(fill: Color, radius: Dp = 16.dp, seed: Int = 0): Modifier = 
     val faint = Stroke(0.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     onDrawWithContent {
         if (outline == null || pencil == null) { drawContent(); return@onDrawWithContent }
+        behind?.invoke(this, outline)
         drawPath(outline, fill)
         drawContent()
         drawPath(pencil, Reed.ink(0.28f), style = faint)
@@ -130,4 +153,22 @@ fun rememberOnDark(data: AppData): Pair<Modifier, Boolean> {
 fun OnPicture(data: AppData, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val (measure, dark) = rememberOnDark(data)
     Box(modifier.then(measure)) { CompositionLocalProvider(LocalOnDark provides dark) { content() } }
+}
+
+/** The background picture, frosted (shrunk to 1/28 of the window, stretched back up in two smooth steps), for glassy panels. */
+object Glass {
+    var image by mutableStateOf<ImageBitmap?>(null)
+    var window = IntSize.Zero
+
+    fun update(picture: Bitmap?, w: Int, h: Int) {
+        window = IntSize(w, h)
+        image = if (picture == null || w <= 0 || h <= 0) null else {
+            val scale = maxOf(w.toFloat() / picture.width, h.toFloat() / picture.height)
+            val sw = (w / scale).toInt().coerceIn(1, picture.width); val sh = (h / scale).toInt().coerceIn(1, picture.height)
+            val part = Bitmap.createBitmap(picture, (picture.width - sw) / 2, (picture.height - sh) / 2, sw, sh)
+            val tw = maxOf(6, w / 28); val th = maxOf(6, h / 28)
+            val tiny = Bitmap.createScaledBitmap(part, tw, th, true)
+            Bitmap.createScaledBitmap(tiny, tw * 5, th * 5, true).asImageBitmap()
+        }
+    }
 }

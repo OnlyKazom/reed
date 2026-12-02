@@ -781,7 +781,7 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
                 LaunchedEffect(Unit) { knownColumns += col.id; appear.animateTo(1f, tween(340, easing = FastOutSlowInEasing)) }
                 Column(Modifier.width(colWidth).fillMaxHeight()
                     .graphicsLayer { alpha = appear.value; translationX = (1 - appear.value) * 40.dp.toPx() }
-                    .sketch(Reed.card, 16.dp, seed = ci).trackBounds(geo.columns, ci).padding(8.dp)) {
+                    .sketch(Reed.card, 16.dp, seed = ci, glass = true).trackBounds(geo.columns, ci).padding(8.dp)) {
                     if (multi || col.title.isNotEmpty()) ColumnHeader(store, folder, ci, col, drag, onDialog)
                     LazyColumn(Modifier.weight(1f), state = list) {
                         col.groups.forEachIndexed { gi, g ->
@@ -958,7 +958,7 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
     for (f in store.folders) for (p in store.files(f)) where.getOrPut(p) { mutableListOf() } += f.name
     var renaming by remember { mutableStateOf<String?>(null) }
     var clearing by remember { mutableStateOf(false) }
-    Column(modifier.sketch(Reed.card, 18.dp, seed = 7).padding(12.dp)) {
+    Column(modifier.sketch(Reed.card, 18.dp, seed = 7, glass = true).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Recently opened", style = Reed.heading.copy(color = Reed.ink), modifier = Modifier.weight(1f))
             if (list.isNotEmpty()) Text("Clear", style = Reed.small, modifier = Modifier.clip(RoundedCornerShape(8.dp))
