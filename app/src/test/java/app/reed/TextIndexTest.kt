@@ -37,6 +37,24 @@ class TextIndexTest {
         assertEquals(2, t.rects(0, t.size - 1).size)
     }
 
+    /** Selecting a word: the punctuation at its ends stays out, the punctuation inside it stays in. */
+    @Test fun aWordWithoutThePunctuationNextToIt() {
+        fun word(line: String, at: String): String {
+            val t = TextIndex(page(Triple(line, 0f, 100f)))
+            val (lo, hi) = t.wordBounds(line.indexOf(at))
+            return line.substring(lo, hi + 1)
+        }
+        assertEquals("heart", word("the heart, and", "ea"))
+        assertEquals("lungs", word("see (lungs).", "un"))
+        assertEquals("quoted", word("“quoted” word", "uot"))
+        assertEquals("القلب", word("القلب، والرئة", "قل"))                 // the Arabic comma too
+        assertEquals("don't", word("don't stop", "on"))
+        assertEquals("COVID-19", word("COVID-19, again", "VI"))
+        assertEquals("50%", word("about 50% of", "50"))
+        assertEquals("كَتَبَ", word("كَتَبَ.", "كَ"))                          // Arabic vowel marks belong to the word
+        assertEquals("...", word("wait ... then", "..."))                  // nothing but punctuation: kept as it is
+    }
+
     @Test fun rightToLeftPiecesJoinToo() {
         val t = TextIndex(page(Triple("abc", 200f, 100f), Triple("def", 160f, 100f)))     // second piece continues to the left
         assertEquals(1, t.rects(0, t.size - 1).size)

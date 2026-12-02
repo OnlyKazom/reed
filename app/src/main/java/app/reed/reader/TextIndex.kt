@@ -41,7 +41,17 @@ class TextIndex(val text: PageText) {
         var lo = i; var hi = i
         while (lo > 0 && text.lines[lo - 1] == line && !text.chars[lo - 1].isWhitespace()) lo--
         while (hi < size - 1 && text.lines[hi + 1] == line && !text.chars[hi + 1].isWhitespace()) hi++
-        return lo to hi
+        // not the full stop, comma, bracket or quote around it (inside it stays: don't, COVID-19; so do 50%, #3)
+        var a = lo; var b = hi
+        while (a < b && isPunct(text.chars[a])) a++
+        while (b > a && isPunct(text.chars[b])) b--
+        return if (a == b && isPunct(text.chars[a])) lo to hi else a to b    // nothing but punctuation (a dash…): that, then
+    }
+
+    private fun isPunct(c: Char) = c !in KEEP_IN_WORDS && when (Character.getType(c).toByte()) {
+        Character.CONNECTOR_PUNCTUATION, Character.DASH_PUNCTUATION, Character.START_PUNCTUATION, Character.END_PUNCTUATION,
+        Character.INITIAL_QUOTE_PUNCTUATION, Character.FINAL_QUOTE_PUNCTUATION, Character.OTHER_PUNCTUATION -> true
+        else -> false
     }
 
     fun text(lo: Int, hi: Int): String {
@@ -74,6 +84,8 @@ class TextIndex(val text: PageText) {
     fun charBox(i: Int) = box(i)
 
     companion object {
+        const val KEEP_IN_WORDS = "%‰#&@§"        // punctuation that belongs to the word it's on (selecting a word keeps it)
+
         fun rows(text: PageText): IntArray {
             val n = text.size
             val b = text.boxes
