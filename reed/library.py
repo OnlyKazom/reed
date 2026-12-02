@@ -189,7 +189,8 @@ class NewFolderCard(QPushButton):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(10, 10, -10, -42)
         view = getattr(self.parentWidget(), "view", None)
-        dark = view is not None and view.dark_behind(self)
+        dark = view is not None and view.dark_behind(self, QRect(10, 10, self.width() - 20, self.height() - 52))
+        dark_label = view is not None and view.dark_behind(self, QRect(0, self.height() - 44, self.width(), 22))
         pen = p.pen()
         pen.setColor((theme.ON_DARK if dark else theme.INK) if self.underMouse() else (theme.ON_DARK_DIM if dark else theme.accent(0.5)))
         pen.setStyle(Qt.DashLine)
@@ -202,6 +203,7 @@ class NewFolderCard(QPushButton):
         p.setFont(font)
         p.drawText(r, Qt.AlignCenter, "+")
         p.setFont(self.font())
+        p.setPen((theme.ON_DARK if dark_label else theme.TEXT) if self.underMouse() else (theme.ON_DARK_DIM if dark_label else theme.TEXT_DIM))
         p.drawText(QRectF(0, self.height() - 44, self.width(), 22), Qt.AlignCenter, "New folder")
 
 
@@ -908,17 +910,16 @@ class LibraryView(QWidget):
         on_picture = backdrop is not None and backdrop.has_picture()
         for panel in list(self.board.columns) + [self.planner_panel, self.recent_panel]:
             panel.setProperty("glass", on_picture)       # what's painted inside decides its own colour (theme.text)
-            dark = on_picture and panel.isVisible() and self.dark_behind(panel)
-            if bool(panel.property("glassDark")) == dark:
-                for w in panel.findChildren(QWidget):
-                    w.update()
-                continue
-            panel.setProperty("glassDark", dark)
-            for w in [panel] + panel.findChildren(QWidget):
-                w.style().unpolish(w)
-                w.style().polish(w)
-                if w.property("iconName"):
-                    w.setIcon(icons.icon(w.property("iconName"), (theme.ON_DARK if dark else theme.TEXT).name()))
+            # labels, buttons and fields each look at the picture right behind themselves
+            for w in panel.findChildren(QWidget):
+                if isinstance(w, (QLabel, QPushButton, QToolButton, QLineEdit)) and w.isVisible():
+                    dark = on_picture and self.dark_behind(w)
+                    if bool(w.property("glassDark")) != dark:
+                        w.setProperty("glassDark", dark)
+                        w.style().unpolish(w)
+                        w.style().polish(w)
+                        if w.property("iconName"):
+                            w.setIcon(icons.icon(w.property("iconName"), (theme.ON_DARK if dark else theme.TEXT).name()))
                 w.update()
         for card in self.home.cards:
             card.update()

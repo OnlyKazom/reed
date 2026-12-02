@@ -162,14 +162,14 @@ QLineEdit {{
 }}
 QLineEdit:focus {{ border: 1px solid {accent_rgba(0.7)}; background: rgba(58, 55, 51, 0.09); }}
 QLineEdit#pageField {{ padding: 4px 4px; }}
-/* inside a glass panel over a dark part of the background picture (LibraryView.retint sets glassDark) */
-*[glassDark="true"] QLabel, *[glassDark="true"] QLabel#panelTitle {{ color: {ON_DARK.name()}; }}
-*[glassDark="true"] QLabel#dim, *[glassDark="true"] QLabel#emptyHint {{ color: {ON_DARK_DIM.name()}; }}
-*[glassDark="true"] QPushButton {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.3); }}
-*[glassDark="true"] QPushButton#ghost {{ color: {ON_DARK_DIM.name()}; background: transparent; }}
-*[glassDark="true"] QPushButton#ghost:hover {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.12); }}
-*[glassDark="true"] QLineEdit, *[glassDark="true"] QDateEdit {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.3); }}
-*[glassDark="true"] QToolButton:hover {{ background: rgba(255, 255, 255, 0.14); }}
+/* in a glass panel, over a dark part of the background picture (LibraryView.retint sets glassDark on each) */
+QLabel[glassDark="true"], QLabel#panelTitle[glassDark="true"] {{ color: {ON_DARK.name()}; }}
+QLabel#dim[glassDark="true"], QLabel#emptyHint[glassDark="true"] {{ color: {ON_DARK_DIM.name()}; }}
+QPushButton[glassDark="true"] {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.3); }}
+QPushButton#ghost[glassDark="true"] {{ color: {ON_DARK_DIM.name()}; background: transparent; }}
+QPushButton#ghost[glassDark="true"]:hover {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.12); }}
+QLineEdit[glassDark="true"] {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.3); }}
+QToolButton[glassDark="true"]:hover {{ background: rgba(255, 255, 255, 0.14); }}
 QLineEdit[onDark="true"] {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.38); }}
 QDateEdit {{
     background: rgba(58, 55, 51, 0.06); border: 1px solid {BORDER}; border-radius: 9px; padding: 5px 8px;
