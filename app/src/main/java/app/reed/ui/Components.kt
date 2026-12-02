@@ -112,7 +112,7 @@ fun Modifier.panel(radius: Dp = 16.dp) = this.sketch(Reed.panel, radius)
 @Composable
 fun ReedMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
     DropdownMenu(expanded, onDismissRequest, shape = RoundedCornerShape(12.dp), containerColor = Reed.menu,
-        border = BorderStroke(1.3.dp, Reed.ink(0.85f)), content = content)
+        border = BorderStroke(1.3.dp, Reed.ink(0.85f))) { GlassContent(false) { content() } }      // paper: ink inside
 
 /**
  * The folder artwork, like desktop reed: inked like the rest of the sketchbook, a pale wash of the folder's
@@ -160,6 +160,7 @@ fun FolderArt(color: Color, emoji: String, modifier: Modifier = Modifier, lifted
  */
 @Composable
 fun CheckMark(progress: Float, appearing: Boolean, modifier: Modifier = Modifier) {
+    val ink = onLine()                      // white inside dark glass
     Canvas(modifier.size(34.dp)) {
         val c = center
         val u = size.minDimension / 34f
@@ -168,18 +169,18 @@ fun CheckMark(progress: Float, appearing: Boolean, modifier: Modifier = Modifier
         if (appearing && progress < 1f) {
             val t = progress
             val ring = 1 - (1 - t) * (1 - t) * (1 - t)
-            drawCircle(Reed.ink(0.6f * (1 - ring)), (6 + 11 * ring) * u, c, style = Stroke((0.5f + 2f * (1 - ring)) * u))
+            drawCircle(ink.copy(alpha = 0.6f * (1 - ring)), (6 + 11 * ring) * u, c, style = Stroke((0.5f + 2f * (1 - ring)) * u))
             val pop = backOut(minOf(1f, t / 0.5f))
-            drawCircle(Reed.ink(0.24f * (1 - maxOf(0f, (t - 0.55f) / 0.45f))), 10 * pop * u, c)
+            drawCircle(ink.copy(alpha = 0.24f * (1 - maxOf(0f, (t - 0.55f) / 0.45f))), 10 * pop * u, c)
             val drawn = PathMeasure().apply { setPath(tick, false) }
             val part = Path()
             val f = ((t - 0.06f) / 0.5f).coerceIn(0f, 1f).let { 1 - (1 - it) * (1 - it) * (1 - it) }
             drawn.getSegment(0f, drawn.length * f, part, true)
             val scale = 1 + 0.22f * (1 - minOf(1f, t / 0.7f))
-            withTransform({ scale(scale, scale, c) }) { drawPath(part, Reed.accent, style = stroke) }
+            withTransform({ scale(scale, scale, c) }) { drawPath(part, ink, style = stroke) }
         } else {
             val k = if (appearing) 1f else progress
-            withTransform({ scale(0.65f + 0.35f * k, 0.65f + 0.35f * k, c) }) { drawPath(tick, Reed.accent.copy(alpha = k), style = stroke) }
+            withTransform({ scale(0.65f + 0.35f * k, 0.65f + 0.35f * k, c) }) { drawPath(tick, ink.copy(alpha = k), style = stroke) }
         }
     }
 }
@@ -297,7 +298,7 @@ fun ReedAlert(
     onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: (@Composable () -> Unit)? = null,
     title: @Composable () -> Unit, text: @Composable () -> Unit, containerColor: Color = Reed.menu,
 ) {
-    Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { GlassContent(false) {
         val view = LocalView.current
         SideEffect { (view.parent as? DialogWindowProvider)?.window?.let(::plainWindow) }
         val shown = remember { Animatable(0f) }
@@ -315,7 +316,7 @@ fun ReedAlert(
                 Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(4.dp)) { dismissButton?.invoke(); confirmButton() }
             }
         }
-    }
+    } }
 }
 
 private fun plainWindow(w: android.view.Window) {

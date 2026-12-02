@@ -30,6 +30,9 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageShader
@@ -88,18 +91,37 @@ private fun sketchPath(origin: Offset, size: Size, radius: Float, seed: Int, amo
  */
 fun Modifier.sketch(fill: Color, radius: Dp = 16.dp, seed: Int = 0, glass: Boolean = false): Modifier =
     if (glass) this.composed {
-        // frosted glass: the background picture behind the panel, blurred, under its see-through paper
-        var at by remember { mutableStateOf(Offset.Zero) }
-        this.onGloballyPositioned { at = it.positionInRoot() }.sketchDraw(fill, radius, seed) { outline ->
-            val frost = Glass.image
-            if (frost != null) clipPath(outline) {
-                drawImage(frost, dstOffset = IntOffset(-at.x.roundToInt(), -at.y.roundToInt()), dstSize = Glass.window,
-                    filterQuality = FilterQuality.High)
-            }
+        // over a background picture: clear glass (the picture blurred behind, no tint, a sheen and a bright rim)
+        val frost = Glass.image
+        if (frost == null) this.sketchDraw(fill, radius, seed)
+        else {
+            var at by remember { mutableStateOf(Offset.Zero) }
+            this.onGloballyPositioned { at = it.positionInRoot() }.glassDraw(radius) { at to frost }
         }
-    } else this.sketchDraw(fill, radius, seed, null)
+    } else this.sketchDraw(fill, radius, seed)
 
-private fun Modifier.sketchDraw(fill: Color, radius: Dp, seed: Int, behind: (DrawScope.(Path) -> Unit)?): Modifier = this.clip(RoundedCornerShape(radius)).drawWithCache {
+private fun Modifier.glassDraw(radius: Dp, frost: () -> Pair<Offset, ImageBitmap>): Modifier = this.clip(RoundedCornerShape(radius)).drawWithCache {
+    val inset = 1.5.dp.toPx()
+    val r = CornerRadius(radius.toPx())
+    val inner = Path().apply { addRoundRect(RoundRect(Rect(inset, inset, size.width - inset, size.height - inset), r)) }
+    val shadow = Path().apply { addRoundRect(RoundRect(Rect(inset - 0.8f, inset - 0.8f, size.width - inset + 0.8f, size.height - inset + 0.8f), r)) }
+    val sheen = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent), 0f, minOf(90.dp.toPx(), size.height * 0.4f))
+    val rim = Brush.linearGradient(listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.5f)),
+        Offset.Zero, Offset(size.width, size.height))
+    onDrawWithContent {
+        val (at, image) = frost()
+        clipPath(inner) {
+            drawImage(image, dstOffset = IntOffset(-at.x.roundToInt(), -at.y.roundToInt()), dstSize = Glass.window,
+                alpha = Reed.panelOpacity, filterQuality = FilterQuality.High)          // how frosted: Panel transparency
+            drawRect(sheen)
+        }
+        drawContent()
+        drawPath(shadow, Color.Black.copy(alpha = 0.18f), style = Stroke(1.dp.toPx()))
+        drawPath(inner, rim, style = Stroke(1.3.dp.toPx()))
+    }
+}
+
+private fun Modifier.sketchDraw(fill: Color, radius: Dp, seed: Int): Modifier = this.clip(RoundedCornerShape(radius)).drawWithCache {
     val inset = 2.dp.toPx()
     val r = radius.toPx()
     val s = Size(size.width - 2 * inset, size.height - 2 * inset)
@@ -110,7 +132,6 @@ private fun Modifier.sketchDraw(fill: Color, radius: Dp, seed: Int, behind: (Dra
     val faint = Stroke(0.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     onDrawWithContent {
         if (outline == null || pencil == null) { drawContent(); return@onDrawWithContent }
-        behind?.invoke(this, outline)
         drawPath(outline, fill)
         drawContent()
         drawPath(pencil, Reed.ink(0.28f), style = faint)
@@ -139,6 +160,12 @@ val LocalOnDark = compositionLocalOf { false }
 /** Ink for text and icons drawn straight on the background: white where the picture behind is dark. */
 @Composable fun onInk() = if (LocalOnDark.current) Reed.onDark else Reed.text
 @Composable fun onInkDim() = if (LocalOnDark.current) Reed.onDarkDim else Reed.dim
+/** Ink for lines and marks (white inside dark glass), at alpha. */
+@Composable fun onLine(alpha: Float = 1f) = (if (LocalOnDark.current) Color.White else Reed.ink).copy(alpha = alpha)
+
+/** A glass panel's content: is the picture dark behind the panel? Then what's inside is drawn white. */
+@Composable
+fun GlassContent(dark: Boolean, content: @Composable () -> Unit) = CompositionLocalProvider(LocalOnDark provides dark, content = content)
 
 /** Whether the background picture is dark behind an element: give it the returned modifier. */
 @Composable

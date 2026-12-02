@@ -779,9 +779,10 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
                 // a column that wasn't there a moment ago fades and glides in (moving pixels only: smooth)
                 val appear = remember { Animatable(if (col.id in knownColumns) 1f else 0f) }
                 LaunchedEffect(Unit) { knownColumns += col.id; appear.animateTo(1f, tween(340, easing = FastOutSlowInEasing)) }
+                val (glassAt, glassDark) = rememberOnDark(data)      // white inside, over a dark picture
                 Column(Modifier.width(colWidth).fillMaxHeight()
                     .graphicsLayer { alpha = appear.value; translationX = (1 - appear.value) * 40.dp.toPx() }
-                    .sketch(Reed.card, 16.dp, seed = ci, glass = true).trackBounds(geo.columns, ci).padding(8.dp)) {
+                    .sketch(Reed.card, 16.dp, seed = ci, glass = true).then(glassAt).trackBounds(geo.columns, ci).padding(8.dp)) { GlassContent(glassDark) {
                     if (multi || col.title.isNotEmpty()) ColumnHeader(store, folder, ci, col, drag, onDialog)
                     LazyColumn(Modifier.weight(1f), state = list) {
                         col.groups.forEachIndexed { gi, g ->
@@ -809,7 +810,7 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
                                 .clickable { onDialog(LibDialog.NewGroup(ci)) }.padding(horizontal = 10.dp, vertical = 10.dp))
                         }
                     }
-                }
+                }}
             } }
         }
     }
@@ -828,18 +829,18 @@ private fun ColumnHeader(store: LibraryStore, folder: LibraryStore.Folder, ci: I
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(44.dp).dragSource(drag) { DragItem.Column(ci, col.title.ifEmpty { "Column ${ci + 1}" }) }
         .clickable { onDialog(LibDialog.RenameColumn(ci, col.title)) }.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(col.title.ifEmpty { "Column ${ci + 1}" }, style = Reed.heading.copy(color = if (col.title.isEmpty()) Reed.ink(0.7f) else Reed.ink), modifier = Modifier.weight(1f))
+        Text(col.title.ifEmpty { "Column ${ci + 1}" }, style = Reed.heading.copy(color = if (col.title.isEmpty()) onLine(0.7f) else onLine()), modifier = Modifier.weight(1f))
         Box {
-            IconBtn("more", "Column options", { menu = true }, size = 36.dp, tint = Reed.dim)
+            IconBtn("more", "Column options", { menu = true }, size = 36.dp, tint = onInkDim())
             ReedMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("Rename…", color = Reed.text) }, { menu = false; onDialog(LibDialog.RenameColumn(ci, col.title)) })
-                DropdownMenuItem({ Text("New group…", color = Reed.text) }, { menu = false; onDialog(LibDialog.NewGroup(ci)) })
-                DropdownMenuItem({ Text("Remove column (keep its files)", color = Reed.text) }, { menu = false; store.deleteColumn(folder.id, ci, keepFiles = true) })
+                DropdownMenuItem({ Text("Rename…", color = onInk()) }, { menu = false; onDialog(LibDialog.RenameColumn(ci, col.title)) })
+                DropdownMenuItem({ Text("New group…", color = onInk()) }, { menu = false; onDialog(LibDialog.NewGroup(ci)) })
+                DropdownMenuItem({ Text("Remove column (keep its files)", color = onInk()) }, { menu = false; store.deleteColumn(folder.id, ci, keepFiles = true) })
                 DropdownMenuItem({ Text("Delete column and its files…", color = Reed.danger) }, { menu = false; onDialog(LibDialog.DeleteColumn(ci)) })
             }
         }
     }
-    HorizontalDivider(color = Reed.ink(0.6f), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+    HorizontalDivider(color = onLine(0.6f), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
 }
 
 @Composable
@@ -849,17 +850,17 @@ private fun GroupHeader(data: AppData, store: LibraryStore, folder: LibraryStore
     // the name takes the room; the count and ⋮ sit at the right edge, in line with the files' ⋮
     Row(Modifier.fillMaxWidth().height(42.dp).dragSource(drag) { DragItem.Group(ci, gi, g.title) }
         .clickable { onDialog(LibDialog.RenameGroup(ci, gi, g.title)) }.padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(g.title, style = Reed.body.copy(fontWeight = FontWeight.Bold, color = Reed.text), maxLines = 1,
+        Text(g.title, style = Reed.body.copy(fontWeight = FontWeight.Bold, color = onInk()), maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Text(if (done > 0) "$done/${g.items.size}" else "${g.items.size}", style = Reed.small, modifier = Modifier.padding(start = 8.dp))
         Box {
-            IconBtn("more", "Group options", { menu = true }, size = 34.dp, tint = Reed.dim)
+            IconBtn("more", "Group options", { menu = true }, size = 34.dp, tint = onInkDim())
             ReedMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("Rename…", color = Reed.text) }, { menu = false; onDialog(LibDialog.RenameGroup(ci, gi, g.title)) })
-                DropdownMenuItem({ Text("Sort A → Z", color = Reed.text) }, {
+                DropdownMenuItem({ Text("Rename…", color = onInk()) }, { menu = false; onDialog(LibDialog.RenameGroup(ci, gi, g.title)) })
+                DropdownMenuItem({ Text("Sort A → Z", color = onInk()) }, {
                     menu = false; g.items.sortBy { Formats.naturalKey(Formats.displayName(it)) }; store.save()
                 })
-                DropdownMenuItem({ Text("Ungroup (keep its files)", color = Reed.text) }, { menu = false; store.deleteGroup(folder.id, ci, gi, keepFiles = true) })
+                DropdownMenuItem({ Text("Ungroup (keep its files)", color = onInk()) }, { menu = false; store.deleteGroup(folder.id, ci, gi, keepFiles = true) })
                 DropdownMenuItem({ Text("Delete group and its files…", color = Reed.danger) }, { menu = false; onDialog(LibDialog.DeleteGroup(ci, gi)) })
             }
         }
@@ -883,17 +884,17 @@ private fun FileRow(
         Spacer(Modifier.width(10.dp))
         Thumb(path, Modifier.size(34.dp, 46.dp))
         Spacer(Modifier.width(12.dp))
-        Text(Formats.displayName(path), style = Reed.body.copy(color = if (missing) Reed.dim else Reed.text,
+        Text(Formats.displayName(path), style = Reed.body.copy(color = if (missing) onInkDim() else onInk(),
             textDecoration = if (missing) TextDecoration.LineThrough else null), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         DoneMark(done) { data.setDone(path, false) }
         Box {
-            IconBtn("more", "File options", { menu = true }, size = 34.dp, tint = Reed.dim)
+            IconBtn("more", "File options", { menu = true }, size = 34.dp, tint = onInkDim())
             ReedMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("Open", color = Reed.text) }, { menu = false; onOpen(path) })
-                DropdownMenuItem({ Text(if (done) "Remove check mark" else "Mark as done", color = Reed.text) }, { menu = false; data.setDone(path, !done) })
-                DropdownMenuItem({ Text("Rename…", color = Reed.text) }, { menu = false; onDialog(LibDialog.Rename(path)) })
+                DropdownMenuItem({ Text("Open", color = onInk()) }, { menu = false; onOpen(path) })
+                DropdownMenuItem({ Text(if (done) "Remove check mark" else "Mark as done", color = onInk()) }, { menu = false; data.setDone(path, !done) })
+                DropdownMenuItem({ Text("Rename…", color = onInk()) }, { menu = false; onDialog(LibDialog.Rename(path)) })
                 folder.columns.forEachIndexed { c, col -> col.groups.forEachIndexed { g, grp ->
-                    if ((c to g) != (ci to gi)) DropdownMenuItem({ Text("Move to " + (if (folder.columns.size > 1) "${col.title.ifEmpty { "Column ${c + 1}" }} › " else "") + grp.title.ifEmpty { "(untitled)" }, color = Reed.text) },
+                    if ((c to g) != (ci to gi)) DropdownMenuItem({ Text("Move to " + (if (folder.columns.size > 1) "${col.title.ifEmpty { "Column ${c + 1}" }} › " else "") + grp.title.ifEmpty { "(untitled)" }, color = onInk()) },
                         { menu = false; data.store.placeFiles(folder.id, listOf(path), c, g) })
                 } }
                 DropdownMenuItem({ Text("Delete file…", color = Reed.danger) }, { menu = false; onDialog(LibDialog.DeleteFile(folder.id, path)) })
@@ -958,9 +959,10 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
     for (f in store.folders) for (p in store.files(f)) where.getOrPut(p) { mutableListOf() } += f.name
     var renaming by remember { mutableStateOf<String?>(null) }
     var clearing by remember { mutableStateOf(false) }
-    Column(modifier.sketch(Reed.card, 18.dp, seed = 7, glass = true).padding(12.dp)) {
+    val (glassAt, glassDark) = rememberOnDark(data)      // white inside, over a dark picture
+    Column(modifier.sketch(Reed.card, 18.dp, seed = 7, glass = true).then(glassAt).padding(12.dp)) { GlassContent(glassDark) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Recently opened", style = Reed.heading.copy(color = Reed.ink), modifier = Modifier.weight(1f))
+            Text("Recently opened", style = Reed.heading.copy(color = onLine()), modifier = Modifier.weight(1f))
             if (list.isNotEmpty()) Text("Clear", style = Reed.small, modifier = Modifier.clip(RoundedCornerShape(8.dp))
                 .clickable { clearing = true }.padding(horizontal = 10.dp, vertical = 6.dp))
         }
@@ -982,15 +984,15 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
                     }
                     DoneMark(done) { data.setDone(p, false) }
                     Box {
-                        IconBtn("more", "Options", { menu = true }, size = 34.dp, tint = Reed.dim)
+                        IconBtn("more", "Options", { menu = true }, size = 34.dp, tint = onInkDim())
                         ReedMenu(menu, { menu = false }) {
-                            DropdownMenuItem({ Text("Open", color = Reed.text) }, { menu = false; onOpen(p) })
-                            DropdownMenuItem({ Text(if (done) "Remove check mark" else "Mark as done", color = Reed.text) }, { menu = false; data.setDone(p, !done) })
+                            DropdownMenuItem({ Text("Open", color = onInk()) }, { menu = false; onOpen(p) })
+                            DropdownMenuItem({ Text(if (done) "Remove check mark" else "Mark as done", color = onInk()) }, { menu = false; data.setDone(p, !done) })
                             store.folders.forEach { f ->
-                                DropdownMenuItem({ Text("Add to ${f.emoji} ${f.name}".replace("  ", " "), color = Reed.text) }, { menu = false; store.placeFiles(f.id, listOf(p)) })
+                                DropdownMenuItem({ Text("Add to ${f.emoji} ${f.name}".replace("  ", " "), color = onInk()) }, { menu = false; store.placeFiles(f.id, listOf(p)) })
                             }
-                            DropdownMenuItem({ Text("Rename…", color = Reed.text) }, { menu = false; renaming = p })
-                            DropdownMenuItem({ Text("Remove from recent", color = Reed.text) }, { menu = false; data.forgetRecent(p) })
+                            DropdownMenuItem({ Text("Rename…", color = onInk()) }, { menu = false; renaming = p })
+                            DropdownMenuItem({ Text("Remove from recent", color = onInk()) }, { menu = false; data.forgetRecent(p) })
                         }
                     }
                 }
@@ -999,10 +1001,10 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
         Gap(8.dp)
         Row(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(Reed.wash).clickable(onClick = onOpenFile),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Icon(ReedIcons.get("file"), null, Modifier.size(18.dp), tint = Reed.text)
+            Icon(ReedIcons.get("file"), null, Modifier.size(18.dp), tint = onInk())
             Spacer(Modifier.width(8.dp)); Text("Open a file…", style = Reed.body)
         }
-    }
+    }}
     if (clearing) Confirm("Clear recently opened", "Clear the list of recently opened files?\n\nThe files themselves aren't deleted.", "Clear", danger = false) { ok ->
         clearing = false; if (ok) data.clearRecents()
     }

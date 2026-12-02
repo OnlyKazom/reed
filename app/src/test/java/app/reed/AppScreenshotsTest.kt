@@ -237,7 +237,7 @@ class AppScreenshotsTest {
     @Test @org.robolectric.annotation.Config(qualifiers = "w1280dp-h800dp-land-xhdpi") fun darkPicture() {
         val data = AppData.get(ApplicationProvider.getApplicationContext())
         val header = androidx.compose.ui.geometry.Rect(20f, 10f, 300f, 100f)
-        compose.runOnUiThread { app.reed.ui.Reed.panelOpacity = 0.55f; assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(16, 18, 34))))) }
+        compose.runOnUiThread { assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(16, 18, 34))))) }
         compose.waitForIdle()
         assertTrue("dark behind the header", data.darkBehind(header))
         waitFor { compose.waitForIdle(); app.reed.ui.Glass.image != null }     // the blur behind glassy panels is worked out in the background

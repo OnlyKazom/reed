@@ -41,10 +41,11 @@ object Reed {
     val onDark = Color.White                 // text and icons over a dark part of a background picture
     val onDarkDim = Color(0xFFE4DFD6)
 
-    val title = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = text)
-    val heading = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = text)
-    val body = TextStyle(fontSize = 15.sp, color = text)
-    val small = TextStyle(fontSize = 13.sp, color = dim)
+    // (white inside a glass panel over a dark part of the background picture: see LocalOnDark)
+    val title @Composable get() = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = onInk())
+    val heading @Composable get() = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = onInk())
+    val body @Composable get() = TextStyle(fontSize = 15.sp, color = onInk())
+    val small @Composable get() = TextStyle(fontSize = 13.sp, color = onInkDim())
 
     val folderColors = listOf("#8ab4ff", "#7ad7c4", "#9ee493", "#f6d365", "#ffb37a", "#ff8fa3",
         "#d29bff", "#a3a8b8", "#5fb3ff", "#ff7a7a", "#c7a27a", "#6be0ff")
