@@ -165,15 +165,15 @@ class RowDelegate(QStyledItemDelegate):
         hover = bool(option.state & self.panel.STATE_HOVER)
         if hover:
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.accent(0.08))
+            p.setBrush(theme.ink(option.widget, 0.08))
             p.drawRoundedRect(r, 8, 8)
         done = bool(item.get("done"))
         ring = QRectF(r.left(), r.top(), RING_W, r.height())
         if not done and not anim.check_progress("plan:" + item["id"]):
-            p.setPen(QPen(theme.accent(0.85 if hover else 0.55), 1.4))
+            p.setPen(QPen(theme.ink(option.widget, 0.85 if hover else 0.55), 1.4))
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(ring.center(), 7, 7)
-        if paint_check(p, ring, done, False, "plan:" + item["id"]):
+        if paint_check(p, ring, done, False, "plan:" + item["id"], theme.ink(option.widget)):
             QTimer.singleShot(16, self.panel.list.viewport().update)
         text_r = QRectF(ring.right() + 2, r.top(), r.width() - RING_W - 8, r.height())
         font = QFont(option.font)
@@ -189,16 +189,16 @@ class RowDelegate(QStyledItemDelegate):
             sfm = QFontMetrics(small)
             lw = sfm.horizontalAdvance(label) + 14
             title_w = text_r.width() - lw - 6
-            p.setPen(theme.TEXT_DIM if done else theme.TEXT)
+            p.setPen(theme.dim(option.widget) if done else theme.text(option.widget))
             p.drawText(QRectF(text_r.left(), text_r.top() + 4, title_w, text_r.height() / 2), Qt.AlignLeft | Qt.AlignVCenter,
                        fm.elidedText(item["title"], Qt.ElideRight, int(title_w)))
             p.setFont(small)
-            p.setPen(theme.TEXT_DIM)
+            p.setPen(theme.dim(option.widget))
             date = QDate.fromString(item["date"], "yyyy-MM-dd").toString("ddd d MMM")
             p.drawText(QRectF(text_r.left(), text_r.center().y(), title_w, text_r.height() / 2 - 4), Qt.AlignLeft | Qt.AlignVCenter, date)
             pill = QRectF(text_r.right() - lw, r.center().y() - 11, lw, 22)
-            colors = {"late": (theme.DANGER, 0.22), "soon": (theme.ACCENT, 0.3), "week": (theme.ACCENT, 0.14),
-                      "later": (theme.TEXT_DIM, 0.0)}
+            colors = {"late": (theme.DANGER, 0.22), "soon": (theme.ink(option.widget), 0.3), "week": (theme.ink(option.widget), 0.14),
+                      "later": (theme.dim(option.widget), 0.0)}
             fg, bg_a = colors[urgency]
             if bg_a:
                 bg = QColor(fg)
@@ -209,10 +209,10 @@ class RowDelegate(QStyledItemDelegate):
             f2 = QFont(small)
             f2.setBold(urgency in ("late", "soon"))
             p.setFont(f2)
-            p.setPen(QColor(fg).lighter(115) if urgency != "later" else theme.TEXT_DIM)
+            p.setPen(QColor(fg).lighter(115) if urgency != "later" else theme.dim(option.widget))
             p.drawText(pill, Qt.AlignCenter, label)
         else:                                              # to-do: just its text
-            p.setPen(theme.TEXT_DIM if done else theme.TEXT)
+            p.setPen(theme.dim(option.widget) if done else theme.text(option.widget))
             p.drawText(text_r, Qt.AlignLeft | Qt.AlignVCenter, fm.elidedText(item["text"], Qt.ElideRight, int(text_r.width())))
         p.restore()
 
@@ -288,6 +288,7 @@ class PlannerPanel(QFrame):
         self.subtitle = QLabel("", objectName="dim")
         self.add_btn = QToolButton()
         self.add_btn.setIcon(icons.icon("plus"))
+        self.add_btn.setProperty("iconName", "plus")          # (redrawn white inside dark glass)
         self.add_btn.setCursor(Qt.PointingHandCursor)
         self.add_btn.setFocusPolicy(Qt.NoFocus)
         self.add_btn.clicked.connect(self.start_adding)

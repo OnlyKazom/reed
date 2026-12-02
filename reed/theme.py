@@ -35,10 +35,39 @@ def set_panel_opacity(value: float) -> None:
     panel_opacity = max(0.3, min(1.0, value))
 
 
+def on_glass_dark(w) -> bool:
+    """Is w inside a glass panel over a dark part of the background picture? (Its text is white then.)"""
+    while w is not None:
+        if w.property("glassDark"):
+            return True
+        w = w.parentWidget()
+    return False
+
+
+def text(w) -> QColor:
+    """Text colour for something painted in w: ink, or white inside dark glass."""
+    return ON_DARK if on_glass_dark(w) else TEXT
+
+
+def dim(w) -> QColor:
+    return ON_DARK_DIM if on_glass_dark(w) else TEXT_DIM
+
+
+def ink(w, alpha: float = 1.0) -> QColor:
+    """Ink for lines, marks and hovers painted in w (white inside dark glass), at alpha."""
+    c = QColor(ON_DARK if on_glass_dark(w) else INK)
+    c.setAlphaF(alpha)
+    return c
+
+
 def accent(alpha: float) -> QColor:
     c = QColor(ACCENT)
     c.setAlphaF(alpha)
     return c
+
+
+def accent_white(alpha: float) -> QColor:
+    return QColor(255, 255, 255, round(255 * alpha))
 
 
 def accent_rgba(alpha: float) -> str:
@@ -125,6 +154,14 @@ QLineEdit {{
 }}
 QLineEdit:focus {{ border: 1px solid {accent_rgba(0.7)}; background: rgba(58, 55, 51, 0.09); }}
 QLineEdit#pageField {{ padding: 4px 4px; }}
+/* inside a glass panel over a dark part of the background picture (LibraryView.retint sets glassDark) */
+*[glassDark="true"] QLabel, *[glassDark="true"] QLabel#panelTitle {{ color: {ON_DARK.name()}; }}
+*[glassDark="true"] QLabel#dim, *[glassDark="true"] QLabel#emptyHint {{ color: {ON_DARK_DIM.name()}; }}
+*[glassDark="true"] QPushButton {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.3); }}
+*[glassDark="true"] QPushButton#ghost {{ color: {ON_DARK_DIM.name()}; background: transparent; }}
+*[glassDark="true"] QPushButton#ghost:hover {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.12); }}
+*[glassDark="true"] QLineEdit, *[glassDark="true"] QDateEdit {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.3); }}
+*[glassDark="true"] QToolButton:hover {{ background: rgba(255, 255, 255, 0.14); }}
 QLineEdit[onDark="true"] {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.38); }}
 QDateEdit {{
     background: rgba(58, 55, 51, 0.06); border: 1px solid {BORDER}; border-radius: 9px; padding: 5px 8px;

@@ -368,22 +368,22 @@ class RecentRow(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.accent(0.09))
+            p.setBrush(theme.ink(self, 0.09))
             p.drawRoundedRect(r, 10, 10)
         thumb = QRectF(8, (r.height() - 44) / 2, THUMB_W, 44)
         paint_thumb(p, thumb, self.board.view.thumbs.get(self.path))
         x = thumb.right() + 10
         w = r.width() - x - CHECK_W - 4
-        if paint_check(p, QRectF(r.width() - CHECK_W - 4, 0, CHECK_W, r.height()), self.done, self.underMouse(), self.path):
+        if paint_check(p, QRectF(r.width() - CHECK_W - 4, 0, CHECK_W, r.height()), self.done, self.underMouse(), self.path, theme.ink(self)):
             QTimer.singleShot(16, self.update)
         fm = QFontMetrics(self.font())
-        p.setPen(theme.TEXT)
+        p.setPen(theme.text(self))
         p.drawText(QRectF(x, 8, w, 20), Qt.AlignLeft | Qt.AlignVCenter,
                    fm.elidedText(display_name(self.path), Qt.ElideRight, int(w)))
         bits = []
         if self.folders:
             bits.append(" · ".join(self.folders))
-        p.setPen(theme.TEXT_DIM)
+        p.setPen(theme.dim(self))
         p.drawText(QRectF(x, 27, w, 20), Qt.AlignLeft | Qt.AlignVCenter,
                    fm.elidedText("  ·  ".join(bits) or "not in a folder", Qt.ElideRight, int(w)))
 
@@ -410,6 +410,7 @@ class RecentPanel(DragHost, QFrame):
         self.empty.setWordWrap(True)
         open_btn = QPushButton("  Open a file…")
         open_btn.setIcon(icons.icon("file"))
+        open_btn.setProperty("iconName", "file")              # (redrawn white inside dark glass)
         open_btn.setCursor(Qt.PointingHandCursor)
         open_btn.setFocusPolicy(Qt.NoFocus)
         open_btn.setToolTip("Open a file from your computer  (Ctrl+O)")
@@ -710,6 +711,7 @@ class LibraryView(QWidget):
         self.board.doneToggled.connect(self.toggle_done)
         self.board.deleted.connect(self._report_trash_failures)
         self.board_scroll.setWidget(self.board)
+        self.board_scroll.horizontalScrollBar().valueChanged.connect(lambda _: self.retint())   # columns slide over the picture
         self.board_scroll.setWidgetResizable(True)
         self.board_scroll.viewport().setAutoFillBackground(False)
         self.results = SearchResults(self)
@@ -901,6 +903,20 @@ class LibraryView(QWidget):
                 w.setIcon(icons.icon(w.property("iconName"), ink.name()))
             elif isinstance(w, QLabel):
                 w.setStyleSheet(f"color: {ink.name()};" if dark else "")
+        # glass panels: what's inside them turns white where the picture behind them is dark
+        backdrop = getattr(self.window(), "backdrop", None)
+        on_picture = backdrop is not None and backdrop.has_picture()
+        for panel in list(self.board.columns) + [self.planner_panel, self.recent_panel]:
+            dark = on_picture and panel.isVisible() and self.dark_behind(panel)
+            if bool(panel.property("glassDark")) == dark:
+                continue
+            panel.setProperty("glassDark", dark)
+            for w in [panel] + panel.findChildren(QWidget):
+                w.style().unpolish(w)
+                w.style().polish(w)
+                if w.property("iconName"):
+                    w.setIcon(icons.icon(w.property("iconName"), (theme.ON_DARK if dark else theme.TEXT).name()))
+                w.update()
         for card in self.home.cards:
             card.update()
         self.home.update()

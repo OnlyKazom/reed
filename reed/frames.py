@@ -10,7 +10,7 @@ import zlib
 from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFrame, QMenu, QSplitter, QSplitterHandle
 
 from reed import theme
@@ -43,21 +43,39 @@ def _sketch(w: float, h: float, radius: float, seed: int, amount: float, phase_s
     return path
 
 
-def _sheet(p: QPainter, rect: QRectF, radius: float, opacity: float, seed: int, glass=None):
-    """A sheet of paper with an ink outline drawn by hand. glass(p, outline) paints what's behind it, blurred,
-    first: the paper is then see-through like frosted glass."""
+def _sheet(p: QPainter, rect: QRectF, radius: float, opacity: float, seed: int):
+    """A sheet of paper with an ink outline drawn by hand."""
     r = rect.adjusted(2, 2, -2, -2)          # room for the wobble
     if r.width() < 4 or r.height() < 4:
         return
     outline = _sketch(round(r.width()), round(r.height()), radius, seed, WOBBLE).translated(r.topLeft())
     pencil = _sketch(round(r.width()), round(r.height()), radius, seed, WOBBLE * 1.4, 1).translated(r.topLeft() + QPointF(0.5, 0.6))
-    if glass is not None:
-        glass(p, outline)
     paper = QColor(theme.SHEET)
     paper.setAlphaF(opacity)
     p.fillPath(outline, paper)
     p.strokePath(pencil, QPen(theme.accent(0.28), 0.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     p.strokePath(outline, QPen(theme.accent(0.88), 1.35, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+
+
+def _glass(p: QPainter, rect: QRectF, radius: float, widget, backdrop):
+    """Clear glass over the background picture: the picture behind, blurred (frosted as much as Panel transparency
+    leaves it), no tint; a soft sheen across the top and a bright rim, brightest where the light catches it."""
+    r = rect.adjusted(1.5, 1.5, -1.5, -1.5)
+    path = QPainterPath()
+    path.addRoundedRect(r, radius, radius)
+    backdrop.paint_frost(p, widget, path, theme.panel_opacity)
+    sheen = QLinearGradient(QPointF(0, r.top()), QPointF(0, r.top() + min(90.0, r.height() * 0.4)))
+    sheen.setColorAt(0, theme.accent_white(0.16))
+    sheen.setColorAt(1, theme.accent_white(0.0))
+    p.fillPath(path, sheen)
+    outer = QPainterPath()
+    outer.addRoundedRect(r.adjusted(-0.8, -0.8, 0.8, 0.8), radius + 0.8, radius + 0.8)
+    p.strokePath(outer, QPen(QColor(0, 0, 0, 46), 1.0))                       # a faint shadow line around it
+    rim = QLinearGradient(r.topLeft(), r.bottomRight())
+    rim.setColorAt(0, theme.accent_white(0.85))
+    rim.setColorAt(0.45, theme.accent_white(0.22))
+    rim.setColorAt(1, theme.accent_white(0.5))
+    p.strokePath(path, QPen(rim, 1.3))
 
 
 # kind: corner radius. How solid they all are is yours to set: Settings → Panel transparency (theme.panel_opacity)
@@ -69,14 +87,16 @@ def paint(widget, kind: str):
     p.setRenderHint(QPainter.Antialiasing)
     rect = QRectF(widget.rect())
     if kind in SHEETS:
-        # the library's panels lie on the background picture: frosted glass (the reader's float over the pages)
+        # the library's panels over a background picture are clear glass (the reader's float over the pages)
         backdrop = getattr(widget.window(), "backdrop", None) if kind in ("column", "side") else None
-        glass = (lambda painter, clip: backdrop.paint_frost(painter, widget, clip)) if backdrop is not None else None
-        _sheet(p, rect, SHEETS[kind], theme.panel_opacity, glass=glass, seed=zlib.crc32(f"{kind} {widget.width() // 7} {widget.height() // 7}".encode()) & 0xFFFF)
+        if backdrop is not None and backdrop.has_picture() and backdrop.isAncestorOf(widget):
+            _glass(p, rect, SHEETS[kind], widget, backdrop)
+            return
+        _sheet(p, rect, SHEETS[kind], theme.panel_opacity, seed=zlib.crc32(f"{kind} {widget.width() // 7} {widget.height() // 7}".encode()) & 0xFFFF)
     elif kind == "group":                   # a group inside a column: just a faint pencil wash
         path = QPainterPath()
         path.addRoundedRect(rect.adjusted(2, 1, -2, -1), 9, 9)
-        p.fillPath(path, theme.accent(0.035))
+        p.fillPath(path, theme.ink(widget, 0.06 if theme.on_glass_dark(widget) else 0.035))
     else:
         raise ValueError(kind)
 

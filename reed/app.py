@@ -69,9 +69,13 @@ class Backdrop(QWidget):
                 n += 1
         return total / n
 
-    def paint_frost(self, p: QPainter, widget: QWidget, clip):
+    def has_picture(self) -> bool:
+        return self._picture is not None
+
+    def paint_frost(self, p: QPainter, widget: QWidget, clip, alpha: float = 1.0):
         """Paint, into widget (with p, clipped to the path clip), the background picture behind it, blurred:
-        the glass of a see-through panel. Does nothing without a picture (plain paper looks the same blurred)."""
+        the glass of a see-through panel, at alpha (below it the sharp picture shows through).
+        Does nothing without a picture (plain paper looks the same blurred)."""
         if self._picture is None or self.width() <= 0 or not self.isAncestorOf(widget):
             return
         if self._frost is None:
@@ -79,6 +83,7 @@ class Backdrop(QWidget):
         at = widget.mapTo(self, widget.rect().topLeft())
         p.save()
         p.setClipPath(clip)
+        p.setOpacity(alpha)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.drawPixmap(QRect(-at.x(), -at.y(), self.width(), self.height()), self._frost)
         p.restore()
