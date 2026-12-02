@@ -64,6 +64,13 @@ def _glass(p: QPainter, rect: QRectF, radius: float, widget, backdrop):
     path = QPainterPath()
     path.addRoundedRect(r, radius, radius)
     backdrop.paint_frost(p, widget, path)
+    glass_rim(p, r, radius)
+
+
+def glass_rim(p: QPainter, r: QRectF, radius: float):
+    """The edge of a pane of glass: a faint shadow line around it, and a bright rim, brightest top left."""
+    path = QPainterPath()
+    path.addRoundedRect(r, radius, radius)
     outer = QPainterPath()
     outer.addRoundedRect(r.adjusted(-0.8, -0.8, 0.8, 0.8), radius + 0.8, radius + 0.8)
     p.strokePath(outer, QPen(QColor(0, 0, 0, 46), 1.0))                       # a faint shadow line around it

@@ -169,6 +169,7 @@ QPushButton#ghost[glassDark="true"] {{ color: {ON_DARK_DIM.name()}; background: 
 QPushButton#ghost[glassDark="true"]:hover {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.12); }}
 QLineEdit[glassDark="true"] {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.3); }}
 QToolButton[glassDark="true"]:hover {{ background: rgba(255, 255, 255, 0.14); }}
+QTreeWidget[glassDark="true"] {{ color: {ON_DARK.name()}; }}
 QMenu[glassDark="true"]::item {{ color: {ON_DARK.name()}; }}
 QMenu[glassDark="true"]::item:selected {{ background: rgba(255, 255, 255, 0.16); }}
 QMenu[glassDark="true"]::item:disabled {{ color: {ON_DARK_DIM.name()}; }}
