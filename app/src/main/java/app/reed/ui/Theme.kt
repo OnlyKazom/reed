@@ -27,7 +27,7 @@ object Reed {
     val menu = sheet
     val panelSolid = sheet
     val frame = ink(0.88f)                  // the outline of panels, columns and menus
-    val card = sheet.copy(alpha = 0.82f)     // columns, side panels (a background picture shows a little)
+    val card = sheet.copy(alpha = 0.9f)      // columns, side panels (a background picture shows a little)
     val groupCard = ink(0.035f)             // a group inside a column: a faint pencil wash
     val border = Color(0x383A3733)
     val hover = Color(0x123A3733)

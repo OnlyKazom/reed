@@ -222,6 +222,25 @@ class AppScreenshotsTest {
     }
 
     @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    /** A dark background picture: the header, folder cards and panels stay readable on paper. */
+    @Test fun darkPicture() {
+        val data = AppData.get(ApplicationProvider.getApplicationContext())
+        val file = File(TestSupport.shots, "dark-picture-source.png")
+        val bmp = android.graphics.Bitmap.createBitmap(800, 500, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        c.drawColor(android.graphics.Color.rgb(16, 18, 34))
+        val paint = android.graphics.Paint().apply { color = android.graphics.Color.rgb(240, 200, 120) }
+        for (k in 0 until 60) c.drawRect((k * 53 % 800).toFloat(), (200 + k * 37 % 300).toFloat(), (k * 53 % 800 + 8).toFloat(), (200 + k * 37 % 300 + 10).toFloat(), paint)
+        file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        compose.runOnUiThread { assertTrue(data.setBackground(android.net.Uri.fromFile(file))) }
+        compose.waitForIdle()
+        assertTrue(data.background != null)
+        shot("08-library-dark-picture")
+        compose.runOnUiThread { data.setBackground(null) }
+        compose.waitForIdle()
+        assertTrue(data.background == null)
+    }
+
     @Test fun phone() {
         compose.waitForIdle()
         shot("06-phone-home")
