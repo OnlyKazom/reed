@@ -16,7 +16,10 @@ from reed.reader import ReaderView
 from reed.transition import Transition
 
 
-FROST_RADIUS = 20       # how blurred the picture is behind glassy panels (px)
+def frost_radius() -> float:
+    """How blurred the picture is behind glass panels (px): Panel transparency 0 % → 40, 70 % → 6."""
+    t = min(max(1 - theme.panel_opacity, 0.0), 0.7)
+    return 40 - t / 0.7 * 34
 
 
 class Backdrop(QWidget):
@@ -30,6 +33,7 @@ class Backdrop(QWidget):
         self._picture = None
         self._scaled = None
         self._small = None        # a tiny copy of what's painted, to measure brightness from
+        self._lum = {}            # brightness already measured, by rect
         self._frost = None        # a much smaller copy: stretched back up it's the blur behind glassy panels
         self.reload()
 
@@ -50,11 +54,18 @@ class Backdrop(QWidget):
         """How bright the background is under rect (in this widget's coordinates): 0 black … 1 white."""
         if self._picture is None or self.width() <= 0 or self.height() <= 0:
             return theme.PAPER.lightnessF()
-        if self._small is None:                                   # the picture as painted, 96 px wide
+        if self._small is None:
+            self._lum = {}                                   # the picture as painted, 96 px wide
             w = 96
             h = max(1, round(w * self.height() / self.width()))
             big = self._picture.toImage().scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
             self._small = big.copy((big.width() - w) // 2, (big.height() - h) // 2, w, h).convertToFormat(QImage.Format_RGB32)
+        key = (rect.x(), rect.y(), rect.width(), rect.height())
+        if key not in self._lum:
+            self._lum[key] = self._measure(rect)
+        return self._lum[key]
+
+    def _measure(self, rect: QRect) -> float:
         img = self._small
         sx, sy = img.width() / self.width(), img.height() / self.height()
         r = QRect(int(rect.left() * sx), int(rect.top() * sy), max(1, int(rect.width() * sx)), max(1, int(rect.height() * sy)))
@@ -72,10 +83,14 @@ class Backdrop(QWidget):
     def has_picture(self) -> bool:
         return self._picture is not None
 
-    def paint_frost(self, p: QPainter, widget: QWidget, clip, alpha: float = 1.0):
+    def refrost(self):
+        """The blur's strength changed (Panel transparency): work it out again."""
+        self._frost = None
+        self.update()
+
+    def paint_frost(self, p: QPainter, widget: QWidget, clip):
         """Paint, into widget (with p, clipped to the path clip), the background picture behind it, blurred:
-        the glass of a see-through panel, at alpha (below it the sharp picture shows through).
-        Does nothing without a picture (plain paper looks the same blurred)."""
+        the glass of a see-through panel. Does nothing without a picture (plain paper looks the same blurred)."""
         if self._picture is None or self.width() <= 0 or not self.isAncestorOf(widget):
             return
         if self._frost is None:
@@ -83,20 +98,23 @@ class Backdrop(QWidget):
         at = widget.mapTo(self, widget.rect().topLeft())
         p.save()
         p.setClipPath(clip)
-        p.setOpacity(alpha)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.drawPixmap(QRect(-at.x(), -at.y(), self.width(), self.height()), self._frost)
         p.restore()
 
     def _make_frost(self) -> QPixmap:
-        """The picture as it covers the window, with a real Gaussian blur (frosted glass). Worked out at a quarter
-        of the window's size, which is plenty: after the blur there's no detail left to lose by stretching it."""
+        """The picture as it covers the window, in device pixels, with a real Gaussian blur (frosted glass).
+        A strong blur is worked out on a smaller copy (after it there's no detail left that stretching could
+        lose); a light one at full size, so it never looks blocky."""
         from PIL import Image, ImageFilter
-        w, h = max(8, self.width() // 4), max(8, self.height() // 4)
+        dpr = self.devicePixelRatioF()
+        radius = frost_radius() * dpr
+        down = min(4.0, max(1.0, radius / 10))
+        w, h = max(8, round(self.width() * dpr / down)), max(8, round(self.height() * dpr / down))
         big = self._picture.toImage().scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
         small = big.copy((big.width() - w) // 2, (big.height() - h) // 2, w, h).convertToFormat(QImage.Format_RGBA8888)
         im = Image.frombuffer("RGBA", (w, h), bytes(small.constBits()), "raw", "RGBA", small.bytesPerLine(), 1)
-        im = im.filter(ImageFilter.GaussianBlur(radius=FROST_RADIUS / 4))
+        im = im.filter(ImageFilter.GaussianBlur(radius=radius / down))
         data = im.tobytes()
         return QPixmap.fromImage(QImage(data, w, h, 4 * w, QImage.Format_RGBA8888).copy())
 
@@ -335,6 +353,7 @@ class MainWindow(QMainWindow):
     def _set_panel_transparency(self, value: float):
         theme.set_panel_opacity(1 - value)
         self.settings.setValue("panel_transparency", value)
+        self.backdrop.refrost()
         for w in QApplication.allWidgets():
             w.update()
 

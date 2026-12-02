@@ -35,27 +35,35 @@ def set_panel_opacity(value: float) -> None:
     panel_opacity = max(0.3, min(1.0, value))
 
 
-def on_glass_dark(w) -> bool:
-    """Is w inside a glass panel over a dark part of the background picture? (Its text is white then.)"""
-    while w is not None:
-        if w.property("glassDark"):
-            return True
-        w = w.parentWidget()
-    return False
+def on_glass_dark(w, rect=None) -> bool:
+    """Is w (or rect, in w's coordinates) inside a glass panel, over a dark part of the background picture?
+    Then what's painted there is white. Decided right where it's painted: a file name over a dark patch turns
+    white even when the rest of its panel is light."""
+    panel = w
+    while panel is not None and not panel.property("glass"):
+        panel = panel.parentWidget()
+    if panel is None:
+        return False
+    backdrop = getattr(w.window(), "backdrop", None)
+    if backdrop is None or not backdrop.has_picture() or not backdrop.isAncestorOf(w):
+        return False
+    from PySide6.QtCore import QRect
+    r = rect if rect is not None else w.rect()
+    return backdrop.luminance(QRect(w.mapTo(backdrop, r.topLeft()), r.size())) < 0.45
 
 
-def text(w) -> QColor:
-    """Text colour for something painted in w: ink, or white inside dark glass."""
-    return ON_DARK if on_glass_dark(w) else TEXT
+def text(w, rect=None) -> QColor:
+    """Text colour for something painted in w: ink, or white over dark glass."""
+    return ON_DARK if on_glass_dark(w, rect) else TEXT
 
 
-def dim(w) -> QColor:
-    return ON_DARK_DIM if on_glass_dark(w) else TEXT_DIM
+def dim(w, rect=None) -> QColor:
+    return ON_DARK_DIM if on_glass_dark(w, rect) else TEXT_DIM
 
 
-def ink(w, alpha: float = 1.0) -> QColor:
-    """Ink for lines, marks and hovers painted in w (white inside dark glass), at alpha."""
-    c = QColor(ON_DARK if on_glass_dark(w) else INK)
+def ink(w, alpha: float = 1.0, rect=None) -> QColor:
+    """Ink for lines, marks and hovers painted in w (white over dark glass), at alpha."""
+    c = QColor(ON_DARK if on_glass_dark(w, rect) else INK)
     c.setAlphaF(alpha)
     return c
 

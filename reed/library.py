@@ -907,8 +907,11 @@ class LibraryView(QWidget):
         backdrop = getattr(self.window(), "backdrop", None)
         on_picture = backdrop is not None and backdrop.has_picture()
         for panel in list(self.board.columns) + [self.planner_panel, self.recent_panel]:
+            panel.setProperty("glass", on_picture)       # what's painted inside decides its own colour (theme.text)
             dark = on_picture and panel.isVisible() and self.dark_behind(panel)
             if bool(panel.property("glassDark")) == dark:
+                for w in panel.findChildren(QWidget):
+                    w.update()
                 continue
             panel.setProperty("glassDark", dark)
             for w in [panel] + panel.findChildren(QWidget):

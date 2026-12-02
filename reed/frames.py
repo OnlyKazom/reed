@@ -58,16 +58,12 @@ def _sheet(p: QPainter, rect: QRectF, radius: float, opacity: float, seed: int):
 
 
 def _glass(p: QPainter, rect: QRectF, radius: float, widget, backdrop):
-    """Clear glass over the background picture: the picture behind, blurred (frosted as much as Panel transparency
-    leaves it), no tint; a soft sheen across the top and a bright rim, brightest where the light catches it."""
+    """Clear glass over the background picture: the picture behind, blurred (how strongly: Panel transparency),
+    no tint; a bright rim, brightest where the light catches it."""
     r = rect.adjusted(1.5, 1.5, -1.5, -1.5)
     path = QPainterPath()
     path.addRoundedRect(r, radius, radius)
-    backdrop.paint_frost(p, widget, path, theme.panel_opacity)
-    sheen = QLinearGradient(QPointF(0, r.top()), QPointF(0, r.top() + min(90.0, r.height() * 0.4)))
-    sheen.setColorAt(0, theme.accent_white(0.16))
-    sheen.setColorAt(1, theme.accent_white(0.0))
-    p.fillPath(path, sheen)
+    backdrop.paint_frost(p, widget, path)
     outer = QPainterPath()
     outer.addRoundedRect(r.adjusted(-0.8, -0.8, 0.8, 0.8), radius + 0.8, radius + 0.8)
     p.strokePath(outer, QPen(QColor(0, 0, 0, 46), 1.0))                       # a faint shadow line around it
