@@ -59,7 +59,7 @@ def _sheet(p: QPainter, rect: QRectF, radius: float, opacity: float, seed: int):
 
 # kind: (corner radius, opacity); the reader's panels float over the pages, so they're nearly opaque; the
 # library's columns and side panels let a background picture show through a little
-SHEETS = {"panel": (12, 0.97), "menu": (9, 1.0), "column": (12, 0.82), "side": (14, 0.82)}
+SHEETS = {"panel": (12, 0.97), "menu": (9, 1.0), "column": (12, 0.9), "side": (14, 0.9), "card": (16, 0.92)}
 
 
 def paint(widget, kind: str):

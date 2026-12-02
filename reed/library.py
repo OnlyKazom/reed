@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, Q
                                QWidgetAction)
 
 from reed import anim, frames, icons, theme
-from reed.frames import Menu, Splitter
+from reed.frames import Frame, Menu, Splitter
 from reed.board import CHECK_W, Board, InAppDrag, _Draggable, paint_check, read_mime
 from reed.formats import dialog_filter, display_name, is_supported
 from reed.folderstyle import FolderDialog, emoji_font, paint_folder
@@ -25,6 +25,12 @@ def background_path() -> str:
     """Where the background picture you chose is kept (a copy, so moving the original doesn't lose it)."""
     base = QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)
     return os.path.join(base, "reed", "background")
+
+
+def picture_on() -> bool:
+    """Is a background picture set? Then what sits straight on the background gets paper behind it, so it stays
+    readable over any picture, dark ones too."""
+    return os.path.exists(background_path())
 
 CARD_W, CARD_H = 172, 196
 THUMB_W = 34
@@ -156,6 +162,8 @@ class FolderCard(_Draggable):
         menu.exec(event.globalPos())
 
     def paintEvent(self, event):
+        if picture_on():
+            frames.paint(self, "card")
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect())
@@ -184,6 +192,8 @@ class NewFolderCard(QPushButton):
         self.clicked.connect(slot)
 
     def paintEvent(self, event):
+        if picture_on():
+            frames.paint(self, "card")
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(10, 10, -10, -42)
@@ -549,6 +559,10 @@ class SearchResults(DragHost, QWidget):
     def start_drag(self, widget, payload, hotspot, actions=Qt.CopyAction):
         super().start_drag(widget, payload, hotspot, actions)
 
+    def paintEvent(self, event):
+        if picture_on() and self.rows:
+            frames.paint(self, "side")
+
     def _thumb_ready(self, path):
         for row in self.rows:
             if row.path == path:
@@ -721,8 +735,13 @@ class LibraryView(QWidget):
         main = QVBoxLayout(main_box)
         main.setContentsMargins(0, 0, 0, 0)
         main.setSpacing(14)
-        main.addLayout(header)
+        self.header_bar = Frame(None)
+        self.header_bar.setLayout(header)
+        self._header = header
+        main.addWidget(self.header_bar)
         main.addWidget(self.pages, 1)
+        self.pictureChanged.connect(self._picture_look)
+        self._picture_look()
 
         self.recent_panel = RecentPanel(self)
         # the right side: the planner (deadlines / this folder's to-dos) above, recently opened below
@@ -1039,6 +1058,17 @@ class LibraryView(QWidget):
         self.open_folder(fid)
 
     # ------------------------------------------------------------------ settings
+
+    def _picture_look(self):
+        """Over a background picture the header sits on a paper bar, and folder cards and search results on paper."""
+        on = picture_on()
+        self.header_bar.frame_kind = "panel" if on else None
+        self._header.setContentsMargins(*((14, 6, 10, 6) if on else (24, 0, 0, 0)))
+        self.header_bar.update()
+        self.home.update()
+        for card in self.home.cards:
+            card.update()
+        self.results.update()
 
     def _pair_tablet(self):
         from reed.syncbridge import PairDialog
