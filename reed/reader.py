@@ -259,9 +259,6 @@ class ReaderView(QWidget):
         self.toc_btn = _button("toc", "Contents  (C)", self._toc_toggled, checkable=True)
         self.night_btn = _button("moon", "Night pages  (Ctrl+I)", self.set_night, checkable=True)
         self.night_btn.setChecked(self.canvas.night)
-        self.black = settings.value("black_bg", False, type=bool)
-        self.black_btn = _button("contrast", "Black background  (B)", self.set_black, checkable=True)
-        self.black_btn.setChecked(self.black)
 
         lay = QHBoxLayout(self.bar)
         lay.setContentsMargins(8, 6, 8, 6)
@@ -280,7 +277,6 @@ class ReaderView(QWidget):
         self.find_btn = _button("search", "Find  (Ctrl+F)", self.show_find)
         lay.addWidget(self.find_btn)
         lay.addWidget(self.night_btn)
-        lay.addWidget(self.black_btn)
         lay.addWidget(_button("help", "Keyboard shortcuts  (F1)", self.helpRequested.emit))
         lay.addSpacing(6)
         lay.addWidget(_separator())
@@ -568,18 +564,8 @@ class ReaderView(QWidget):
             stack.append((level, item))
         self.toc_btn.setEnabled(self.toc.topLevelItemCount() > 0)
 
-    def set_black(self, on: bool):
-        """Pure black behind the pages instead of the translucent backdrop; remembered across files."""
-        if self.black_btn.isChecked() != on:
-            self.black_btn.setChecked(on)
-            return
-        self.black = on
-        self.settings.setValue("black_bg", on)
-        self.update()
-
     def paintEvent(self, event):
-        if self.black:
-            QPainter(self).fillRect(self.rect(), Qt.black)
+        QPainter(self).fillRect(self.rect(), Qt.black)       # the pages always sit on black
 
     def set_night(self, on: bool):
         if self.night_btn.isChecked() != on:
@@ -675,7 +661,6 @@ class ReaderView(QWidget):
         add(["Ctrl+2", "P"], lambda: self.canvas.set_fit("page"))
         add(["C"], self.toggle_toc)
         add(["Ctrl+I", "N"], lambda: self.set_night(not self.canvas.night))
-        add(["Ctrl+B", "B"], lambda: self.set_black(not self.black))
         add(["Ctrl+C"], self.copy_or_contents)
         add(["Ctrl+A"], self.canvas.select_page)
         add(["Ctrl+Home"], lambda: self.canvas.scroll_to(0))

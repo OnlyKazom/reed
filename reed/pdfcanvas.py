@@ -165,7 +165,7 @@ class PdfCanvas(QAbstractScrollArea):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setContextMenuPolicy(Qt.PreventContextMenu)     # the right button selects/pans like the left
         self.viewport().setMouseTracking(True)
-        self.viewport().setAutoFillBackground(False)     # let the window backdrop (or black mode) show through
+        self.viewport().setAutoFillBackground(False)     # the reader's black shows through
         self.viewport().setCursor(Qt.OpenHandCursor)
 
         self.path = None
