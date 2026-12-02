@@ -4,7 +4,7 @@ set -e
 DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 VENV="$DIR/.venv"
 
-# System PySide6 = same Qt as KDE Plasma, which is what makes window blur possible.
+# System PySide6 = the same Qt as KDE Plasma.
 if ! /usr/bin/python3 -c "import PySide6" 2>/dev/null; then
     echo "Installing the system PySide6 package (needs your password)…"
     sudo pacman -S --needed pyside6

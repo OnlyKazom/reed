@@ -17,19 +17,19 @@ def emoji_font(px: float) -> QFont:
     return f
 
 
-def deep(color) -> QColor:
-    """A folder's colour as the black-and-white look shows it: the same hue, deeper and a little quieter."""
+def wash(color) -> QColor:
+    """A folder's colour as the sketchbook shows it: a soft watercolour wash of the same hue."""
     h, s, l, _ = QColor(color).getHslF()
-    return QColor.fromHslF(max(h, 0.0), s * 0.72, l * 0.58)
+    return QColor.fromHslF(max(h, 0.0), s * 0.55, 0.62 + l * 0.18)
 
 
 def paint_folder(p: QPainter, r: QRectF, color: str, emoji: str = "", lifted: bool = False, open_t: float = None):
-    """Draw a see-through folder filling r (keeps its own aspect ratio, centred): a lightly tinted back
-    with a faint edge, and a glass front with a crisp edge in the folder's colour. Nothing shows through
-    the glass but the tint, so it stays clean. open_t (0..1, may overshoot a little) opens it on hover:
-    a sheet of paper slides up out of it and the front tips forward a touch."""
+    """Draw a folder filling r (keeps its own aspect ratio, centred), inked like the rest of the sketchbook:
+    a pale wash of the folder's colour inside ink lines, the back a little paler than the front. open_t
+    (0..1, may overshoot a little) opens it on hover: a sheet of paper slides up out of it and the front
+    tips forward a touch."""
     t = (1.0 if lifted else 0.0) if open_t is None else open_t
-    base = deep(color)
+    base = wash(color)
     w = min(r.width(), r.height() * 1.3)
     h = w * 0.76
     x = r.center().x() - w / 2
@@ -56,21 +56,21 @@ def paint_folder(p: QPainter, r: QRectF, color: str, emoji: str = "", lifted: bo
     around = QPainterPath()
     around.addRect(r.adjusted(-w, -h, w, h))
     p.setClipPath(around.subtracted(front))
-    p.setPen(QPen(tint(0.5, 125), max(1.2, w * 0.011)))
-    p.setBrush(tint(0.22, 90))
+    p.setPen(QPen(theme.accent(0.55), max(1.1, w * 0.010)))
+    p.setBrush(tint(0.55, 112))
     p.drawPath(back)
     if t > 0.01:
         sheet = QRectF(x + w * 0.12, y + h * 0.32 - h * 0.24 * t, w * 0.76, h * 0.42)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(245, 246, 250, int(235 * min(1.0, t * 1.5))))
+        p.setPen(QPen(theme.accent(0.6 * min(1.0, t * 1.5)), max(0.9, w * 0.008)))
+        p.setBrush(QColor(255, 255, 252, int(250 * min(1.0, t * 1.5))))
         p.drawRoundedRect(sheet, radius * 0.5, radius * 0.5)
     p.setClipping(False)
     fr = front.boundingRect()
     grad = QLinearGradient(QPointF(0, fr.top()), QPointF(0, fr.bottom()))
-    grad.setColorAt(0, tint(0.40 + 0.06 * t, 110))
-    grad.setColorAt(1, tint(0.24 + 0.04 * t))
+    grad.setColorAt(0, tint(0.95))
+    grad.setColorAt(1, tint(0.85, 96))
     p.setBrush(grad)
-    p.setPen(QPen(tint(0.95, 130), max(1.4, w * 0.013)))
+    p.setPen(QPen(theme.accent(0.88), max(1.3, w * 0.012), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     p.drawPath(front)
     if emoji:
         p.setFont(emoji_font(fr.height() * 0.46))
@@ -107,7 +107,7 @@ class Swatch(QToolButton):
             p.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
             r = r.adjusted(2, 2, -2, -2)
         p.setPen(Qt.NoPen)
-        p.setBrush(deep(self.color))            # as the folder will show it
+        p.setBrush(wash(self.color))            # as the folder will show it
         p.drawEllipse(r)
 
 

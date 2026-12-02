@@ -8,8 +8,7 @@ The tablet app lives next to this folder in `../reed-android` (see its `DEVELOPI
 ./install.sh
 ```
 
-It installs the system `pyside6` package if missing (the Arch one: same Qt as Plasma, which is what makes the
-window blur work), creates `.venv` from `requirements.txt`, adds reed to the app launcher and sets up the sync
+It installs the system `pyside6` package if missing (the Arch one: the same Qt as Plasma), creates `.venv` from `requirements.txt`, adds reed to the app launcher and sets up the sync
 helper for the tablet (`sync-helper.sh`: systemd user units that run from this folder's `.venv`).
 So keep this folder where it is, or run `./install.sh` again after moving it.
 
@@ -31,9 +30,10 @@ for t in tests/test_*.py; do .venv/bin/python -m unittest tests.$(basename $t .p
 - All MuPDF work runs in worker processes started with "spawn", so a script that creates the main window
   needs an `if __name__ == "__main__":` guard, or it keeps starting itself.
 - Never rebuild board widgets while a drag started from them is running: store changes from internal drags
-  wait until `drag.exec()` returns.
-- Window blur speaks Wayland's `ext_background_effect_v1` directly (`reed/blur.py`); it needs PySide6 from
-  the system package, not pip's (two Qt copies crash).
+  wait until the drag is over (`InAppDrag`).
+- The look is "sketchbook": `theme.py` (paper and ink colours, stylesheet), `frames.py` (hand-drawn outlines),
+  `assets/tone*.png` (screentone dots). The window background is plain paper or a picture you choose (Settings),
+  kept as a copy in `~/.local/share/reed/background`.
 - Tablet sync: helper on TCP 47121 (the firewall must allow the home network to reach it), the tablet listens on
   TCP 47122 while reed is open there (the PC's sync button). Names Android can't store (`: ? * " < > | \`) get
   look-alike characters (`syncengine.safe_name`).

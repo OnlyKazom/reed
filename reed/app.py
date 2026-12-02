@@ -1,37 +1,62 @@
-"""Main window: a translucent backdrop holding the library and the reader."""
+"""Main window: a paper (or picture) backdrop holding the library and the reader."""
 import os
 import sys
 
-from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter
+from PySide6.QtCore import QEvent, QSettings, Qt
+from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QProgressBar, QStackedWidget, QVBoxLayout, QWidget)
 
-from reed import blur, convert, icons, theme
+from reed import convert, icons, theme
 from reed.frames import Frame
 from reed.formats import display_name, needs_conversion
 from reed.help import HelpOverlay
-from reed.library import LibraryView
+from reed.library import LibraryView, background_path
 from reed.reader import ReaderView
 from reed.transition import Transition
 
 
 class Backdrop(QWidget):
-    """Paints the semi-transparent window background."""
+    """The window's background: plain paper, or the picture you chose, filling the window, with a wash of
+    paper over it so text and pages stay easy to read (how strong: Settings → Picture fade)."""
 
-    def __init__(self, opacity: float, parent=None):
+    def __init__(self, fade: float, parent=None):
         super().__init__(parent)
-        self.opacity = opacity
+        self.fade = fade
+        self._picture = None
+        self._scaled = None
+        self.reload()
 
-    def set_opacity(self, value: float):
-        self.opacity = value
+    def reload(self):
+        pm = QPixmap(background_path()) if os.path.exists(background_path()) else QPixmap()
+        self._picture = None if pm.isNull() else pm
+        self._scaled = None
         self.update()
+
+    def set_fade(self, value: float):
+        self.fade = value
+        self.update()
+
+    def resizeEvent(self, event):
+        self._scaled = None
+        super().resizeEvent(event)
 
     def paintEvent(self, event):
         p = QPainter(self)
-        c = QColor(theme.BACKDROP)
-        c.setAlphaF(self.opacity)
-        p.fillRect(self.rect(), c)
+        if self._picture is None:
+            p.fillRect(self.rect(), theme.PAPER)
+            return
+        dpr = self.devicePixelRatioF()
+        size = self.size() * dpr
+        if self._scaled is None or self._scaled.size() != size:       # cover the window, centred (once per size)
+            big = self._picture.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            self._scaled = big.copy((big.width() - size.width()) // 2, (big.height() - size.height()) // 2,
+                                    size.width(), size.height())
+            self._scaled.setDevicePixelRatio(dpr)
+        p.drawPixmap(0, 0, self._scaled)
+        wash = QColor(theme.PAPER)
+        wash.setAlphaF(self.fade)
+        p.fillRect(self.rect(), wash)
 
 
 class BusyPill(Frame):
@@ -69,14 +94,13 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("reed", "reed")
         self.setWindowTitle("reed")
         self.setWindowIcon(icons.app_icon())
-        self.setAttribute(Qt.WA_TranslucentBackground)
         self.resize(1280, 860)
         self.setMinimumSize(760, 480)
         geometry = self.settings.value("geometry")
         if geometry is not None:
             self.restoreGeometry(geometry)
 
-        self.backdrop = Backdrop(float(self.settings.value("opacity", theme.default_opacity())))
+        self.backdrop = Backdrop(float(self.settings.value("picture_fade", 0.35)))
         self.setCentralWidget(self.backdrop)
         layout = QVBoxLayout(self.backdrop)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -93,7 +117,8 @@ class MainWindow(QMainWindow):
         self._target = self.library
 
         self.library.openRequested.connect(self.open_pdf)
-        self.library.opacityChanged.connect(self._set_opacity)
+        self.library.pictureFadeChanged.connect(self._set_picture_fade)
+        self.library.pictureChanged.connect(self.backdrop.reload)
         self.reader.backRequested.connect(self.show_library)
         self.busy = BusyPill(self.backdrop)
         self._conversion = None
@@ -238,9 +263,9 @@ class MainWindow(QMainWindow):
             if recent:
                 self.open_pdf(recent[0])
 
-    def _set_opacity(self, value: float):
-        self.backdrop.set_opacity(value)
-        self.settings.setValue("opacity", value)
+    def _set_picture_fade(self, value: float):
+        self.backdrop.set_fade(value)
+        self.settings.setValue("picture_fade", value)
 
     # ------------------------------------------------------------------ syncing with the tablet
 
@@ -294,15 +319,6 @@ class MainWindow(QMainWindow):
             self.help.setGeometry(self.backdrop.rect())
         if self.busy.isVisible():
             self.busy.place()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self._request_blur(attempts=10)
-
-    def _request_blur(self, attempts):
-        # Qt creates the Wayland surface lazily, so retry briefly until it exists
-        if not blur.enable(self.windowHandle()) and attempts > 1 and blur.available():
-            QTimer.singleShot(50, lambda: self._request_blur(attempts - 1))
 
     def closeEvent(self, event):
         self._cancel_conversion()

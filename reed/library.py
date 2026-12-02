@@ -1,10 +1,11 @@
 """The library: reed's own folders (independent of the file system) plus recently opened files."""
 import os
 import re
+import shutil
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl,
+from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QRect, QRectF, QSize, QStandardPaths, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
-from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QKeySequence, QPainter
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QImageReader, QKeySequence, QPainter
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLayout,
                                QLineEdit, QMessageBox,
                                QPushButton, QScrollArea, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
@@ -18,6 +19,12 @@ from reed.folderstyle import FolderDialog, emoji_font, paint_folder
 from reed.reader import doc_key, is_done, set_done
 from reed.store import FOLDER_COLORS, Store
 from reed.thumbs import Thumbnails, paint_thumb
+
+
+def background_path() -> str:
+    """Where the background picture you chose is kept (a copy, so moving the original doesn't lose it)."""
+    base = QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)
+    return os.path.join(base, "reed", "background")
 
 CARD_W, CARD_H = 172, 196
 THUMB_W = 34
@@ -155,8 +162,7 @@ class FolderCard(_Draggable):
         hovered = self.underMouse()
         if hovered or self.drop_target:
             p.setPen(Qt.NoPen)
-            bg = theme.accent(0.18 if self.drop_target else 0.08)
-            p.setBrush(bg)
+            p.setBrush(theme.tone(0.5) if self.drop_target else theme.accent(0.06))     # dropping: screentone
             p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 16, 16)
         paint_folder(p, QRectF(14, 12, r.width() - 28, r.height() - 72), self.folder["color"],
                      self.folder.get("emoji", ""), open_t=1.0 if self.drop_target else self._open)
@@ -624,7 +630,8 @@ def tool_button(name, tip, slot=None):
 
 class LibraryView(QWidget):
     openRequested = Signal(str)
-    opacityChanged = Signal(float)
+    pictureChanged = Signal()           # a background picture was chosen or removed
+    pictureFadeChanged = Signal(float)
     helpRequested = Signal()
 
     def __init__(self, settings, parent=None):
@@ -1046,17 +1053,41 @@ class LibraryView(QWidget):
         anim.setChecked(self.settings.value("animations", True, type=bool))
         anim.toggled.connect(lambda on: self.settings.setValue("animations", on))
         menu.addSeparator()
+        menu.addAction("Background picture…").triggered.connect(self._choose_picture)
+        plain = menu.addAction("No picture (plain paper)")
+        plain.triggered.connect(self._remove_picture)
+        menu.aboutToShow.connect(lambda: plain.setEnabled(os.path.exists(background_path())))
         box = QWidget()
         lay = QVBoxLayout(box)
         lay.setContentsMargins(12, 6, 12, 8)
-        lay.addWidget(QLabel("Window transparency", objectName="dim"))
+        lay.addWidget(QLabel("Picture fade", objectName="dim"))
         slider = QSlider(Qt.Horizontal)
-        slider.setRange(0, 60)
-        slider.setValue(round((1 - float(self.settings.value("opacity", theme.default_opacity()))) * 100))
+        slider.setRange(0, 85)                 # how much paper is washed over the picture (%)
+        slider.setValue(round(float(self.settings.value("picture_fade", 0.35)) * 100))
         slider.setMinimumWidth(200)
-        slider.valueChanged.connect(lambda v: self.opacityChanged.emit(1 - v / 100))
+        slider.setToolTip("More fade makes text and pages easier to read over a busy picture")
+        slider.valueChanged.connect(lambda v: self.pictureFadeChanged.emit(v / 100))
         lay.addWidget(slider)
         wa = QWidgetAction(menu)
         wa.setDefaultWidget(box)
         menu.addAction(wa)
+        menu.aboutToShow.connect(lambda: box.setEnabled(os.path.exists(background_path())))
         return menu
+
+    def _choose_picture(self):
+        kinds = " ".join(f"*.{bytes(f).decode()}" for f in QImageReader.supportedImageFormats())
+        path, _ = QFileDialog.getOpenFileName(self, "Background picture", os.path.expanduser("~/Pictures"),
+                                              f"Pictures ({kinds})")
+        if not path:
+            return
+        if QImageReader(path).read().isNull():
+            QMessageBox.warning(self, "Background picture", f"“{os.path.basename(path)}” couldn't be opened as a picture.")
+            return
+        os.makedirs(os.path.dirname(background_path()), exist_ok=True)
+        shutil.copyfile(path, background_path())
+        self.pictureChanged.emit()
+
+    def _remove_picture(self):
+        if os.path.exists(background_path()):
+            os.remove(background_path())
+        self.pictureChanged.emit()

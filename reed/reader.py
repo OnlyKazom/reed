@@ -49,7 +49,7 @@ def set_done(settings, path: str, done: bool):
 
 def _button(name, tip, slot=None, checkable=False, color=None, object_name=""):
     b = QToolButton(objectName=object_name)
-    b.setIcon(icons.icon(name, color or "#e6e8f0"))
+    b.setIcon(icons.icon(name, color or theme.TEXT.name()))
     b.setIconSize(QSize(19, 19))
     b.setToolTip(tip)
     b.setCheckable(checkable)
@@ -443,7 +443,7 @@ class ReaderView(QWidget):
 
     def _sync_window_buttons(self):
         full = self.window().isFullScreen()
-        self.fullscreen_btn.setIcon(icons.icon("fullscreen-exit" if full else "fullscreen", "#e6e8f0"))
+        self.fullscreen_btn.setIcon(icons.icon("fullscreen-exit" if full else "fullscreen", theme.TEXT.name()))
         self.fullscreen_btn.setToolTip(("Leave full screen" if full else "Full screen") + "  (F11)")
 
     def showEvent(self, event):

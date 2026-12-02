@@ -1,5 +1,4 @@
-# PySide6 comes from the system package (Arch: `pyside6`) so reed shares KDE's Qt
-# and can ask KWin for background blur. install.sh sets this up.
-# (A pip-installed PySide6 also works, just without the blur.)
+# PySide6 comes from the system package (Arch: `pyside6`) so reed shares KDE's Qt.
+# install.sh sets this up. (A pip-installed PySide6 also works.)
 PyMuPDF>=1.24
 Pillow>=10      # WebP support (MuPDF can't read WebP itself)

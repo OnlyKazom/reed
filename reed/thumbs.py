@@ -131,6 +131,6 @@ def paint_thumb(p: QPainter, box: QRectF, pm):
     if pm is not None and not pm.isNull():
         p.drawPixmap(target, pm, QRectF(pm.rect()))
     else:
-        p.setBrush(QColor(70, 74, 92))
+        p.setBrush(QColor(226, 220, 208))
         p.drawRoundedRect(target, 2, 2)
     p.restore()

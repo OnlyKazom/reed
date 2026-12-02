@@ -1,65 +1,77 @@
-"""Smooth rounded frames, in glossy black.
+"""Hand-drawn frames: sheets of paper with ink outlines that aren't quite straight.
 
-Qt's stylesheets draw a rounded border as separate straight edges and corner arcs; with a
-see-through colour the pieces overlap and show as dots around every corner. The widgets here
-paint their fill and border as one anti-aliased shape instead. Colours come from reed.theme.
+Each outline is a rounded rectangle whose edge wobbles a little, smoothly, plus a second fainter pencil
+line that doesn't quite follow the first, as when an outline is drawn over a sketch. The wobble is seeded
+by the frame's kind and size, so a frame looks the same every time it's painted. Colours come from reed.theme.
 """
+import math
+import random
+import zlib
+from functools import lru_cache
+
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFrame, QMenu, QSplitter, QSplitterHandle
 
 from reed import theme
 
-SHINE_H = 64           # the shine across a frame's top fades out within this height (or half the frame)
+WOBBLE = 1.3           # how far (px) an outline strays from the straight line: clearly sketched, not messy
+STEP = 9.0             # one wobble point every this many px along the edge
 
 
-def _glossy(p: QPainter, rect: QRectF, radius: float, opacity: float):
-    """Glossy black: dark glass a touch lighter at the top, a soft shine over its upper part fading
-    downwards, a bright hairline along the top edge and a faint light edge all round."""
-    r = rect.adjusted(0.5, 0.5, -0.5, -0.5)
-    path = QPainterPath()
-    path.addRoundedRect(r, radius, radius)
-    top, bottom = QColor(theme.GLOSS_TOP), QColor(theme.GLOSS_BOTTOM)
-    top.setAlphaF(opacity)
-    bottom.setAlphaF(opacity)
-    body = QLinearGradient(r.topLeft(), r.bottomLeft())
-    body.setColorAt(0, top)
-    body.setColorAt(min(1.0, 160 / max(r.height(), 1)), bottom)       # deep within the first 160 px
-    body.setColorAt(1, bottom)
-    p.fillPath(path, body)
-    shine_h = min(SHINE_H, r.height() * 0.5)
-    shine = QLinearGradient(QPointF(0, r.top()), QPointF(0, r.top() + shine_h))
-    shine.setColorAt(0, theme.accent(0.13))
-    shine.setColorAt(0.45, theme.accent(0.05))
-    shine.setColorAt(1, theme.accent(0.0))
-    p.fillPath(path, shine)
-    p.strokePath(path, QPen(theme.accent(0.13), 1))
-    edge = QLinearGradient(QPointF(r.left(), 0), QPointF(r.right(), 0))     # brightest in the middle
-    edge.setColorAt(0, theme.accent(0.0))
-    edge.setColorAt(0.5, theme.accent(0.38))
-    edge.setColorAt(1, theme.accent(0.0))
-    p.save()
-    p.setClipPath(path)
-    p.setPen(QPen(edge, 1))
-    p.drawLine(QPointF(r.left() + radius * 0.6, r.top() + 1), QPointF(r.right() - radius * 0.6, r.top() + 1))
-    p.restore()
+@lru_cache(maxsize=256)
+def _sketch(w: float, h: float, radius: float, seed: int, amount: float, phase_shift: int = 0) -> QPainterPath:
+    """A closed, smoothly wobbling outline of a w × h rounded rectangle (at 0, 0)."""
+    base = QPainterPath()
+    base.addRoundedRect(QRectF(0, 0, w, h), radius, radius)
+    rnd = random.Random(seed * 31 + phase_shift)
+    waves = [(rnd.choice((2, 3, 4)), rnd.uniform(0, 2 * math.pi), 0.6), (rnd.choice((7, 9, 11)), rnd.uniform(0, 2 * math.pi), 0.4)]
+    n = max(24, int(base.length() / STEP))
+    pts = []
+    for k in range(n):
+        t = base.percentAtLength(base.length() * k / n)
+        pt = base.pointAtPercent(t)
+        a = math.radians(base.angleAtPercent(t))
+        u = 2 * math.pi * k / n
+        d = amount * sum(math.sin(f * u + ph) * wt for f, ph, wt in waves)
+        pts.append(QPointF(pt.x() + math.sin(a) * d, pt.y() + math.cos(a) * d))
+    path = QPainterPath(pts[0] / 2 + pts[-1] / 2)
+    for k in range(n):                       # through the midpoints, curving at each point: no corners
+        a, b = pts[k], pts[(k + 1) % n]
+        path.quadTo(a, (a + b) / 2)
+    path.closeSubpath()
+    return path
 
 
-# kind: (corner radius, opacity) for the glossy ones; the reader's panels float over the pages, so they're
-# nearly opaque; the library's columns and side panels let the frosted window show through a little
-GLOSSY = {"panel": (14, 0.97), "menu": (10, 1.0), "column": (14, 0.62), "side": (16, 0.62)}
+def _sheet(p: QPainter, rect: QRectF, radius: float, opacity: float, seed: int):
+    """A sheet of paper with an ink outline drawn by hand."""
+    r = rect.adjusted(2, 2, -2, -2)          # room for the wobble
+    if r.width() < 4 or r.height() < 4:
+        return
+    outline = _sketch(round(r.width()), round(r.height()), radius, seed, WOBBLE).translated(r.topLeft())
+    pencil = _sketch(round(r.width()), round(r.height()), radius, seed, WOBBLE * 1.4, 1).translated(r.topLeft() + QPointF(0.5, 0.6))
+    paper = QColor(theme.SHEET)
+    paper.setAlphaF(opacity)
+    p.fillPath(outline, paper)
+    p.strokePath(pencil, QPen(theme.accent(0.28), 0.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.strokePath(outline, QPen(theme.accent(0.88), 1.35, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+
+
+# kind: (corner radius, opacity); the reader's panels float over the pages, so they're nearly opaque; the
+# library's columns and side panels let a background picture show through a little
+SHEETS = {"panel": (12, 0.97), "menu": (9, 1.0), "column": (12, 0.82), "side": (14, 0.82)}
 
 
 def paint(widget, kind: str):
     p = QPainter(widget)
     p.setRenderHint(QPainter.Antialiasing)
     rect = QRectF(widget.rect())
-    if kind in GLOSSY:
-        _glossy(p, rect, *GLOSSY[kind])
-    elif kind == "group":                   # a group inside a column: just a faint lift
+    if kind in SHEETS:
+        _sheet(p, rect, *SHEETS[kind], seed=zlib.crc32(f"{kind} {widget.width() // 7} {widget.height() // 7}".encode()) & 0xFFFF)
+    elif kind == "group":                   # a group inside a column: just a faint pencil wash
         path = QPainterPath()
-        path.addRoundedRect(rect, 10, 10)
-        p.fillPath(path, theme.accent(0.045))
+        path.addRoundedRect(rect.adjusted(2, 1, -2, -1), 9, 9)
+        p.fillPath(path, theme.accent(0.035))
     else:
         raise ValueError(kind)
 

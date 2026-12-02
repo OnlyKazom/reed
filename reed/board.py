@@ -381,8 +381,8 @@ class GroupHeader(_Draggable):
             if self._fill > 0.001:
                 fill = QRectF(track.left(), track.top(), max(float(self.BAR_H), track.width() * min(1.0, self._fill)), track.height())
                 grad = QLinearGradient(fill.topLeft(), fill.topRight())
-                grad.setColorAt(0, QColor(140, 140, 144))
-                grad.setColorAt(1, QColor(theme.ACCENT) if self._fill >= 0.999 else QColor(214, 214, 218))   # brighter once all done
+                grad.setColorAt(0, theme.accent(0.55))
+                grad.setColorAt(1, theme.accent(0.9 if self._fill >= 0.999 else 0.7))   # darker ink once all done
                 p.setBrush(grad)
                 p.drawRoundedRect(fill, 4, 4)
             p.setOpacity(1.0)

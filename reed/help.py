@@ -106,7 +106,7 @@ class HelpOverlay(QWidget):
         self.setFocus()
 
     def paintEvent(self, event):
-        QPainter(self).fillRect(self.rect(), QColor(5, 6, 10, 150))
+        QPainter(self).fillRect(self.rect(), QColor(58, 55, 51, 70))      # a pencil-grey veil over the window
 
     def mousePressEvent(self, event):
         self.hide()
