@@ -5,7 +5,7 @@ import shutil
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QRect, QRectF, QSize, QStandardPaths, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
-from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QImageReader, QKeySequence, QPainter
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QImageReader, QKeySequence, QPainter, QPalette
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLayout,
                                QLineEdit, QMessageBox,
                                QPushButton, QScrollArea, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
@@ -167,10 +167,11 @@ class FolderCard(_Draggable):
         paint_folder(p, QRectF(14, 12, r.width() - 28, r.height() - 72), self.folder["color"],
                      self.folder.get("emoji", ""), open_t=1.0 if self.drop_target else self._open)
         fm = QFontMetrics(self.font())
-        p.setPen(theme.TEXT)
+        dark = self.board.view.dark_behind(self, QRect(0, self.height() - 56, self.width(), 50))
+        p.setPen(theme.ON_DARK if dark else theme.TEXT)
         name = fm.elidedText(self.folder["name"], Qt.ElideRight, int(r.width() - 16))
         p.drawText(QRectF(8, r.height() - 54, r.width() - 16, 22), Qt.AlignHCenter | Qt.AlignVCenter, name)
-        p.setPen(theme.TEXT_DIM)
+        p.setPen(theme.ON_DARK_DIM if dark else theme.TEXT_DIM)
         label = "Drop to add" if self.drop_target else f"{self.count} file{'s' * (self.count != 1)}"
         p.drawText(QRectF(8, r.height() - 32, r.width() - 16, 20), Qt.AlignHCenter | Qt.AlignVCenter, label)
 
@@ -187,13 +188,15 @@ class NewFolderCard(QPushButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(10, 10, -10, -42)
+        view = getattr(self.parentWidget(), "view", None)
+        dark = view is not None and view.dark_behind(self)
         pen = p.pen()
-        pen.setColor(theme.accent(0.8 if self.underMouse() else 0.5))
+        pen.setColor((theme.ON_DARK if dark else theme.INK) if self.underMouse() else (theme.ON_DARK_DIM if dark else theme.accent(0.5)))
         pen.setStyle(Qt.DashLine)
         pen.setWidthF(1.5)
         p.setPen(pen)
         p.drawRoundedRect(r, 16, 16)
-        p.setPen(theme.TEXT if self.underMouse() else theme.TEXT_DIM)
+        p.setPen((theme.ON_DARK if dark else theme.TEXT) if self.underMouse() else (theme.ON_DARK_DIM if dark else theme.TEXT_DIM))
         font = QFont(self.font())
         font.setPointSizeF(font.pointSizeF() * 2.4)
         p.setFont(font)
@@ -529,9 +532,10 @@ class SearchRow(_Draggable):
         x = icon.right() + 14
         w = r.width() - x - 10
         fm = QFontMetrics(self.font())
-        p.setPen(theme.TEXT)
+        dark = self.board.view.dark_behind(self)
+        p.setPen(theme.ON_DARK if dark else theme.TEXT)
         p.drawText(QRectF(x, 8, w, 20), Qt.AlignLeft | Qt.AlignVCenter, fm.elidedText(self.title, Qt.ElideRight, int(w)))
-        p.setPen(theme.TEXT_DIM)
+        p.setPen(theme.ON_DARK_DIM if dark else theme.TEXT_DIM)
         p.drawText(QRectF(x, 27, w, 20), Qt.AlignLeft | Qt.AlignVCenter,
                    fm.elidedText(self.subtitle, Qt.ElideRight, int(w)))
 
@@ -618,6 +622,7 @@ class SearchResults(DragHost, QWidget):
 
 def tool_button(name, tip, slot=None):
     b = QToolButton()
+    b.setProperty("iconName", name)               # (redrawn white over a dark background picture)
     b.setIcon(icons.icon(name))
     b.setIconSize(QSize(20, 20))
     b.setToolTip(tip)
@@ -668,6 +673,7 @@ class LibraryView(QWidget):
             tool_button("edit", "Customize folder  (F2)", lambda: self.customize_folder(self.fid)),
         ]
         header = QHBoxLayout()
+        self._header = header
         header.setContentsMargins(24, 0, 0, 0)
         header.setSpacing(6)
         header.addWidget(self.back_btn)
@@ -676,7 +682,7 @@ class LibraryView(QWidget):
         header.addStretch(1)
         self.search = QLineEdit(placeholderText="Search your library…", clearButtonEnabled=True)
         self.search.setFixedWidth(260)
-        self.search.addAction(icons.icon("search", theme.TEXT_DIM.name()), QLineEdit.LeadingPosition)
+        self.search_icon = self.search.addAction(icons.icon("search", theme.TEXT_DIM.name()), QLineEdit.LeadingPosition)
         self.search.textChanged.connect(lambda _: self._search_timer.start())
         self.search.installEventFilter(self)
         self._search_timer = QTimer(self, singleShot=True, interval=120)
@@ -856,6 +862,55 @@ class LibraryView(QWidget):
         self.planner_panel.refresh_soon()                 # (the to-do list shows the folder's name)
         self.title_emoji.setText(folder.get("emoji", "") if folder else "")
         self.title_emoji.setVisible(bool(folder and folder.get("emoji")))
+        QTimer.singleShot(0, self.retint)              # once the header is laid out again
+
+    # ------------------------------------------------------------------ over a background picture
+
+    def dark_behind(self, w: QWidget, rect: QRect = None) -> bool:
+        """Is the background picture dark behind w (or rect, in w's coordinates)? Then what's drawn there
+        straight on the background (no panel behind it) is drawn white."""
+        backdrop = getattr(self.window(), "backdrop", None)
+        if backdrop is None or not backdrop.isAncestorOf(w):
+            return False
+        r = rect if rect is not None else w.rect()
+        return backdrop.luminance(QRect(w.mapTo(backdrop, r.topLeft()), r.size())) < 0.45
+
+    def retint(self):
+        """The header's text and icons turn white where the picture behind them is dark (and back to ink)."""
+        for i in range(self._header.count()):
+            w = self._header.itemAt(i).widget()
+            if w is None or not w.isVisible():
+                continue
+            dark = self.dark_behind(w)
+            if getattr(w, "_on_dark", False) == dark:
+                continue
+            w._on_dark = dark
+            ink, dim = (theme.ON_DARK, theme.ON_DARK_DIM) if dark else (theme.TEXT, theme.TEXT_DIM)
+            if w is self.search:
+                w.setProperty("onDark", dark)
+                pal = w.palette()
+                pal.setColor(QPalette.PlaceholderText, dim)
+                w.setPalette(pal)
+                w.style().unpolish(w)
+                w.style().polish(w)
+                self.search_icon.setIcon(icons.icon("search", dim.name()))
+            elif w is self.sync_btn:
+                w.on_dark = dark
+                w._paint()
+            elif isinstance(w, QToolButton) and w.property("iconName"):
+                w.setIcon(icons.icon(w.property("iconName"), ink.name()))
+            elif isinstance(w, QLabel):
+                w.setStyleSheet(f"color: {ink.name()};" if dark else "")
+        for card in self.home.cards:
+            card.update()
+        self.home.update()
+        self.results.update()
+        for row in self.results.rows:
+            row.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self.retint)
 
     def refresh(self):
         self.store.sync()

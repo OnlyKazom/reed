@@ -215,7 +215,8 @@ class SyncButton(QToolButton):
         self._paint()
 
     def _paint(self):
-        color = {"syncing": theme.ACCENT.name(), "error": theme.DANGER.name()}.get(self.state, theme.TEXT.name())
+        plain = theme.ON_DARK if getattr(self, "on_dark", False) else theme.TEXT        # (white over a dark picture)
+        color = {"syncing": plain.name(), "error": theme.DANGER.name()}.get(self.state, plain.name())
         base = icons.icon("sync", color)
         if not self.angle:
             self.setIcon(base)

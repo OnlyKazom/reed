@@ -24,6 +24,8 @@ HOVER = "rgba(58, 55, 51, 0.07)"
 PRESSED = "rgba(58, 55, 51, 0.13)"
 BORDER = "rgba(58, 55, 51, 0.22)"
 ACCENT = INK                            # marks what's hovered, selected or active
+ON_DARK = QColor("#ffffff")             # text and icons over a dark part of a background picture
+ON_DARK_DIM = QColor("#e4dfd6")
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 
 
@@ -117,6 +119,7 @@ QLineEdit {{
 }}
 QLineEdit:focus {{ border: 1px solid {accent_rgba(0.7)}; background: rgba(58, 55, 51, 0.09); }}
 QLineEdit#pageField {{ padding: 4px 4px; }}
+QLineEdit[onDark="true"] {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.38); }}
 QDateEdit {{
     background: rgba(58, 55, 51, 0.06); border: 1px solid {BORDER}; border-radius: 9px; padding: 5px 8px;
 }}

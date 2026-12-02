@@ -72,6 +72,34 @@ class BackgroundTest(unittest.TestCase):
         self.assertFalse(os.path.exists(background_path()))
         self.assertEqual(self.corner().rgb(), theme.PAPER.rgb())
 
+    def use_picture(self, color):
+        picture = os.path.join(SANDBOX, "picture.png")
+        img = QImage(300, 200, QImage.Format_RGB32)
+        img.fill(color)
+        img.save(picture)
+        chosen = QFileDialog.getOpenFileName
+        QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (picture, ""))
+        try:
+            self.win.library._choose_picture()
+        finally:
+            QFileDialog.getOpenFileName = chosen
+        settle()
+
+    def test_text_on_the_background_turns_white_over_a_dark_picture(self):
+        lib = self.win.library
+        self.assertFalse(lib.dark_behind(lib.title))
+        lib.pictureFadeChanged.emit(0.35)                        # the usual fade (the test before may have left it high)
+        self.use_picture(QColor(15, 18, 30))                     # night: even under the paper wash it's dark
+        self.assertTrue(lib.dark_behind(lib.title))
+        self.assertIn(theme.ON_DARK.name(), lib.title.styleSheet())
+        self.assertTrue(lib.search.property("onDark"))
+        self.use_picture(QColor(235, 230, 215))                  # a light picture: back to ink
+        self.assertFalse(lib.dark_behind(lib.title))
+        self.assertEqual(lib.title.styleSheet(), "")
+        self.assertFalse(lib.search.property("onDark"))
+        self.win.library._remove_picture()
+        settle()
+
 
 if __name__ == "__main__":
     unittest.main()

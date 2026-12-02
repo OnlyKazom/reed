@@ -2,8 +2,8 @@
 import os
 import sys
 
-from PySide6.QtCore import QEvent, QSettings, Qt
-from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPixmap
+from PySide6.QtCore import QEvent, QRect, QSettings, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QImage, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QProgressBar, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -18,28 +18,65 @@ from reed.transition import Transition
 
 class Backdrop(QWidget):
     """The window's background: plain paper, or the picture you chose, filling the window, with a wash of
-    paper over it so text and pages stay easy to read (how strong: Settings → Picture fade)."""
+    paper over it (how strong: Settings → Picture fade). It can tell how dark it is behind any spot, so text
+    drawn straight on it can turn white where the picture is dark (luminance)."""
+    changed = Signal()            # the picture, its fade or the window size changed: what's dark may have too
 
     def __init__(self, fade: float, parent=None):
         super().__init__(parent)
         self.fade = fade
         self._picture = None
         self._scaled = None
+        self._small = None        # a tiny copy of what's painted, to measure brightness from
         self.reload()
 
     def reload(self):
-        pm = QPixmap(background_path()) if os.path.exists(background_path()) else QPixmap()
+        # (through QImage: QPixmap(path) is cached by file name, and a new picture is saved under the same one)
+        pm = QPixmap.fromImage(QImage(background_path())) if os.path.exists(background_path()) else QPixmap()
         self._picture = None if pm.isNull() else pm
-        self._scaled = None
+        self._scaled = self._small = None
         self.update()
+        self.changed.emit()
 
     def set_fade(self, value: float):
         self.fade = value
+        self._small = None
         self.update()
+        self.changed.emit()
 
     def resizeEvent(self, event):
-        self._scaled = None
+        self._scaled = self._small = None
         super().resizeEvent(event)
+        self.changed.emit()
+
+    def luminance(self, rect: QRect) -> float:
+        """How bright the background is under rect (in this widget's coordinates): 0 black … 1 white."""
+        if self._picture is None or self.width() <= 0 or self.height() <= 0:
+            return theme.PAPER.lightnessF()
+        if self._small is None:                                   # the picture as painted, washed, 96 px wide
+            w = 96
+            h = max(1, round(w * self.height() / self.width()))
+            big = self._picture.toImage().scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            img = big.copy((big.width() - w) // 2, (big.height() - h) // 2, w, h).convertToFormat(QImage.Format_RGB32)
+            p = QPainter(img)
+            wash = QColor(theme.PAPER)
+            wash.setAlphaF(self.fade)
+            p.fillRect(img.rect(), wash)
+            p.end()
+            self._small = img
+        img = self._small
+        sx, sy = img.width() / self.width(), img.height() / self.height()
+        r = QRect(int(rect.left() * sx), int(rect.top() * sy), max(1, int(rect.width() * sx)), max(1, int(rect.height() * sy)))
+        r = r.intersected(img.rect())
+        if r.isEmpty():
+            return theme.PAPER.lightnessF()
+        total = n = 0
+        for y in range(r.top(), r.bottom() + 1):
+            for x in range(r.left(), r.right() + 1):
+                c = img.pixelColor(x, y)
+                total += 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF()
+                n += 1
+        return total / n
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -119,6 +156,7 @@ class MainWindow(QMainWindow):
         self.library.openRequested.connect(self.open_pdf)
         self.library.pictureFadeChanged.connect(self._set_picture_fade)
         self.library.pictureChanged.connect(self.backdrop.reload)
+        self.backdrop.changed.connect(self.library.retint)
         self.reader.backRequested.connect(self.show_library)
         self.busy = BusyPill(self.backdrop)
         self._conversion = None
