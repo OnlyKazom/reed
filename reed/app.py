@@ -16,6 +16,9 @@ from reed.reader import ReaderView
 from reed.transition import Transition
 
 
+FROST_RADIUS = 20       # how blurred the picture is behind glassy panels (px)
+
+
 class Backdrop(QWidget):
     """The window's background: plain paper, or the picture you chose, at full strength, filling the window.
     It can tell how dark it is behind any spot, so text drawn straight on it can turn white where the picture
@@ -71,18 +74,26 @@ class Backdrop(QWidget):
         the glass of a see-through panel. Does nothing without a picture (plain paper looks the same blurred)."""
         if self._picture is None or self.width() <= 0 or not self.isAncestorOf(widget):
             return
-        if self._frost is None:          # shrunk to 1/28 and stretched back up in two smooth steps: frosted, no blocks
-            w = max(6, self.width() // 28)
-            h = max(6, self.height() // 28)
-            big = self._picture.toImage().scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            tiny = big.copy((big.width() - w) // 2, (big.height() - h) // 2, w, h)
-            self._frost = QPixmap.fromImage(tiny.scaled(w * 5, h * 5, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+        if self._frost is None:
+            self._frost = self._make_frost()
         at = widget.mapTo(self, widget.rect().topLeft())
         p.save()
         p.setClipPath(clip)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.drawPixmap(QRect(-at.x(), -at.y(), self.width(), self.height()), self._frost)
         p.restore()
+
+    def _make_frost(self) -> QPixmap:
+        """The picture as it covers the window, with a real Gaussian blur (frosted glass). Worked out at a quarter
+        of the window's size, which is plenty: after the blur there's no detail left to lose by stretching it."""
+        from PIL import Image, ImageFilter
+        w, h = max(8, self.width() // 4), max(8, self.height() // 4)
+        big = self._picture.toImage().scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        small = big.copy((big.width() - w) // 2, (big.height() - h) // 2, w, h).convertToFormat(QImage.Format_RGBA8888)
+        im = Image.frombuffer("RGBA", (w, h), bytes(small.constBits()), "raw", "RGBA", small.bytesPerLine(), 1)
+        im = im.filter(ImageFilter.GaussianBlur(radius=FROST_RADIUS / 4))
+        data = im.tobytes()
+        return QPixmap.fromImage(QImage(data, w, h, 4 * w, QImage.Format_RGBA8888).copy())
 
     def paintEvent(self, event):
         p = QPainter(self)
