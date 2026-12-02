@@ -92,6 +92,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,6 +104,9 @@ import app.reed.data.LibraryStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+
+private const val EDGE_DP = 36f           // dragging this close to an edge of the board (or a column) scrolls it…
+private const val EDGE_SPEED_DP = 9f      // …this many dp per frame right at the edge (much less further in)
 
 private sealed class LibDialog {
     object NewFolder : LibDialog()
@@ -769,18 +773,25 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
     LaunchedEffect(folder.id) {
         snapshotFlow { drag.item to drag.pos }.collect { (item, p) -> drag.indicator = item?.let { target(it, p)?.second } }
     }
-    // auto-scroll when dragging near an edge
+    // auto-scroll when dragging near an edge: slowly at first, faster the closer you get, so aiming at a spot
+    // near the edge (the first groups at a column's top) doesn't race the column away
+    val density = LocalDensity.current.density
+    fun edgeSpeed(inside: Float): Float {          // inside: how far the finger is from the edge, into the view (px)
+        val zone = EDGE_DP * density
+        return if (inside >= zone) 0f else ((zone - inside) / zone).coerceAtMost(1f).let { it * it } * EDGE_SPEED_DP * density
+    }
     LaunchedEffect(folder.id, drag.item) {
         while (drag.item != null) {
             val p = drag.pos
             val vp = geo.viewport
             if (vp != Rect.Zero) {
-                if (p.x > vp.right - 60) hs.scrollBy(18f)
-                if (p.x < vp.left + 60) hs.scrollBy(-18f)
+                val dx = edgeSpeed(vp.right - p.x) - edgeSpeed(p.x - vp.left)
+                if (dx != 0f) hs.scrollBy(dx)
             }
             geo.columns.entries.firstOrNull { p.x in it.value.left..it.value.right }?.let { (ci, r) ->
                 val list = geo.lists[ci]
-                if (list != null) { if (p.y > r.bottom - 70) list.scrollBy(16f); if (p.y < r.top + 70) list.scrollBy(-16f) }
+                val dy = edgeSpeed(r.bottom - p.y) - edgeSpeed(p.y - r.top)
+                if (list != null && dy != 0f) list.scrollBy(dy)
             }
             drag.item?.let { drag.indicator = target(it, drag.pos)?.second }     // the board may have moved under a still finger
             delay(16)
