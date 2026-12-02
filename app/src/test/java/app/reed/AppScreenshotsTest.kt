@@ -222,6 +222,34 @@ class AppScreenshotsTest {
     }
 
     @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    private fun picture(color: Int): File {
+        val file = File(TestSupport.shots, "picture-source.png")
+        val bmp = android.graphics.Bitmap.createBitmap(800, 500, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        c.drawColor(color)
+        val paint = android.graphics.Paint().apply { this.color = android.graphics.Color.rgb(240, 200, 120) }
+        for (k in 0 until 60) c.drawRect((k * 53 % 800).toFloat(), (220 + k * 37 % 280).toFloat(), (k * 53 % 800 + 8).toFloat(), (220 + k * 37 % 280 + 10).toFloat(), paint)
+        file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        return file
+    }
+
+    /** Over a dark background picture, the header and folder names turn white; over a light one they stay ink. */
+    @Test @org.robolectric.annotation.Config(qualifiers = "w1280dp-h800dp-land-xhdpi") fun darkPicture() {
+        val data = AppData.get(ApplicationProvider.getApplicationContext())
+        val header = androidx.compose.ui.geometry.Rect(20f, 10f, 300f, 100f)
+        compose.runOnUiThread { data.changePictureFade(0.35f); assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(16, 18, 34))))) }
+        compose.waitForIdle()
+        assertTrue("dark behind the header", data.darkBehind(header))
+        shot("08-library-dark-picture")
+        compose.runOnUiThread { assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(235, 230, 215))))) }
+        compose.waitForIdle()
+        assertFalse("light behind the header", data.darkBehind(header))
+        shot("09-library-light-picture")
+        compose.runOnUiThread { data.setBackground(null) }
+        compose.waitForIdle()
+        assertTrue(data.background == null)
+    }
+
     @Test fun phone() {
         compose.waitForIdle()
         shot("06-phone-home")

@@ -4,7 +4,19 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PathMeasure
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import app.reed.data.AppData
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -97,3 +109,25 @@ fun tone(density: Float, alpha: Float = 1f): ShaderBrush {
 
 private fun Color.toArgbInt(): Int = android.graphics.Color.argb((alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt())
 
+
+/** Inside [OnPicture]: is the background picture dark here? Then text and icons are drawn white. */
+val LocalOnDark = compositionLocalOf { false }
+
+/** Ink for text and icons drawn straight on the background: white where the picture behind is dark. */
+@Composable fun onInk() = if (LocalOnDark.current) Reed.onDark else Reed.text
+@Composable fun onInkDim() = if (LocalOnDark.current) Reed.onDarkDim else Reed.dim
+
+/** Whether the background picture is dark behind an element: give it the returned modifier. */
+@Composable
+fun rememberOnDark(data: AppData): Pair<Modifier, Boolean> {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val dark = data.darkBehind(bounds)
+    return Modifier.onGloballyPositioned { bounds = it.boundsInRoot() } to dark
+}
+
+/** Measures where [content] sits; inside it, [onInk] / [onInkDim] (and [IconBtn]'s tint) follow the picture behind. */
+@Composable
+fun OnPicture(data: AppData, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val (measure, dark) = rememberOnDark(data)
+    Box(modifier.then(measure)) { CompositionLocalProvider(LocalOnDark provides dark) { content() } }
+}

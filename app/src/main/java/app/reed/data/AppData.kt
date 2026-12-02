@@ -390,6 +390,43 @@ class AppData private constructor(context: Context) {
         prefs.edit().putFloat("picture_fade", pictureFade).apply()
     }
 
+    /** The window's size in px (set where the background is drawn): where the picture lies, to measure it. */
+    var windowSize by mutableStateOf(0 to 0)
+
+    private var lumaKey: Any? = null
+    private var luma = FloatArray(0)
+    private var lumaW = 0
+    private var lumaH = 0
+
+    /** Is the background dark behind [r] (window px)? Then text drawn straight on it is drawn white.
+     *  Reads Compose state (the picture, its fade, the window size), so callers follow changes. */
+    fun darkBehind(r: androidx.compose.ui.geometry.Rect): Boolean {
+        val bmp = background ?: return false
+        val (ww, wh) = windowSize
+        if (ww <= 0 || wh <= 0 || r.isEmpty) return false
+        val key = Triple(bmp, pictureFade, windowSize)
+        if (key != lumaKey) {                         // the picture as it covers the window, washed with paper, 64 px wide
+            val scale = maxOf(ww.toFloat() / bmp.width, wh.toFloat() / bmp.height)
+            val sw = (ww / scale).toInt().coerceIn(1, bmp.width); val sh = (wh / scale).toInt().coerceIn(1, bmp.height)
+            val part = Bitmap.createBitmap(bmp, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh)
+            lumaW = 64; lumaH = maxOf(1, 64 * wh / ww)
+            val small = Bitmap.createScaledBitmap(part, lumaW, lumaH, true)
+            val px = IntArray(lumaW * lumaH).also { small.getPixels(it, 0, lumaW, 0, 0, lumaW, lumaH) }
+            val paper = 0.94f
+            luma = FloatArray(px.size) { k ->
+                val c = px[k]
+                val l = (0.2126f * ((c shr 16) and 255) + 0.7152f * ((c shr 8) and 255) + 0.0722f * (c and 255)) / 255f
+                l * (1 - pictureFade) + paper * pictureFade
+            }
+            lumaKey = key
+        }
+        val x0 = (r.left / ww * lumaW).toInt().coerceIn(0, lumaW - 1); val x1 = (r.right / ww * lumaW).toInt().coerceIn(x0, lumaW - 1)
+        val y0 = (r.top / wh * lumaH).toInt().coerceIn(0, lumaH - 1); val y1 = (r.bottom / wh * lumaH).toInt().coerceIn(y0, lumaH - 1)
+        var sum = 0f; var n = 0
+        for (y in y0..y1) for (x in x0..x1) { sum += luma[y * lumaW + x]; n++ }
+        return sum / n < 0.45f
+    }
+
     // ------------------------------------------------------------------ files moving around
 
     /** Files were copied / renamed / deleted: reading positions, ink and recents follow them. */

@@ -90,7 +90,7 @@ import app.reed.data.AppData
 @Composable
 fun IconBtn(
     icon: String, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    selected: Boolean = false, enabled: Boolean = true, tint: Color = Reed.text, size: Dp = 44.dp, onLongClick: (() -> Unit)? = null,
+    selected: Boolean = false, enabled: Boolean = true, tint: Color = onInk(), size: Dp = 44.dp, onLongClick: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current.density
     val dots = remember(density) { tone(density, 0.85f) }

@@ -293,21 +293,22 @@ private fun Header(
     if (syncDialog) SyncDialog(data) { syncDialog = false }
     Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
         if (folder != null) {
-            IconBtn("back", "All folders", onBack)
+            OnPicture(data) { IconBtn("back", "All folders", onBack) }
             if (folder.emoji.isNotEmpty()) Text(folder.emoji, fontSize = 26.sp, modifier = Modifier.padding(start = 4.dp, end = 6.dp))
-            Text(folder.name, style = Reed.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).clickable(onClick = onCustomize).padding(start = if (folder.emoji.isEmpty()) 6.dp else 0.dp))
+            val (measure, dark) = rememberOnDark(data)            // white over a dark background picture
+            Text(folder.name, style = Reed.title.copy(color = if (dark) Reed.onDark else Reed.text), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).then(measure).clickable(onClick = onCustomize).padding(start = if (folder.emoji.isEmpty()) 6.dp else 0.dp))
             Spacer(Modifier.weight(1f))
             if (wide) {
-                IconBtn("file", "Add files", onAddFiles)
-                IconBtn("group-plus", "New group", onNewGroup)
-                IconBtn("columns", "New column", onNewColumn)
-                IconBtn("edit", "Customize folder", onCustomize)
+                OnPicture(data) { IconBtn("file", "Add files", onAddFiles) }
+                OnPicture(data) { IconBtn("group-plus", "New group", onNewGroup) }
+                OnPicture(data) { IconBtn("columns", "New column", onNewColumn) }
+                OnPicture(data) { IconBtn("edit", "Customize folder", onCustomize) }
             } else {
                 // phones: keep the folder name readable, folder actions go in one menu
                 var more by remember { mutableStateOf(false) }
                 Box {
-                    IconBtn("more", "Folder actions", { more = true })
+                    OnPicture(data) { IconBtn("more", "Folder actions", { more = true }) }
                     ReedMenu(more, { more = false }) {
                         DropdownMenuItem({ Text("Add files…", color = Reed.text) }, { more = false; onAddFiles() })
                         DropdownMenuItem({ Text("New group…", color = Reed.text) }, { more = false; onNewGroup() })
@@ -317,18 +318,19 @@ private fun Header(
                 }
             }
         } else {
-            Text("Library", style = Reed.title, modifier = Modifier.padding(start = 16.dp))
+            val (measure, dark) = rememberOnDark(data)            // white over a dark background picture
+            Text("Library", style = Reed.title.copy(color = if (dark) Reed.onDark else Reed.text), modifier = Modifier.padding(start = 16.dp).then(measure))
             Spacer(Modifier.weight(1f))
-            SearchField(search, onSearch, Modifier.width(if (wide) 280.dp else 180.dp))
+            OnPicture(data) { SearchField(search, onSearch, Modifier.width(if (wide) 280.dp else 180.dp)) }
             Spacer(Modifier.width(6.dp))
-            IconBtn("folder-plus", "New folder", onNewFolder)
-            IconBtn("import", "Import a folder", onImportFolder)
+            OnPicture(data) { IconBtn("folder-plus", "New folder", onNewFolder) }
+            OnPicture(data) { IconBtn("import", "Import a folder", onImportFolder) }
         }
-        if (data.sync.paired) SyncButton(data) { syncDialog = true }      // tap: sync now · hold: the sync window
-        if (!wide) IconBtn("checklist", if (folder == null) "Deadlines" else "To-do", onPlanner)
-        if (!wide) IconBtn("clock", "Recently opened", onRecents)
+        if (data.sync.paired) OnPicture(data) { SyncButton(data) { syncDialog = true } }      // tap: sync now · hold: the sync window
+        if (!wide) OnPicture(data) { IconBtn("checklist", if (folder == null) "Deadlines" else "To-do", onPlanner) }
+        if (!wide) OnPicture(data) { IconBtn("clock", "Recently opened", onRecents) }
         Box {
-            IconBtn("sliders", "Settings", { settings = true })
+            OnPicture(data) { IconBtn("sliders", "Settings", { settings = true }) }
             ReedMenu(settings, { settings = false }) {
                 SettingSwitch("Animate opening files", data, "animations", true)
                 HorizontalDivider(color = Reed.ink(0.2f))
@@ -367,7 +369,7 @@ private fun SyncButton(data: AppData, onLongClick: () -> Unit) {
     val tint = when (s.state) {
         app.reed.sync.SyncManager.State.SYNCING -> Reed.ink
         app.reed.sync.SyncManager.State.ERROR -> Reed.danger
-        else -> Reed.dim
+        else -> onInkDim()
     }
     IconBtn("sync", s.message.ifEmpty { "Sync" }, {
         if (s.state != app.reed.sync.SyncManager.State.SYNCING) { tapped = true; s.syncNow() }
@@ -529,13 +531,13 @@ private fun SettingSwitch(label: String, data: AppData, key: String, def: Boolea
 
 @Composable
 fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "Search your library…") {
-    Row(modifier.height(42.dp).clip(RoundedCornerShape(12.dp)).background(Reed.wash).border(1.dp, Reed.border, RoundedCornerShape(12.dp))
+    Row(modifier.height(42.dp).clip(RoundedCornerShape(12.dp)).background(if (LocalOnDark.current) Color(0x24FFFFFF) else Reed.wash).border(1.dp, if (LocalOnDark.current) Color(0x61FFFFFF) else Reed.border, RoundedCornerShape(12.dp))
         .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(ReedIcons.get("search"), null, Modifier.size(18.dp), tint = Reed.dim)
+        Icon(ReedIcons.get("search"), null, Modifier.size(18.dp), tint = onInkDim())
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text(placeholder, style = Reed.body.copy(color = Reed.dim), maxLines = 1)
-            BasicTextField(value, onChange, singleLine = true, textStyle = Reed.body, cursorBrush = SolidColor(Reed.accent), modifier = Modifier.fillMaxWidth())
+            if (value.isEmpty()) Text(placeholder, style = Reed.body.copy(color = onInkDim()), maxLines = 1)
+            BasicTextField(value, onChange, singleLine = true, textStyle = Reed.body.copy(color = onInk()), cursorBrush = SolidColor(onInk()), modifier = Modifier.fillMaxWidth())
         }
         if (value.isNotEmpty()) IconBtn("close", "Clear", { onChange("") }, size = 30.dp, tint = Reed.dim)
     }
@@ -590,13 +592,15 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
                 Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     FolderArt(hexColor(f.color), f.emoji, Modifier.fillMaxWidth().height(130.dp), open = open)
                     Gap(8.dp)
-                    Text(f.name, style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 26.dp))
+                    val (measure, dark) = rememberOnDark(data)        // white over a dark background picture
+                    Text(f.name, style = Reed.body.copy(color = if (dark) Reed.onDark else Reed.text), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 26.dp).then(measure))
                     val n = store.files(f).size
-                    Text(if (target) "Drop to add" else "$n file${if (n == 1) "" else "s"}", style = Reed.small)
+                    Text(if (target) "Drop to add" else "$n file${if (n == 1) "" else "s"}", style = Reed.small.copy(color = if (dark) Reed.onDarkDim else Reed.dim))
                 }
                 // options sit beside the name, not floating over the folder art
                 Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 18.dp)) {
-                    IconBtn("more", "Folder options", { menu = true }, size = 36.dp, tint = Reed.dim)
+                    OnPicture(data) { IconBtn("more", "Folder options", { menu = true }, size = 36.dp, tint = onInkDim()) }
                     ReedMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text("Open", color = Reed.text) }, { menu = false; onOpenFolder(f.id) })
                         DropdownMenuItem({ Text("Customize…", color = Reed.text) }, { menu = false; onDialog(LibDialog.Customize(f.id)) })
@@ -607,12 +611,13 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
         }
         item {
             Box(Modifier.height(206.dp).clip(RoundedCornerShape(18.dp)).clickable { onDialog(LibDialog.NewFolder) }, contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(120.dp, 110.dp).border(1.5.dp, Reed.border, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
-                        Text("+", fontSize = 34.sp, color = Reed.dim)
+                val (measure, dark) = rememberOnDark(data)            // white over a dark background picture
+                Column(measure, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(120.dp, 110.dp).border(1.5.dp, if (dark) Reed.onDarkDim else Reed.border, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+                        Text("+", fontSize = 34.sp, color = if (dark) Reed.onDarkDim else Reed.dim)
                     }
                     Gap(10.dp)
-                    Text("New folder", style = Reed.small)
+                    Text("New folder", style = Reed.small.copy(color = if (dark) Reed.onDarkDim else Reed.dim))
                 }
             }
         }
@@ -915,21 +920,29 @@ private fun SearchResults(data: AppData, query: String, onOpen: (String) -> Unit
     }
     data.recents().filter { it !in seen && match(Formats.displayName(it)) }.forEach { files += it to "Recently opened" }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
-        if (folders.isEmpty() && files.isEmpty()) item { Text("Nothing in your library matches “$query”.", style = Reed.small, modifier = Modifier.padding(30.dp)) }
-        if (folders.isNotEmpty()) item { Text("Folders", style = Reed.small, modifier = Modifier.padding(10.dp)) }
+        if (folders.isEmpty() && files.isEmpty()) item { OnPicture(data) { Text("Nothing in your library matches “$query”.", style = Reed.small.copy(color = onInkDim()), modifier = Modifier.padding(30.dp)) } }
+        if (folders.isNotEmpty()) item { OnPicture(data) { Text("Folders", style = Reed.small.copy(color = onInkDim()), modifier = Modifier.padding(10.dp)) } }
         items(folders, key = { "f" + it.id }) { f ->
-            Row(Modifier.fillMaxWidth().height(62.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpenFolder(f.id) }, verticalAlignment = Alignment.CenterVertically) {
+            val (measure, dark) = rememberOnDark(data)
+            Row(Modifier.fillMaxWidth().height(62.dp).then(measure).clip(RoundedCornerShape(10.dp)).clickable { onOpenFolder(f.id) }, verticalAlignment = Alignment.CenterVertically) {
                 FolderArt(hexColor(f.color), "", Modifier.size(52.dp, 46.dp))
                 Spacer(Modifier.width(12.dp))
-                Column { Text(f.name, style = Reed.body); Text("${store.files(f).size} files", style = Reed.small) }
+                Column {
+                    Text(f.name, style = Reed.body.copy(color = if (dark) Reed.onDark else Reed.text))
+                    Text("${store.files(f).size} files", style = Reed.small.copy(color = if (dark) Reed.onDarkDim else Reed.dim))
+                }
             }
         }
-        if (files.isNotEmpty()) item { Text("Files", style = Reed.small, modifier = Modifier.padding(10.dp)) }
+        if (files.isNotEmpty()) item { OnPicture(data) { Text("Files", style = Reed.small.copy(color = onInkDim()), modifier = Modifier.padding(10.dp)) } }
         items(files.take(200), key = { "p" + it.first }) { (p, where) ->
-            Row(Modifier.fillMaxWidth().height(62.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpen(p) }, verticalAlignment = Alignment.CenterVertically) {
+            val (measure, dark) = rememberOnDark(data)
+            Row(Modifier.fillMaxWidth().height(62.dp).then(measure).clip(RoundedCornerShape(10.dp)).clickable { onOpen(p) }, verticalAlignment = Alignment.CenterVertically) {
                 Thumb(p, Modifier.padding(start = 10.dp).size(34.dp, 46.dp))
                 Spacer(Modifier.width(14.dp))
-                Column { Text(Formats.displayName(p), style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(where, style = Reed.small, maxLines = 1) }
+                Column {
+                    Text(Formats.displayName(p), style = Reed.body.copy(color = if (dark) Reed.onDark else Reed.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(where, style = Reed.small.copy(color = if (dark) Reed.onDarkDim else Reed.dim), maxLines = 1)
+                }
             }
         }
     }

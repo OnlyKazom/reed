@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import app.reed.data.AppData
@@ -101,7 +102,7 @@ private fun App(data: AppData, openRequest: androidx.compose.runtime.MutableStat
     // plain paper, or the picture you chose (Settings), filling the window, washed over with paper so text stays easy to read
     val bitmap = data.background
     val picture = remember(bitmap) { bitmap?.asImageBitmap() }
-    Box(Modifier.fillMaxSize().dragFingers(drag).drawBehind {
+    Box(Modifier.fillMaxSize().dragFingers(drag).onSizeChanged { data.windowSize = it.width to it.height }.drawBehind {
         if (picture == null) { drawRect(Reed.paper); return@drawBehind }
         val scale = maxOf(size.width / picture.width, size.height / picture.height)
         val w = picture.width * scale; val h = picture.height * scale

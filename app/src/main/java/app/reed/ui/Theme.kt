@@ -33,6 +33,8 @@ object Reed {
     val hover = Color(0x123A3733)
     val wash = Color(0x0F3A3733)            // input fields and soft fills
     val danger = Color(0xFFB9473F)           // red ink: late deadlines, deleting
+    val onDark = Color.White                 // text and icons over a dark part of a background picture
+    val onDarkDim = Color(0xFFE4DFD6)
 
     val title = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = text)
     val heading = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = text)
