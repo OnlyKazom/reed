@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT))   // dark icons on paper
         val data = AppData.get(this)
+        Reed.panelOpacity = 1f - data.float("panel_transparency", 0.12f)
         handleIntent(intent)
         setContent {
             ReedTheme { App(data, openRequest) }
@@ -108,7 +109,6 @@ private fun App(data: AppData, openRequest: androidx.compose.runtime.MutableStat
         val w = picture.width * scale; val h = picture.height * scale
         drawImage(picture, dstOffset = IntOffset(((size.width - w) / 2).roundToInt(), ((size.height - h) / 2).roundToInt()),
             dstSize = IntSize(w.roundToInt(), h.roundToInt()))
-        drawRect(Reed.paper.copy(alpha = data.pictureFade))
     }) {
         AnimatedContent(reading, label = "screen", transitionSpec = {
             if (!animate) fadeIn(tween(0)) togetherWith fadeOut(tween(0))

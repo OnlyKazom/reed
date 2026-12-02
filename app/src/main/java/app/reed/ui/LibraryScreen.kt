@@ -335,13 +335,13 @@ private fun Header(
                 SettingSwitch("Animate opening files", data, "animations", true)
                 HorizontalDivider(color = Reed.ink(0.2f))
                 DropdownMenuItem({ Text("Background picture…", color = Reed.text) }, { settings = false; pickPicture.launch("image/*") })
-                if (data.background != null) {
+                if (data.background != null)
                     DropdownMenuItem({ Text("No picture (plain paper)", color = Reed.text) }, { settings = false; data.setBackground(null) })
-                    Text("Picture fade", style = Reed.small, modifier = Modifier.padding(start = 16.dp, top = 6.dp))
-                    Slider(data.pictureFade, { data.changePictureFade(it) }, valueRange = 0f..0.85f,
-                        modifier = Modifier.width(240.dp).padding(horizontal = 12.dp),
-                        colors = SliderDefaults.colors(thumbColor = Reed.ink, activeTrackColor = Reed.ink, inactiveTrackColor = Reed.ink(0.2f)))
-                }
+                // how see-through bars, panels, columns and menus are
+                Text("Panel transparency", style = Reed.small, modifier = Modifier.padding(start = 16.dp, top = 6.dp))
+                Slider(1f - Reed.panelOpacity, { Reed.panelOpacity = 1f - it; data.setFloat("panel_transparency", it) }, valueRange = 0f..0.7f,
+                    modifier = Modifier.width(240.dp).padding(horizontal = 12.dp),
+                    colors = SliderDefaults.colors(thumbColor = Reed.ink, activeTrackColor = Reed.ink, inactiveTrackColor = Reed.ink(0.2f)))
                 HorizontalDivider(color = Reed.ink(0.2f), modifier = Modifier.padding(top = 4.dp))
                 DropdownMenuItem({ Text("Sync with computer…", color = Reed.text) }, { settings = false; syncDialog = true })
                 DropdownMenuItem({ Text("Gestures & pen", color = Reed.text) }, { settings = false; onHelp() })

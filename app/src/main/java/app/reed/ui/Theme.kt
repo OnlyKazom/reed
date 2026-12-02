@@ -3,6 +3,9 @@ package app.reed.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
@@ -22,12 +25,14 @@ object Reed {
     val paper = Color(0xFFF3EFE6)            // the window (or a picture you choose, washed over with it)
     val sheet = Color(0xFFFBF9F4)            // bars, panels, menus
     val backdrop = paper
-    /** Floating panels: paper, nearly opaque. */
-    val panel = sheet.copy(alpha = 0.97f)
-    val menu = sheet
+    /** How solid bars, panels, columns and menus are: Settings → Panel transparency. Compose state, so they follow at once. */
+    var panelOpacity by mutableFloatStateOf(0.88f)
+    /** Floating panels and menus: paper. */
+    val panel get() = sheet.copy(alpha = panelOpacity)
+    val menu get() = sheet.copy(alpha = panelOpacity)
     val panelSolid = sheet
     val frame = ink(0.88f)                  // the outline of panels, columns and menus
-    val card = sheet.copy(alpha = 0.82f)     // columns, side panels (a background picture shows a little)
+    val card get() = sheet.copy(alpha = panelOpacity)     // columns, side panels
     val groupCard = ink(0.035f)             // a group inside a column: a faint pencil wash
     val border = Color(0x383A3733)
     val hover = Color(0x123A3733)

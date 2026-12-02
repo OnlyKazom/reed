@@ -237,7 +237,7 @@ class AppScreenshotsTest {
     @Test @org.robolectric.annotation.Config(qualifiers = "w1280dp-h800dp-land-xhdpi") fun darkPicture() {
         val data = AppData.get(ApplicationProvider.getApplicationContext())
         val header = androidx.compose.ui.geometry.Rect(20f, 10f, 300f, 100f)
-        compose.runOnUiThread { data.changePictureFade(0.35f); assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(16, 18, 34))))) }
+        compose.runOnUiThread { assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(16, 18, 34))))) }
         compose.waitForIdle()
         assertTrue("dark behind the header", data.darkBehind(header))
         shot("08-library-dark-picture")

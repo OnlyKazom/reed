@@ -357,8 +357,6 @@ class AppData private constructor(context: Context) {
     private val backgroundFile get() = File(app.filesDir, "background")
     /** The picture, decoded about as big as the screen (null: plain paper). Compose state: the window follows it. */
     var background by mutableStateOf<Bitmap?>(loadBackground()); private set
-    /** How much paper is washed over the picture (0..0.85), so text stays easy to read over a busy one. */
-    var pictureFade by mutableStateOf(prefs.getFloat("picture_fade", 0.35f)); private set
 
     private fun loadBackground(): Bitmap? {
         val f = backgroundFile
@@ -385,10 +383,6 @@ class AppData private constructor(context: Context) {
         return true
     }
 
-    fun changePictureFade(v: Float) {
-        pictureFade = v.coerceIn(0f, 0.85f)
-        prefs.edit().putFloat("picture_fade", pictureFade).apply()
-    }
 
     /** The window's size in px (set where the background is drawn): where the picture lies, to measure it. */
     var windowSize by mutableStateOf(0 to 0)
@@ -399,24 +393,22 @@ class AppData private constructor(context: Context) {
     private var lumaH = 0
 
     /** Is the background dark behind [r] (window px)? Then text drawn straight on it is drawn white.
-     *  Reads Compose state (the picture, its fade, the window size), so callers follow changes. */
+     *  Reads Compose state (the picture, the window size), so callers follow changes. */
     fun darkBehind(r: androidx.compose.ui.geometry.Rect): Boolean {
         val bmp = background ?: return false
         val (ww, wh) = windowSize
         if (ww <= 0 || wh <= 0 || r.isEmpty) return false
-        val key = Triple(bmp, pictureFade, windowSize)
-        if (key != lumaKey) {                         // the picture as it covers the window, washed with paper, 64 px wide
+        val key = bmp to windowSize
+        if (key != lumaKey) {                         // the picture as it covers the window, 64 px wide
             val scale = maxOf(ww.toFloat() / bmp.width, wh.toFloat() / bmp.height)
             val sw = (ww / scale).toInt().coerceIn(1, bmp.width); val sh = (wh / scale).toInt().coerceIn(1, bmp.height)
             val part = Bitmap.createBitmap(bmp, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh)
             lumaW = 64; lumaH = maxOf(1, 64 * wh / ww)
             val small = Bitmap.createScaledBitmap(part, lumaW, lumaH, true)
             val px = IntArray(lumaW * lumaH).also { small.getPixels(it, 0, lumaW, 0, 0, lumaW, lumaH) }
-            val paper = 0.94f
             luma = FloatArray(px.size) { k ->
                 val c = px[k]
-                val l = (0.2126f * ((c shr 16) and 255) + 0.7152f * ((c shr 8) and 255) + 0.0722f * (c and 255)) / 255f
-                l * (1 - pictureFade) + paper * pictureFade
+                (0.2126f * ((c shr 16) and 255) + 0.7152f * ((c shr 8) and 255) + 0.0722f * (c and 255)) / 255f
             }
             lumaKey = key
         }
