@@ -638,7 +638,7 @@ class PdfCanvas(QAbstractScrollArea):
 
     def _paint_handles(self, p: QPainter):
         """A slim bar with a round grip at each end of the selected text; drag one to change the selection."""
-        color = QColor(theme.SECONDARY).darker(112)
+        color = QColor(34, 34, 36)          # a dark knob in a white ring shows on white paper and on night pages
         for end in (0, 1):
             h = self._handle(end)
             if h is None:

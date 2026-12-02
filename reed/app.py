@@ -94,7 +94,6 @@ class MainWindow(QMainWindow):
 
         self.library.openRequested.connect(self.open_pdf)
         self.library.opacityChanged.connect(self._set_opacity)
-        self.library.secondaryChanged.connect(self._set_secondary)
         self.reader.backRequested.connect(self.show_library)
         self.busy = BusyPill(self.backdrop)
         self._conversion = None
@@ -265,10 +264,6 @@ class MainWindow(QMainWindow):
                 self.reader.path = None                    # renamed / moved on the tablet: reopen it at its new place
                 self._open_now(moved[path])
 
-    def _set_secondary(self, color: str):
-        theme.set_secondary(color)
-        self.settings.setValue("secondary", color)
-
     def toggle_fullscreen(self):
         if self.isFullScreen():
             self.showNormal()
@@ -320,8 +315,7 @@ def main() -> int:
     QApplication.setApplicationName("reed")
     QApplication.setDesktopFileName("reed")
     app = QApplication(sys.argv)
-    settings = QSettings("reed", "reed")
-    theme.apply(app, settings.value("secondary") or settings.value("accent"))   # "accent": its name for one day
+    theme.apply(app)
     win = MainWindow()
     win.show()
     win.library.focus_main()

@@ -2,11 +2,10 @@
 import os
 import re
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl,
+from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
-from PySide6.QtGui import QAction, QColor, QConicalGradient, QDesktopServices, QFont, QFontMetrics, \
-    QKeySequence, QPainter, QPen
-from PySide6.QtWidgets import (QApplication, QColorDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLayout,
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QKeySequence, QPainter
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLayout,
                                QLineEdit, QMessageBox,
                                QPushButton, QScrollArea, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
                                QWidgetAction)
@@ -156,7 +155,7 @@ class FolderCard(_Draggable):
         hovered = self.underMouse()
         if hovered or self.drop_target:
             p.setPen(Qt.NoPen)
-            bg = theme.secondary(0.32 if self.drop_target else 0.14)
+            bg = theme.accent(0.18 if self.drop_target else 0.08)
             p.setBrush(bg)
             p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 16, 16)
         paint_folder(p, QRectF(14, 12, r.width() - 28, r.height() - 72), self.folder["color"],
@@ -183,7 +182,7 @@ class NewFolderCard(QPushButton):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(10, 10, -10, -42)
         pen = p.pen()
-        pen.setColor(theme.secondary(0.8 if self.underMouse() else 0.5))
+        pen.setColor(theme.accent(0.8 if self.underMouse() else 0.5))
         pen.setStyle(Qt.DashLine)
         pen.setWidthF(1.5)
         p.setPen(pen)
@@ -360,7 +359,7 @@ class RecentRow(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.secondary(0.18))
+            p.setBrush(theme.accent(0.09))
             p.drawRoundedRect(r, 10, 10)
         thumb = QRectF(8, (r.height() - 44) / 2, THUMB_W, 44)
         paint_thumb(p, thumb, self.board.view.thumbs.get(self.path))
@@ -514,7 +513,7 @@ class SearchRow(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.secondary(0.18))
+            p.setBrush(theme.accent(0.09))
             p.drawRoundedRect(r, 10, 10)
         icon = QRectF(10, 6, 42, r.height() - 12)
         if self.kind == "folder":
@@ -623,91 +622,9 @@ def tool_button(name, tip, slot=None):
     return b
 
 
-class ColourPicker(QWidget):
-    """Round colour swatches for the second colour; the last one opens a colour chooser."""
-    picked = Signal(str)
-    customRequested = Signal()
-    SIZE, GAP = 24, 9
-
-    def __init__(self, current: str):
-        super().__init__()
-        self.colors = [c for _, c in theme.SECONDARIES]
-        self.names = [n for n, _ in theme.SECONDARIES] + ["Choose any colour…"]
-        self.current = QColor(current).name()
-        self._hover = -1
-        n = len(self.names)
-        self.setFixedSize(n * self.SIZE + (n - 1) * self.GAP + 6, self.SIZE + 6)
-        self.setMouseTracking(True)
-        self.setCursor(Qt.PointingHandCursor)
-
-    def set_current(self, color: str):
-        self.current = QColor(color).name()
-        self.update()
-
-    def _rect(self, k):
-        return QRectF(3 + k * (self.SIZE + self.GAP), 3, self.SIZE, self.SIZE)
-
-    def _index_at(self, pos):
-        for k in range(len(self.names)):
-            if self._rect(k).adjusted(-4, -4, 4, 4).contains(pos):
-                return k
-        return -1
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        custom = self.current not in self.colors
-        for k in range(len(self.names)):
-            r = self._rect(k)
-            chosen = (k == len(self.colors)) if custom else (k < len(self.colors) and self.colors[k] == self.current)
-            if k < len(self.colors):
-                brush = QColor(self.colors[k])
-            elif custom:
-                brush = QColor(self.current)
-            else:                                        # a little colour wheel
-                brush = QConicalGradient(r.center(), 90)
-                for i, c in enumerate(self.colors + self.colors[:1]):
-                    brush.setColorAt(i / len(self.colors), QColor(c))
-            if chosen:
-                p.setPen(QPen(theme.TEXT, 2))
-                p.setBrush(Qt.NoBrush)
-                p.drawEllipse(r.adjusted(1, 1, -1, -1))
-                r = r.adjusted(5, 5, -5, -5)
-            elif k == self._hover:
-                r = r.adjusted(-1.5, -1.5, 1.5, 1.5)
-            p.setPen(Qt.NoPen)
-            p.setBrush(brush)
-            p.drawEllipse(r)
-            if k == len(self.colors) and not custom:     # "+" on the wheel
-                p.setPen(QPen(QColor(40, 30, 24, 210), 2, Qt.SolidLine, Qt.RoundCap))
-                c = r.center()
-                p.drawLine(c + QPointF(-5, 0), c + QPointF(5, 0))
-                p.drawLine(c + QPointF(0, -5), c + QPointF(0, 5))
-
-    def mouseMoveEvent(self, event):
-        k = self._index_at(event.position())
-        if k != self._hover:
-            self._hover = k
-            self.setToolTip(self.names[k] if k >= 0 else "")
-            self.update()
-
-    def leaveEvent(self, event):
-        self._hover = -1
-        self.update()
-
-    def mouseReleaseEvent(self, event):
-        k = self._index_at(event.position())
-        if 0 <= k < len(self.colors):
-            self.set_current(self.colors[k])
-            self.picked.emit(self.colors[k])
-        elif k == len(self.colors):
-            self.customRequested.emit()
-
-
 class LibraryView(QWidget):
     openRequested = Signal(str)
     opacityChanged = Signal(float)
-    secondaryChanged = Signal(str)
     helpRequested = Signal()
 
     def __init__(self, settings, parent=None):
@@ -1116,12 +1033,6 @@ class LibraryView(QWidget):
 
     # ------------------------------------------------------------------ settings
 
-    def _choose_secondary(self, picker):
-        color = QColorDialog.getColor(QColor(theme.SECONDARY), self, "Frame colour")
-        if color.isValid():
-            picker.set_current(color.name())
-            self.secondaryChanged.emit(color.name())
-
     def _pair_tablet(self):
         from reed.syncbridge import PairDialog
         PairDialog(self).exec()
@@ -1145,12 +1056,6 @@ class LibraryView(QWidget):
         slider.setMinimumWidth(200)
         slider.valueChanged.connect(lambda v: self.opacityChanged.emit(1 - v / 100))
         lay.addWidget(slider)
-        lay.addSpacing(10)
-        lay.addWidget(QLabel("Frame colour", objectName="dim"))
-        picker = ColourPicker(theme.SECONDARY.name())
-        picker.picked.connect(self.secondaryChanged.emit)
-        picker.customRequested.connect(lambda: (menu.close(), QTimer.singleShot(0, lambda: self._choose_secondary(picker))))
-        lay.addWidget(picker)
         wa = QWidgetAction(menu)
         wa.setDefaultWidget(box)
         menu.addAction(wa)

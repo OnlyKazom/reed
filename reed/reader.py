@@ -151,7 +151,7 @@ class ContentsTree(QTreeWidget):
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(theme.secondary(0.22))
+            painter.setBrush(theme.accent(0.11))
             painter.drawRoundedRect(QRectF(option.rect).adjusted(2, 1, -2, -1), 7, 7)
             painter.restore()
         super().drawRow(painter, option, index)
@@ -196,7 +196,7 @@ class _EdgeGrip(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        p.setBrush(theme.secondary(0.9))
+        p.setBrush(theme.accent(0.9))
         h = min(56, self.height())
         p.drawRoundedRect(QRectF(self.width() / 2 - 2, (self.height() - h) / 2, 4, h), 2, 2)
 
@@ -500,7 +500,7 @@ class ReaderView(QWidget):
         while item is not None:            # mark the whole path: main chapter → … → where you are
             for col in (0, 1):
                 item.setData(col, Qt.FontRole, font)
-                item.setData(col, Qt.ForegroundRole, QColor(theme.SECONDARY))
+                item.setData(col, Qt.ForegroundRole, QColor(theme.ACCENT))
             self._toc_marked.append(item)
             main, item = item, item.parent()
         self.toc.scrollToItem(main, QAbstractItemView.PositionAtCenter)

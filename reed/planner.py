@@ -165,12 +165,12 @@ class RowDelegate(QStyledItemDelegate):
         hover = bool(option.state & self.panel.STATE_HOVER)
         if hover:
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.secondary(0.14))
+            p.setBrush(theme.accent(0.08))
             p.drawRoundedRect(r, 8, 8)
         done = bool(item.get("done"))
         ring = QRectF(r.left(), r.top(), RING_W, r.height())
         if not done and not anim.check_progress("plan:" + item["id"]):
-            p.setPen(QPen(theme.secondary(0.85 if hover else 0.55), 1.4))
+            p.setPen(QPen(theme.accent(0.85 if hover else 0.55), 1.4))
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(ring.center(), 7, 7)
         if paint_check(p, ring, done, False, "plan:" + item["id"]):
@@ -197,7 +197,7 @@ class RowDelegate(QStyledItemDelegate):
             date = QDate.fromString(item["date"], "yyyy-MM-dd").toString("ddd d MMM")
             p.drawText(QRectF(text_r.left(), text_r.center().y(), title_w, text_r.height() / 2 - 4), Qt.AlignLeft | Qt.AlignVCenter, date)
             pill = QRectF(text_r.right() - lw, r.center().y() - 11, lw, 22)
-            colors = {"late": (theme.DANGER, 0.22), "soon": (theme.SECONDARY, 0.3), "week": (theme.SECONDARY, 0.14),
+            colors = {"late": (theme.DANGER, 0.22), "soon": (theme.ACCENT, 0.3), "week": (theme.ACCENT, 0.14),
                       "later": (theme.TEXT_DIM, 0.0)}
             fg, bg_a = colors[urgency]
             if bg_a:

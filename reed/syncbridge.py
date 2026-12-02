@@ -86,7 +86,7 @@ class PairDialog(QDialog):
         lay.addWidget(QLabel("On the tablet, open reed → Settings → Sync with computer, pick this computer "
                              f"(“{syncd.Helper().me['name']}”) and type this code:", wordWrap=True))
         self.code = QLabel(" ".join(code[:3]) + "   " + " ".join(code[3:]), alignment=Qt.AlignCenter)
-        self.code.setStyleSheet(f"font-size: 30pt; font-weight: 600; color: {theme.SECONDARY.name()}; padding: 10px;")
+        self.code.setStyleSheet(f"font-size: 30pt; font-weight: 600; color: {theme.ACCENT.name()}; padding: 10px;")
         lay.addWidget(self.code)
         self.status = QLabel("Keep this window open while you type it. The code works once.", objectName="dim", wordWrap=True)
         lay.addWidget(self.status)
@@ -215,7 +215,7 @@ class SyncButton(QToolButton):
         self._paint()
 
     def _paint(self):
-        color = {"syncing": theme.SECONDARY.name(), "error": theme.DANGER.name()}.get(self.state, "#e6e8f0")
+        color = {"syncing": theme.ACCENT.name(), "error": theme.DANGER.name()}.get(self.state, "#e6e8f0")
         base = icons.icon("sync", color)
         if not self.angle:
             self.setIcon(base)

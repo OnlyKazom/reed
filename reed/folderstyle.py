@@ -17,13 +17,19 @@ def emoji_font(px: float) -> QFont:
     return f
 
 
+def deep(color) -> QColor:
+    """A folder's colour as the black-and-white look shows it: the same hue, deeper and a little quieter."""
+    h, s, l, _ = QColor(color).getHslF()
+    return QColor.fromHslF(max(h, 0.0), s * 0.72, l * 0.58)
+
+
 def paint_folder(p: QPainter, r: QRectF, color: str, emoji: str = "", lifted: bool = False, open_t: float = None):
     """Draw a see-through folder filling r (keeps its own aspect ratio, centred): a lightly tinted back
     with a faint edge, and a glass front with a crisp edge in the folder's colour. Nothing shows through
     the glass but the tint, so it stays clean. open_t (0..1, may overshoot a little) opens it on hover:
     a sheet of paper slides up out of it and the front tips forward a touch."""
     t = (1.0 if lifted else 0.0) if open_t is None else open_t
-    base = QColor(color)
+    base = deep(color)
     w = min(r.width(), r.height() * 1.3)
     h = w * 0.76
     x = r.center().x() - w / 2
@@ -101,7 +107,7 @@ class Swatch(QToolButton):
             p.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
             r = r.adjusted(2, 2, -2, -2)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(self.color))
+        p.setBrush(deep(self.color))            # as the folder will show it
         p.drawEllipse(r)
 
 

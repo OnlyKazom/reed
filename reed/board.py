@@ -229,12 +229,12 @@ def paint_check(p: QPainter, r: QRectF, done: bool, hover: bool, path: str = Non
     if prog and prog[1] and done:
         t = prog[0]
         ring = anim.out_cubic(t)
-        p.setPen(QPen(theme.secondary(0.6 * (1 - ring)), 0.5 + 2.0 * (1 - ring)))
+        p.setPen(QPen(theme.accent(0.6 * (1 - ring)), 0.5 + 2.0 * (1 - ring)))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(c, 6 + 11 * ring, 6 + 11 * ring)
         pop = anim.out_back(min(1.0, t / 0.5))
         p.setPen(Qt.NoPen)
-        p.setBrush(theme.secondary(0.24 * (1 - max(0.0, (t - 0.55) / 0.45))))
+        p.setBrush(theme.accent(0.24 * (1 - max(0.0, (t - 0.55) / 0.45))))
         p.drawEllipse(c, 10 * pop, 10 * pop)
         _tick(p, c, anim.out_cubic((t - 0.06) / 0.5), 1 + 0.22 * (1 - anim.out_cubic(t / 0.7)))
         return True
@@ -245,7 +245,7 @@ def paint_check(p: QPainter, r: QRectF, done: bool, hover: bool, path: str = Non
     if done:
         _tick(p, c)
     elif hover:
-        p.setPen(QPen(theme.secondary(0.7), 1.3))
+        p.setPen(QPen(theme.accent(0.7), 1.3))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(c, 7, 7)
     return False
@@ -283,7 +283,7 @@ class FileRow(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.secondary(0.18))
+            p.setBrush(theme.accent(0.09))
             p.drawRoundedRect(r.adjusted(0, 1, 0, -1), 8, 8)
         fm = QFontMetrics(self.font())
         p.setPen(theme.TEXT_DIM)
@@ -361,13 +361,13 @@ class GroupHeader(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.secondary(0.12))
+            p.setBrush(theme.accent(0.07))
             p.drawRoundedRect(r, 8, 8)
         font = QFont(self.font())
         font.setBold(True)
         font.setPointSizeF(font.pointSizeF() * 1.08)
         p.setFont(font)
-        p.setPen(QColor(theme.SECONDARY).lighter(112))
+        p.setPen(theme.ACCENT)
         fm = QFontMetrics(font)
         top = QRectF(0, 0, r.width(), HEADER_H)          # the name and the count; the bar goes below
         title = fm.elidedText(self.title, Qt.ElideRight, int(r.width() - 70))
@@ -376,13 +376,13 @@ class GroupHeader(_Draggable):
             p.setOpacity(min(1.0, self._vis))
             track = QRectF(10, HEADER_H, r.width() - 20, self.BAR_H)
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.secondary(0.2))
+            p.setBrush(theme.accent(0.14))
             p.drawRoundedRect(track, 4, 4)
             if self._fill > 0.001:
                 fill = QRectF(track.left(), track.top(), max(float(self.BAR_H), track.width() * min(1.0, self._fill)), track.height())
                 grad = QLinearGradient(fill.topLeft(), fill.topRight())
-                grad.setColorAt(0, QColor(theme.SECONDARY).darker(114))
-                grad.setColorAt(1, QColor(theme.SECONDARY).lighter(130 if self._fill >= 0.999 else 110))   # brighter once all done
+                grad.setColorAt(0, QColor(140, 140, 144))
+                grad.setColorAt(1, QColor(theme.ACCENT) if self._fill >= 0.999 else QColor(214, 214, 218))   # brighter once all done
                 p.setBrush(grad)
                 p.drawRoundedRect(fill, 4, 4)
             p.setOpacity(1.0)
@@ -416,9 +416,9 @@ class ColumnHeader(_Draggable):
         font.setPointSizeF(font.pointSizeF() * 1.2)
         font.setWeight(QFont.DemiBold)
         p.setFont(font)
-        p.setPen(theme.SECONDARY if self.title else theme.secondary(0.7))
+        p.setPen(theme.ACCENT if self.title else theme.accent(0.7))
         p.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, self.title or f"Column {self.ci + 1}")
-        p.setPen(theme.secondary(0.6))
+        p.setPen(theme.accent(0.6))
         p.drawLine(int(r.left()), self.height() - 1, int(r.right()), self.height() - 1)
 
 
@@ -433,7 +433,7 @@ class EmptyHint(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(4, 4, -4, -4)
         pen = p.pen()
-        pen.setColor(theme.secondary(0.45))
+        pen.setColor(theme.accent(0.45))
         pen.setStyle(Qt.DashLine)
         p.setPen(pen)
         p.drawRoundedRect(r, 8, 8)
@@ -572,7 +572,7 @@ class ColumnGrip(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        p.setBrush(theme.secondary(0.9 if self._start is not None else 0.6))
+        p.setBrush(theme.accent(0.9 if self._start is not None else 0.6))
         h = min(56.0, self.height())
         p.drawRoundedRect(QRectF(self.width() / 2 - 2, (self.height() - h) / 2, 4, h), 2, 2)
 
