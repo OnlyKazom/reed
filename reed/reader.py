@@ -5,19 +5,21 @@ import time
 import os
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QModelIndex, QObject, QPersistentModelIndex, QPropertyAnimation, QTimer,
-                            QRect, QRectF, QSize, Qt, QVariantAnimation, Signal)
-from PySide6.QtGui import QAction, QColor, QCursor, QIntValidator, QKeySequence, QPainter
+                            QPoint, QRect, QRectF, QSize, Qt, QVariantAnimation, Signal)
+from PySide6.QtGui import QAction, QColor, QCursor, QIntValidator, QKeySequence, QPainter, QPainterPath
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit,
                                QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget)
 
 from reed import icons, theme
-from reed.frames import Frame
+from reed.frames import Frame, blurred
 from reed.formats import default_fit, display_name
 from reed.pdfcanvas import PdfCanvas
 from reed.renderclient import RenderClient
 
 PAD = 12          # distance of floating panels from the window edge
+GLASS_SCALE = 0.25  # the page behind a bar is blurred at a quarter of its size…
+GLASS_BLUR = 18     # …by this much (px)
 BAR_H = 50
 REVEAL_ZONE = 10  # pointing this close to the top edge…
 REVEAL_MS = 140   # …for this long brings the controls (just passing through doesn't)
@@ -75,6 +77,7 @@ class Panel(Frame):
         super().__init__("panel", parent)
         self.slide = slide                       # how far it travels (px) while it fades in
         self.drop = drop
+        self.paper_factor = 0.8                  # thinner paper: the blurred page behind shows through (frames.paint)
         self._home = None                        # where it rests when fully shown
         self._shown = 1.0
         self._effect = QGraphicsOpacityEffect(self)
@@ -121,6 +124,21 @@ class Panel(Frame):
     def _done(self):
         if not self._target:
             self.hide()
+
+    def paintEvent(self, event):
+        """Over the pages: the page behind, blurred, under the panel's see-through paper (Panel transparency)."""
+        canvas = getattr(self.parentWidget(), "canvas", None)
+        if self.frame_kind == "panel" and canvas is not None and self.width() > 4 and self.height() > 4:
+            behind = canvas.picture_of(QRect(self.mapTo(self.parentWidget(), QPoint(0, 0)), self.size()), GLASS_SCALE)
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            clip = QPainterPath()
+            clip.addRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 12, 12)
+            p.setClipPath(clip)
+            p.drawImage(QRectF(self.rect()), blurred(behind, GLASS_BLUR * GLASS_SCALE))
+            p.end()
+        super().paintEvent(event)
 
 
 class ContentsTree(QTreeWidget):
@@ -343,6 +361,10 @@ class ReaderView(QWidget):
         for w in (self.page_field, self.find_field, self.toc.viewport(), self.canvas.viewport()):
             w.installEventFilter(self)
         self._make_shortcuts()
+        # the glassy bars show the page behind them, blurred: they follow it as it moves or arrives sharp
+        for signal in (self.canvas.contentChanged, self.canvas.zoomChanged, self.canvas.verticalScrollBar().valueChanged,
+                       self.canvas.horizontalScrollBar().valueChanged):
+            signal.connect(self._refresh_glass)
 
     # ------------------------------------------------------------------ layout
 
@@ -363,6 +385,11 @@ class ReaderView(QWidget):
         self.toc_width = max(TOC_MIN_W, min(width, round(self.width() * 0.7)))
         self.toc_panel.resize(self._toc_panel_width(), self.toc_panel.height())
         self.toc_grip.place()
+
+    def _refresh_glass(self, *_):
+        for panel in (self.bar, self.toc_panel, self.find_panel):
+            if panel.isVisible():
+                panel.update()
 
     def _place_find(self):
         self.find_panel.adjustSize()

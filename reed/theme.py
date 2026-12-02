@@ -128,9 +128,8 @@ def apply(app: QApplication) -> None:
 def stylesheet() -> str:
     return f"""
 QWidget {{ color: {TEXT.name()}; }}
-QToolTip {{
-    background: {PANEL_SOLID}; color: {TEXT.name()};
-    border: 1px solid {BORDER}; border-radius: 6px; padding: 5px 8px;
+QToolTip {{        /* (reed.tooltip shows its own; this is just in case one slips through) */
+    background: #2f2c29; color: {PAPER.name()}; border: none; padding: 5px 9px;
 }}
 
 /* Round icon buttons */
@@ -170,6 +169,12 @@ QPushButton#ghost[glassDark="true"] {{ color: {ON_DARK_DIM.name()}; background: 
 QPushButton#ghost[glassDark="true"]:hover {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.12); }}
 QLineEdit[glassDark="true"] {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.3); }}
 QToolButton[glassDark="true"]:hover {{ background: rgba(255, 255, 255, 0.14); }}
+QMenu[glassDark="true"]::item {{ color: {ON_DARK.name()}; }}
+QMenu[glassDark="true"]::item:selected {{ background: rgba(255, 255, 255, 0.16); }}
+QMenu[glassDark="true"]::item:disabled {{ color: {ON_DARK_DIM.name()}; }}
+QMenu[glassDark="true"]::separator {{ background: rgba(255, 255, 255, 0.25); }}
+QSlider[glassDark="true"]::groove:horizontal {{ background: rgba(255, 255, 255, 0.25); }}
+QSlider[glassDark="true"]::sub-page:horizontal {{ background: {ON_DARK.name()}; }}
 QLineEdit[onDark="true"] {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.38); }}
 QDateEdit {{
     background: rgba(58, 55, 51, 0.06); border: 1px solid {BORDER}; border-radius: 9px; padding: 5px 8px;

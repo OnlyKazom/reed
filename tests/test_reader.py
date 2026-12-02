@@ -282,6 +282,33 @@ class ReaderTest(unittest.TestCase):
             self.assertEqual(self.canvas.selected_text(), word)
 
 
+class TipTest(unittest.TestCase):
+    """Hover labels are reed's own ink-dark label, never Qt's white box."""
+
+    def test_a_hover_shows_reeds_label(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QHelpEvent
+        from PySide6.QtWidgets import QToolButton
+        from reed.tooltip import TipFilter
+        tips = TipFilter()
+        app.installEventFilter(tips)
+        try:
+            b = QToolButton()
+            b.setToolTip("Night pages  (Ctrl+I)")
+            b.show()
+            settle(50)
+            QApplication.sendEvent(b, QHelpEvent(QEvent.ToolTip, QPoint(5, 5), b.mapToGlobal(QPoint(5, 5))))
+            self.assertTrue(tips.tip.isVisible())
+            self.assertEqual(tips.tip.lines, ["Night pages  (Ctrl+I)"])
+            img = tips.tip.grab().toImage()
+            c = img.pixelColor(img.width() // 2, 3)
+            self.assertLess(c.lightness(), 90, "dark, not a white box")
+            QApplication.sendEvent(b, QEvent(QEvent.Leave))
+            self.assertFalse(tips.tip.isVisible())
+        finally:
+            app.removeEventFilter(tips)
+
+
 class WordTest(unittest.TestCase):
     """Which characters a double-click picks (PageText.word_bounds), without a window."""
 

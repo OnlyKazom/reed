@@ -12,7 +12,7 @@ import math
 import unicodedata
 from collections import Counter, OrderedDict
 
-from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt, QTimer, QUrl,
+from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation, QRect, QRectF, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter, QPainterPath, QPen, QPixmap,
                            QClipboard)
@@ -153,6 +153,7 @@ class PdfCanvas(QAbstractScrollArea):
     layoutChanged = Signal()
     searchFinished = Signal(bool)    # found / not found
     searchProgress = Signal(int, int)  # pages checked, total
+    contentChanged = Signal()          # a page arrived sharp or night pages changed (the reader's glassy bars follow)
 
     def __init__(self, client, parent=None):
         super().__init__(parent)
@@ -286,6 +287,7 @@ class PdfCanvas(QAbstractScrollArea):
         self.night = on
         self._schedule_wants()
         self.viewport().update()
+        self.contentChanged.emit()
 
     # ------------------------------------------------------------------ layout
 
@@ -609,11 +611,32 @@ class PdfCanvas(QAbstractScrollArea):
         p = QPainter(self.viewport())
         if not self._rects:
             return
+        self._draw_pages(p, self._visible_pages())
+        self._paint_handles(p)
+        self._schedule_wants()
+
+    def picture_of(self, rect: QRect, scale: float) -> QImage:
+        """What's shown in rect of the view (pages on black), drawn at scale into a new image: for the blur behind
+        the reader's glassy bars. Doesn't repaint the view itself."""
+        img = QImage(max(1, round(rect.width() * scale)), max(1, round(rect.height() * scale)), QImage.Format_RGB32)
+        img.fill(Qt.black)
+        if self._rects:
+            p = QPainter(img)
+            p.scale(scale, scale)
+            p.translate(-rect.left(), -rect.top())
+            oy = self.verticalScrollBar().value()
+            top, bottom = oy + rect.top(), oy + rect.bottom()
+            pages = [i for i in self._visible_pages() if self._rects[i].bottom() >= top and self._rects[i].top() <= bottom]
+            self._draw_pages(p, pages)
+            p.end()
+        return img
+
+    def _draw_pages(self, p: QPainter, pages):
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.setRenderHint(QPainter.Antialiasing)
         ox, oy = self.horizontalScrollBar().value(), self.verticalScrollBar().value()
         paper = QColor(36, 38, 46) if self.night else QColor(250, 250, 248)
-        for i in self._visible_pages():
+        for i in pages:
             r = self._rects[i].translated(-ox, -oy)
             for k, a in ((6, 18), (3, 30), (1, 50)):     # soft shadow
                 p.setPen(Qt.NoPen)
@@ -633,8 +656,6 @@ class PdfCanvas(QAbstractScrollArea):
                 target = QRectF(r.left() + clip.left() * z, r.top() + clip.top() * z, clip.width() * z, clip.height() * z)
                 p.drawPixmap(target, pm, QRectF(pm.rect()))
             self._paint_overlays(p, i, r)
-        self._paint_handles(p)
-        self._schedule_wants()
 
     def _paint_handles(self, p: QPainter):
         """A slim bar with a round grip at each end of the selected text; drag one to change the selection."""
@@ -786,6 +807,7 @@ class PdfCanvas(QAbstractScrollArea):
         if self._rects and i < len(self._rects):
             r = self._rects[i].translated(-self.horizontalScrollBar().value(), -self.verticalScrollBar().value())
             self.viewport().update(r.toAlignedRect().adjusted(-8, -8, 8, 8))
+        self.contentChanged.emit()
 
     # ------------------------------------------------------------------ text & hit testing
 

@@ -83,6 +83,12 @@ class Backdrop(QWidget):
     def has_picture(self) -> bool:
         return self._picture is not None
 
+    def rect_of(self, widget: QWidget) -> QRect:
+        """Where widget is over this background (a menu is a window of its own: by its place on screen)."""
+        if self.isAncestorOf(widget):
+            return QRect(widget.mapTo(self, QPoint(0, 0)), widget.size())
+        return QRect(self.mapFromGlobal(widget.mapToGlobal(QPoint(0, 0))), widget.size())
+
     def refrost(self):
         """The blur's strength changed (Panel transparency): work it out again."""
         self._frost = None
@@ -91,11 +97,11 @@ class Backdrop(QWidget):
     def paint_frost(self, p: QPainter, widget: QWidget, clip):
         """Paint, into widget (with p, clipped to the path clip), the background picture behind it, blurred:
         the glass of a see-through panel. Does nothing without a picture (plain paper looks the same blurred)."""
-        if self._picture is None or self.width() <= 0 or not self.isAncestorOf(widget):
+        if self._picture is None or self.width() <= 0:
             return
         if self._frost is None:
             self._frost = self._make_frost()
-        at = widget.mapTo(self, widget.rect().topLeft())
+        at = self.rect_of(widget).topLeft()
         p.save()
         p.setClipPath(clip)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -422,6 +428,8 @@ def main() -> int:
     QApplication.setDesktopFileName("reed")
     app = QApplication(sys.argv)
     theme.apply(app)
+    from reed.tooltip import TipFilter
+    app.installEventFilter(TipFilter(app))       # hover labels in reed's own look
     win = MainWindow()
     win.show()
     win.library.focus_main()

@@ -10,8 +10,8 @@ import zlib
 from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QMenu, QSplitter, QSplitterHandle
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QFrame, QMenu, QSplitter, QSplitterHandle, QWidget
 
 from reed import theme
 
@@ -78,17 +78,33 @@ def _glass(p: QPainter, rect: QRectF, radius: float, widget, backdrop):
 SHEETS = {"panel": 12, "menu": 9, "column": 12, "side": 14}
 
 
+def blurred(img: QImage, radius: float) -> QImage:
+    """A Gaussian blur of img (radius in its own pixels)."""
+    from PIL import Image, ImageFilter
+    img = img.convertToFormat(QImage.Format_RGBA8888)
+    im = Image.frombuffer("RGBA", (img.width(), img.height()), bytes(img.constBits()), "raw", "RGBA", img.bytesPerLine(), 1)
+    im = im.filter(ImageFilter.GaussianBlur(radius=radius))
+    return QImage(im.tobytes(), img.width(), img.height(), 4 * img.width(), QImage.Format_RGBA8888).copy()
+
+
+def _backdrop_for(widget):
+    """The window background a library panel or menu lies over (a menu is a window of its own: look at its owner)."""
+    owner = widget.parentWidget() if widget.isWindow() else widget
+    return getattr(owner.window(), "backdrop", None) if owner is not None else None
+
+
 def paint(widget, kind: str):
     p = QPainter(widget)
     p.setRenderHint(QPainter.Antialiasing)
     rect = QRectF(widget.rect())
     if kind in SHEETS:
         # the library's panels over a background picture are clear glass (the reader's float over the pages)
-        backdrop = getattr(widget.window(), "backdrop", None) if kind in ("column", "side") else None
-        if backdrop is not None and backdrop.has_picture() and backdrop.isAncestorOf(widget):
+        backdrop = _backdrop_for(widget) if kind in ("column", "side", "menu") else None
+        if backdrop is not None and backdrop.has_picture():
             _glass(p, rect, SHEETS[kind], widget, backdrop)
             return
-        _sheet(p, rect, SHEETS[kind], theme.panel_opacity, seed=zlib.crc32(f"{kind} {widget.width() // 7} {widget.height() // 7}".encode()) & 0xFFFF)
+        # (the reader's bars show the page blurred behind them: their paper is a little thinner)
+        _sheet(p, rect, SHEETS[kind], theme.panel_opacity * getattr(widget, "paper_factor", 1.0), seed=zlib.crc32(f"{kind} {widget.width() // 7} {widget.height() // 7}".encode()) & 0xFFFF)
     elif kind == "group":                   # a group inside a column: just a faint pencil wash
         path = QPainterPath()
         path.addRoundedRect(rect.adjusted(2, 1, -2, -1), 9, 9)
@@ -161,6 +177,17 @@ class Menu(QMenu):
         self.setProperty("reedMenu", True)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # over a dark part of the background picture its text turns white (it's clear glass then)
+        backdrop = _backdrop_for(self)
+        dark = backdrop is not None and backdrop.has_picture() and backdrop.luminance(backdrop.rect_of(self)) < 0.45
+        for w in [self] + self.findChildren(QWidget):
+            if bool(w.property("glassDark")) != dark:
+                w.setProperty("glassDark", dark)
+                w.style().unpolish(w)
+                w.style().polish(w)
 
     def paintEvent(self, event):
         paint(self, "menu")
