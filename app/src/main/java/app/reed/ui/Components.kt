@@ -47,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,6 +77,8 @@ import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
@@ -90,18 +93,25 @@ import app.reed.data.AppData
 @Composable
 fun IconBtn(
     icon: String, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    selected: Boolean = false, enabled: Boolean = true, tint: Color = onInk(), size: Dp = 44.dp, onLongClick: (() -> Unit)? = null,
+    selected: Boolean = false, enabled: Boolean = true, tint: Color? = null, size: Dp = 44.dp, onLongClick: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current.density
     val dots = remember(density) { tone(density, 0.85f) }
+    // on a reader bar the page shows through: the icon is white where the page behind it is dark
+    val glass = LocalReaderGlass.current
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val dark = if (glass != null && tint == null) remember(glass.tick, bounds) { glass.darkBehind(bounds) } else LocalOnDark.current
+    val ink = tint ?: if (dark) Reed.onDark else Reed.text
     Box(
         modifier.size(size).clip(RoundedCornerShape(12.dp))
-            .then(if (selected) Modifier.background(Reed.ink(0.05f)).background(dots) else Modifier)     // selected: screentone
+            .then(if (glass != null) Modifier.onGloballyPositioned { bounds = it.boundsInRoot() } else Modifier)
+            .then(if (!selected) Modifier else if (dark) Modifier.background(Color.White.copy(alpha = 0.18f))
+                  else Modifier.background(Reed.ink(0.05f)).background(dots))     // selected: screentone (a light wash on dark)
             .then(if (onLongClick != null) Modifier.combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
                   else Modifier.clickable(enabled = enabled, onClick = onClick)),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(ReedIcons.get(icon), contentDescription, Modifier.size(size * 0.5f), tint = if (enabled) tint else tint.copy(alpha = 0.35f))
+        Icon(ReedIcons.get(icon), contentDescription, Modifier.size(size * 0.5f), tint = if (enabled) ink else ink.copy(alpha = 0.35f))
     }
 }
 
@@ -121,7 +131,7 @@ fun ReedMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composab
             GlassContent(dark) { content() }
         }
     } else DropdownMenu(expanded, onDismissRequest, shape = RoundedCornerShape(12.dp), containerColor = Reed.menu,
-        border = BorderStroke(1.3.dp, Reed.ink(0.85f))) { GlassContent(false) { content() } }      // paper: ink inside
+        border = BorderStroke(1.3.dp, Reed.ink(0.85f))) { CompositionLocalProvider(LocalReaderGlass provides null) { GlassContent(false) { content() } } }      // paper: ink inside
 
 /**
  * The folder artwork, like desktop reed: inked like the rest of the sketchbook, a pale wash of the folder's
@@ -307,7 +317,7 @@ fun ReedAlert(
     onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: (@Composable () -> Unit)? = null,
     title: @Composable () -> Unit, text: @Composable () -> Unit, containerColor: Color = Reed.menu,
 ) {
-    Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { GlassContent(false) {
+    Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { CompositionLocalProvider(LocalReaderGlass provides null) { GlassContent(false) {
         val view = LocalView.current
         SideEffect { (view.parent as? DialogWindowProvider)?.window?.let(::plainWindow) }
         val shown = remember { Animatable(0f) }
@@ -325,7 +335,7 @@ fun ReedAlert(
                 Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(4.dp)) { dismissButton?.invoke(); confirmButton() }
             }
         }
-    } }
+    } } }
 }
 
 private fun plainWindow(w: android.view.Window) {
