@@ -98,6 +98,31 @@ class BackgroundTest(unittest.TestCase):
         self.win.library._remove_picture()
         settle()
 
+    def test_opening_and_closing_a_book_keeps_the_picture_behind_the_library(self):
+        import pymupdf
+        self.win.settings.setValue("animations", True)
+        self.use_picture(QColor(20, 90, 200))
+        book = os.path.join(SANDBOX, "book.pdf")
+        doc = pymupdf.open()
+        doc.new_page()
+        doc.save(book)
+        blue = QColor(20, 90, 200).name()
+
+        def corner(pm):                                           # an empty spot of the library: bottom left
+            img = pm.toImage()
+            return img.pixelColor(6, img.height() - 6).name()
+
+        self.win.open_pdf(book)
+        self.assertTrue(self.win.transition.running())
+        self.assertEqual(corner(self.win.transition.old), blue, "the library fading out is on the picture, not paper")
+        settle(800)
+        self.win.show_library()
+        self.assertTrue(self.win.transition.running())
+        self.assertEqual(corner(self.win.transition.new), blue, "the library coming back is on the picture, not paper")
+        settle(500)
+        self.win.library._remove_picture()
+        settle()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,8 +2,8 @@
 import os
 import sys
 
-from PySide6.QtCore import QEvent, QRect, QSettings, Qt, Signal
-from PySide6.QtGui import QAction, QImage, QKeySequence, QPainter, QPixmap
+from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, Qt, Signal
+from PySide6.QtGui import QAction, QImage, QKeySequence, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QProgressBar, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -228,7 +228,18 @@ class MainWindow(QMainWindow):
     def _snapshot_library(self):
         self.library.setGeometry(self.stack.rect())   # the window may have been resized while reading
         self.library.prepare_snapshot()               # lay out freshly rebuilt widgets before grabbing
-        return self.library.grab()
+        return self._grab_on_backdrop(self.library)
+
+    def _grab_on_backdrop(self, w):
+        """A picture of w as it looks in the window: over the background picture, not over the plain window colour
+        grab() would put behind it (it flashed paper for a moment when a book opened or closed)."""
+        dpr = self.devicePixelRatioF()
+        pm = QPixmap(w.size() * dpr)
+        pm.setDevicePixelRatio(dpr)
+        at = w.mapTo(self.backdrop, QPoint(0, 0))
+        self.backdrop.render(pm, QPoint(), QRegion(QRect(at, w.size())), QWidget.RenderFlag.DrawWindowBackground)  # just it
+        w.render(pm, QPoint(), QRegion(w.rect()), QWidget.RenderFlag.DrawChildren)
+        return pm
 
     def open_pdf(self, path: str):
         """Open any supported file. (Slides are converted to PDF first, in the background.)"""
@@ -281,7 +292,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("recent", [path] + recent[:29])
         self.setWindowTitle(f"{display_name(path)} — reed")
         if self._animations_on() and self.stack.currentWidget() is self.library:
-            self._animate_to(self.reader, self.library.grab(), self._snapshot_reader(), forward=True)
+            self._animate_to(self.reader, self._grab_on_backdrop(self.library), self._snapshot_reader(), forward=True)
         else:
             # Switching sizes the reader; rendering right after (before Qt gets to paint)
             # means the first frame you see already has sharp pages.
