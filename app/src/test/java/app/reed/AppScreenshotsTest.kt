@@ -240,6 +240,8 @@ class AppScreenshotsTest {
         compose.runOnUiThread { app.reed.ui.Reed.panelOpacity = 0.55f; assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(16, 18, 34))))) }
         compose.waitForIdle()
         assertTrue("dark behind the header", data.darkBehind(header))
+        waitFor { compose.waitForIdle(); app.reed.ui.Glass.image != null }     // the blur behind glassy panels is worked out in the background
+        compose.waitForIdle()
         shot("08-library-dark-picture")
         compose.runOnUiThread { assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(235, 230, 215))))) }
         compose.waitForIdle()

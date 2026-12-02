@@ -155,20 +155,53 @@ fun OnPicture(data: AppData, modifier: Modifier = Modifier, content: @Composable
     Box(modifier.then(measure)) { CompositionLocalProvider(LocalOnDark provides dark) { content() } }
 }
 
-/** The background picture, frosted (shrunk to 1/28 of the window, stretched back up in two smooth steps), for glassy panels. */
+/** The background picture behind glassy panels, with a smooth blur (frosted glass), worked out once per picture and window. */
 object Glass {
     var image by mutableStateOf<ImageBitmap?>(null)
     var window = IntSize.Zero
+    private const val RADIUS_DP = 20f            // how blurred (about the same as desktop reed)
 
-    fun update(picture: Bitmap?, w: Int, h: Int) {
+    fun show(frost: ImageBitmap?, w: Int, h: Int) {
         window = IntSize(w, h)
-        image = if (picture == null || w <= 0 || h <= 0) null else {
+        image = frost
+    }
+
+    fun frosted(picture: Bitmap?, w: Int, h: Int, density: Float): ImageBitmap? =
+        if (picture == null || w <= 0 || h <= 0) null else {
+            // the picture as it covers the window, at a quarter of its size: after the blur there's no detail left
+            // that stretching it back up could lose
             val scale = maxOf(w.toFloat() / picture.width, h.toFloat() / picture.height)
             val sw = (w / scale).toInt().coerceIn(1, picture.width); val sh = (h / scale).toInt().coerceIn(1, picture.height)
             val part = Bitmap.createBitmap(picture, (picture.width - sw) / 2, (picture.height - sh) / 2, sw, sh)
-            val tw = maxOf(6, w / 28); val th = maxOf(6, h / 28)
-            val tiny = Bitmap.createScaledBitmap(part, tw, th, true)
-            Bitmap.createScaledBitmap(tiny, tw * 5, th * 5, true).asImageBitmap()
+            val qw = maxOf(8, w / 4); val qh = maxOf(8, h / 4)
+            val small = Bitmap.createScaledBitmap(part, qw, qh, true).copy(Bitmap.Config.ARGB_8888, true)
+            blur(small, maxOf(1, (RADIUS_DP * density / 4 / 1.7f).toInt()))
+            small.asImageBitmap()
+        }
+
+    /** Three box blurs, across and down, in place: as smooth as a Gaussian blur, and quick. */
+    private fun blur(b: Bitmap, r: Int) {
+        val w = b.width; val h = b.height
+        val px = IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) }
+        val tmp = IntArray(px.size)
+        repeat(3) { box(px, tmp, w, h, r, true); box(tmp, px, w, h, r, false) }
+        b.setPixels(px, 0, w, 0, 0, w, h)
+    }
+
+    /** One box blur pass (a running sum over 2r + 1 pixels, edges repeated), across or down. */
+    private fun box(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int, across: Boolean) {
+        val lines = if (across) h else w; val len = if (across) w else h
+        val n = 2 * r + 1
+        for (line in 0 until lines) {
+            fun at(i: Int): Int { val k = i.coerceIn(0, len - 1); return if (across) line * w + k else k * w + line }
+            var a = 0; var rr = 0; var g = 0; var bb = 0
+            for (i in -r..r) { val c = src[at(i)]; a += c ushr 24; rr += (c shr 16) and 255; g += (c shr 8) and 255; bb += c and 255 }
+            for (i in 0 until len) {
+                dst[at(i)] = ((a / n) shl 24) or ((rr / n) shl 16) or ((g / n) shl 8) or (bb / n)
+                val out = src[at(i - r)]; val inn = src[at(i + r + 1)]
+                a += (inn ushr 24) - (out ushr 24); rr += ((inn shr 16) and 255) - ((out shr 16) and 255)
+                g += ((inn shr 8) and 255) - ((out shr 8) and 255); bb += (inn and 255) - (out and 255)
+            }
         }
     }
 }
