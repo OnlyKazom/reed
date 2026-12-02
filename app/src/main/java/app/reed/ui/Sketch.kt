@@ -18,6 +18,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import app.reed.data.AppData
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -96,7 +99,7 @@ fun Modifier.sketch(fill: Color, radius: Dp = 16.dp, seed: Int = 0, glass: Boole
         if (frost == null) this.sketchDraw(fill, radius, seed)
         else {
             var at by remember { mutableStateOf(Offset.Zero) }
-            this.onGloballyPositioned { at = it.positionInRoot() }.glassDraw(radius) { at to frost }
+            this.onGloballyPositioned { at = it.positionOnScreen() - Glass.origin }.glassDraw(radius) { at to frost }   // (menus are windows of their own)
         }
     } else this.sketchDraw(fill, radius, seed)
 
@@ -119,7 +122,39 @@ private fun Modifier.glassDraw(radius: Dp, frost: () -> Pair<Offset, ImageBitmap
     }
 }
 
-private fun Modifier.sketchDraw(fill: Color, radius: Dp, seed: Int): Modifier = this.clip(RoundedCornerShape(radius)).drawWithCache {
+/**
+ * A reader panel: the page behind it, blurred, under see-through paper (thinner than elsewhere, so the blur shows;
+ * how see-through: Panel transparency). Outside the reader it's just a sheet of paper.
+ */
+fun Modifier.readerPanel(radius: Dp): Modifier = this.composed {
+    val glass = LocalReaderGlass.current ?: return@composed this.sketchDraw(Reed.panel, radius, 0)
+    var at by remember { mutableStateOf(Offset.Zero) }
+    val cache = remember { arrayOfNulls<Any>(2) }                 // (key, blurred image) of the last one worked out
+    this.onGloballyPositioned { at = it.positionInRoot() }
+        .sketchDraw(Reed.sheet.copy(alpha = Reed.panelOpacity * 0.8f), radius, 0) { outline ->
+            val key = Triple(glass.tick, at, size)
+            if (cache[0] != key) { cache[0] = key; cache[1] = glass.blurredBehind(at.x, at.y, size.width, size.height) }
+            val image = cache[1] as ImageBitmap? ?: return@sketchDraw
+            clipPath(outline) { drawImage(image, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.High) }
+        }
+}
+
+/** The reader's pages, for the blur behind its bars: [tick] changes whenever they do (scrolling, zooming, a page arriving). */
+class ReaderGlass(private val view: app.reed.reader.PageView, private val density: Float) {
+    var tick by mutableIntStateOf(0)
+
+    fun blurredBehind(x: Float, y: Float, w: Float, h: Float): ImageBitmap? {
+        if (w < 4 || h < 4) return null
+        val small = view.snapshot(x, y, w, h, 0.25f)
+        Glass.blurInPlace(small, maxOf(1, (18 * density * 0.25f / 1.7f).toInt()))
+        return small.asImageBitmap()
+    }
+}
+
+/** Set inside the reader: its panels blur the page behind them. */
+val LocalReaderGlass = compositionLocalOf<ReaderGlass?> { null }
+
+private fun Modifier.sketchDraw(fill: Color, radius: Dp, seed: Int, behind: (DrawScope.(Path) -> Unit)? = null): Modifier = this.clip(RoundedCornerShape(radius)).drawWithCache {
     val inset = 2.dp.toPx()
     val r = radius.toPx()
     val s = Size(size.width - 2 * inset, size.height - 2 * inset)
@@ -130,6 +165,7 @@ private fun Modifier.sketchDraw(fill: Color, radius: Dp, seed: Int): Modifier = 
     val faint = Stroke(0.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     onDrawWithContent {
         if (outline == null || pencil == null) { drawContent(); return@onDrawWithContent }
+        behind?.invoke(this, outline)
         drawPath(outline, fill)
         drawContent()
         drawPath(pencil, Reed.ink(0.28f), style = faint)
@@ -170,7 +206,7 @@ fun GlassContent(dark: Boolean, content: @Composable () -> Unit) = CompositionLo
 fun rememberOnDark(data: AppData): Pair<Modifier, Boolean> {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val dark = data.darkBehind(bounds)
-    return Modifier.onGloballyPositioned { bounds = it.boundsInRoot() } to dark
+    return Modifier.onGloballyPositioned { bounds = Rect(it.positionOnScreen() - Glass.origin, it.size.toSize()) } to dark
 }
 
 /** Measures where [content] sits; inside it, [onInk] / [onInkDim] (and [IconBtn]'s tint) follow the picture behind. */
@@ -184,6 +220,8 @@ fun OnPicture(data: AppData, modifier: Modifier = Modifier, content: @Composable
 object Glass {
     var image by mutableStateOf<ImageBitmap?>(null)
     var window = IntSize.Zero
+    /** Where the window's root is on screen: glass in a menu (a window of its own) finds its place from it. */
+    var origin = Offset.Zero
     /** How blurred (dp): Panel transparency 0 % → 40, 70 % → 6 (as desktop reed). */
     fun radiusDp(panelOpacity: Float): Float = 40f - ((1f - panelOpacity).coerceIn(0f, 0.7f) / 0.7f) * 34f
 
@@ -206,6 +244,8 @@ object Glass {
             blur(small, maxOf(1, (radius / down / 1.7f).toInt()))
             small.asImageBitmap()
         }
+
+    fun blurInPlace(b: Bitmap, r: Int) = blur(b, r)
 
     /** Three box blurs, across and down, in place: as smooth as a Gaussian blur, and quick. */
     private fun blur(b: Bitmap, r: Int) {

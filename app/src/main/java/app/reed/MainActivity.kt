@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import app.reed.data.AppData
@@ -112,7 +114,8 @@ private fun App(data: AppData, openRequest: androidx.compose.runtime.MutableStat
         val frost = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Glass.frosted(bitmap, w, h, density, radius) }
         Glass.show(frost, w, h)
     }
-    Box(Modifier.fillMaxSize().dragFingers(drag).onSizeChanged { data.windowSize = it.width to it.height }.drawBehind {
+    Box(Modifier.fillMaxSize().dragFingers(drag).onSizeChanged { data.windowSize = it.width to it.height }
+        .onGloballyPositioned { Glass.origin = it.positionOnScreen() }.drawBehind {
         if (picture == null) { drawRect(Reed.paper); return@drawBehind }
         val scale = maxOf(size.width / picture.width, size.height / picture.height)
         val w = picture.width * scale; val h = picture.height * scale

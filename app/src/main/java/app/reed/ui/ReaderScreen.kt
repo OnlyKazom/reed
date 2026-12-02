@@ -93,6 +93,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -257,6 +258,9 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         }
     }
 
+    val readerDensity = LocalDensity.current.density
+    val readerGlass = remember(view) { ReaderGlass(view, readerDensity) }       // the bars blur the page behind them
+    DisposableEffect(view) { view.onContentChanged = { readerGlass.tick++ }; onDispose { view.onContentChanged = null } }
     Box(Modifier.fillMaxSize()
         // a press anywhere outside the contents or search panel closes it (the press still goes through)
         .pointerInput(Unit) {
@@ -272,7 +276,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
                     pressClosedPanel = closeToc || closeSearch            // so that tap doesn't also show / hide the controls
                 }
             }
-        }) {
+        }) { CompositionLocalProvider(LocalReaderGlass provides readerGlass) {
         AndroidView({ view }, Modifier.fillMaxSize())
 
         // nothing else shows while reading; a tap on the page brings the controls in: the toolbar glides
@@ -351,7 +355,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             Confirm("Can't open file", msg, "Back", danger = false) { onBack() }
         }
         if (needPassword) TextPrompt("Password required", "", "Open") { pw -> needPassword = false; if (pw == null) onBack() else open(pw) }
-    }
+    }}
 }
 
 // ====================================================================== pieces

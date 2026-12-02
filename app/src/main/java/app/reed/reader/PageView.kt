@@ -253,7 +253,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     // ------------------------------------------------------------------ appearance
 
     var night = false
-        set(v) { field = v; invalidate() }
+        set(v) { field = v; invalidate(); onContentChanged?.invoke() }
 
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val nightFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
@@ -460,6 +460,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         }
         scheduleWants()       // ask for newly visible pages now, not only when the next frame is drawn
         invalidate()
+        onContentChanged?.invoke()
     }
 
     // ================================================================== zoom & navigation
@@ -707,6 +708,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         lastWant = ""
         scheduleWants()       // a stale-zoom result still needs replacing
         invalidate()
+        onContentChanged?.invoke()
     }
 
     override fun onText(path: String, page: Int, text: PageText, links: List<LinkInfo>) {
@@ -720,7 +722,33 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     /** Wait briefly for the pages in view, so the first frame shown is already sharp. */
     fun hasVisiblePages() = visiblePages().all { fresh(it) }
 
+    /** Something on the pages changed (scrolled, zoomed, a page arrived sharp, night pages): the reader's glassy bars follow. */
+    var onContentChanged: (() -> Unit)? = null
+
+    /** What's shown in (x, y, w, h) of the view, drawn at scale into a new bitmap: for the blur behind the reader's bars. */
+    fun snapshot(x: Float, y: Float, w: Float, h: Float, scale: Float): Bitmap {
+        val b = Bitmap.createBitmap(maxOf(1, (w * scale).toInt()), maxOf(1, (h * scale).toInt()), Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.scale(scale, scale)
+        c.translate(-x, -y)
+        drawPages(c)
+        return b
+    }
+
     override fun onDraw(c: Canvas) {
+        drawPages(c)
+        if (rects.isEmpty()) return
+        if ((tool == Tool.ERASER || inkGesture && inkTool == Tool.ERASER) && hoverX >= 0) {
+            cursorPaint.color = if (night) Color.WHITE else Color.DKGRAY
+            c.drawCircle(hoverX, hoverY, ERASER_RADIUS_DP * density, cursorPaint)
+        }
+        drawPicked(c)
+        drawGrips(c)
+        drawScrollbar(c)
+        scheduleWants()
+    }
+
+    private fun drawPages(c: Canvas) {
         c.drawColor(BACKDROP)
         if (rects.isEmpty()) return
         paperPaint.color = if (night) Color.rgb(36, 38, 46) else Color.rgb(250, 250, 248)
@@ -742,14 +770,6 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             drawPageOverlays(c, i)
             c.restore()
         }
-        if ((tool == Tool.ERASER || inkGesture && inkTool == Tool.ERASER) && hoverX >= 0) {
-            cursorPaint.color = if (night) Color.WHITE else Color.DKGRAY
-            c.drawCircle(hoverX, hoverY, ERASER_RADIUS_DP * density, cursorPaint)
-        }
-        drawPicked(c)
-        drawGrips(c)
-        drawScrollbar(c)
-        scheduleWants()
     }
 
     /** Selected text: a warm pencil grey (light on paper, dark on night pages), as in desktop reed. */

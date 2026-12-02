@@ -310,10 +310,10 @@ private fun Header(
                 Box {
                     OnPicture(data) { IconBtn("more", "Folder actions", { more = true }) }
                     ReedMenu(more, { more = false }) {
-                        DropdownMenuItem({ Text("Add files…", color = Reed.text) }, { more = false; onAddFiles() })
-                        DropdownMenuItem({ Text("New group…", color = Reed.text) }, { more = false; onNewGroup() })
-                        DropdownMenuItem({ Text("New column", color = Reed.text) }, { more = false; onNewColumn() })
-                        DropdownMenuItem({ Text("Customize folder…", color = Reed.text) }, { more = false; onCustomize() })
+                        DropdownMenuItem({ Text("Add files…", color = onInk()) }, { more = false; onAddFiles() })
+                        DropdownMenuItem({ Text("New group…", color = onInk()) }, { more = false; onNewGroup() })
+                        DropdownMenuItem({ Text("New column", color = onInk()) }, { more = false; onNewColumn() })
+                        DropdownMenuItem({ Text("Customize folder…", color = onInk()) }, { more = false; onCustomize() })
                     }
                 }
             }
@@ -333,18 +333,18 @@ private fun Header(
             OnPicture(data) { IconBtn("sliders", "Settings", { settings = true }) }
             ReedMenu(settings, { settings = false }) {
                 SettingSwitch("Animate opening files", data, "animations", true)
-                HorizontalDivider(color = Reed.ink(0.2f))
-                DropdownMenuItem({ Text("Background picture…", color = Reed.text) }, { settings = false; pickPicture.launch("image/*") })
+                HorizontalDivider(color = onLine(0.2f))
+                DropdownMenuItem({ Text("Background picture…", color = onInk()) }, { settings = false; pickPicture.launch("image/*") })
                 if (data.background != null)
-                    DropdownMenuItem({ Text("No picture (plain paper)", color = Reed.text) }, { settings = false; data.setBackground(null) })
+                    DropdownMenuItem({ Text("No picture (plain paper)", color = onInk()) }, { settings = false; data.setBackground(null) })
                 // how see-through bars, panels, columns and menus are
                 Text("Panel transparency", style = Reed.small, modifier = Modifier.padding(start = 16.dp, top = 6.dp))
                 Slider(1f - Reed.panelOpacity, { Reed.panelOpacity = 1f - it; data.setFloat("panel_transparency", it) }, valueRange = 0f..0.7f,
                     modifier = Modifier.width(240.dp).padding(horizontal = 12.dp),
-                    colors = SliderDefaults.colors(thumbColor = Reed.ink, activeTrackColor = Reed.ink, inactiveTrackColor = Reed.ink(0.2f)))
-                HorizontalDivider(color = Reed.ink(0.2f), modifier = Modifier.padding(top = 4.dp))
-                DropdownMenuItem({ Text("Sync with computer…", color = Reed.text) }, { settings = false; syncDialog = true })
-                DropdownMenuItem({ Text("Gestures & pen", color = Reed.text) }, { settings = false; onHelp() })
+                    colors = SliderDefaults.colors(thumbColor = onLine(), activeTrackColor = onLine(), inactiveTrackColor = onLine(0.25f)))
+                HorizontalDivider(color = onLine(0.2f), modifier = Modifier.padding(top = 4.dp))
+                DropdownMenuItem({ Text("Sync with computer…", color = onInk()) }, { settings = false; syncDialog = true })
+                DropdownMenuItem({ Text("Gestures & pen", color = onInk()) }, { settings = false; onHelp() })
             }
         }
     }
@@ -522,8 +522,8 @@ private fun SettingSwitch(label: String, data: AppData, key: String, def: Boolea
     var on by remember { mutableStateOf(data.bool(key, def)) }
     DropdownMenuItem(
         { Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, color = Reed.text, modifier = Modifier.width(210.dp))
-            Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = Reed.accent))
+            Text(label, color = onInk(), modifier = Modifier.width(210.dp))
+            Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = onLine()))
         } },
         { on = !on; data.setBool(key, on) },
     )
@@ -602,8 +602,8 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
                 Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 18.dp)) {
                     OnPicture(data) { IconBtn("more", "Folder options", { menu = true }, size = 36.dp, tint = onInkDim()) }
                     ReedMenu(menu, { menu = false }) {
-                        DropdownMenuItem({ Text("Open", color = Reed.text) }, { menu = false; onOpenFolder(f.id) })
-                        DropdownMenuItem({ Text("Customize…", color = Reed.text) }, { menu = false; onDialog(LibDialog.Customize(f.id)) })
+                        DropdownMenuItem({ Text("Open", color = onInk()) }, { menu = false; onOpenFolder(f.id) })
+                        DropdownMenuItem({ Text("Customize…", color = onInk()) }, { menu = false; onDialog(LibDialog.Customize(f.id)) })
                         DropdownMenuItem({ Text("Delete folder…", color = Reed.danger) }, { menu = false; onDialog(LibDialog.DeleteFolder(f.id)) })
                     }
                 }

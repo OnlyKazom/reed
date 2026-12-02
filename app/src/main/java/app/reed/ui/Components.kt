@@ -105,13 +105,22 @@ fun IconBtn(
     }
 }
 
-/** A floating panel, like the overlays in desktop reed: a sheet of paper with a hand-drawn ink outline. */
-fun Modifier.panel(radius: Dp = 16.dp) = this.sketch(Reed.panel, radius)
+/** A floating panel, like the overlays in desktop reed: a sheet of paper with a hand-drawn ink outline
+ *  (in the reader, the page behind it shows blurred through the paper). */
+fun Modifier.panel(radius: Dp = 16.dp) = this.readerPanel(radius)
 
 /** A dropdown menu in reed's look: a sheet of paper with an ink outline. */
 @Composable
 fun ReedMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
-    DropdownMenu(expanded, onDismissRequest, shape = RoundedCornerShape(12.dp), containerColor = Reed.menu,
+    if (LocalReaderGlass.current == null && Glass.image != null) {
+        // over the library's background picture: glass, its text white where the picture behind it is dark
+        val data = AppData.get(LocalContext.current)
+        val (at, dark) = rememberOnDark(data)
+        DropdownMenu(expanded, onDismissRequest, shape = RoundedCornerShape(12.dp), containerColor = Color.Transparent,
+            shadowElevation = 0.dp, tonalElevation = 0.dp, modifier = Modifier.sketch(Reed.menu, 12.dp, glass = true).then(at)) {
+            GlassContent(dark) { content() }
+        }
+    } else DropdownMenu(expanded, onDismissRequest, shape = RoundedCornerShape(12.dp), containerColor = Reed.menu,
         border = BorderStroke(1.3.dp, Reed.ink(0.85f))) { GlassContent(false) { content() } }      // paper: ink inside
 
 /**
