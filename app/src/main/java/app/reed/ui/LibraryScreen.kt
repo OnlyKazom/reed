@@ -611,13 +611,14 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
         }
         item {
             Box(Modifier.height(206.dp).clip(RoundedCornerShape(18.dp)).clickable { onDialog(LibDialog.NewFolder) }, contentAlignment = Alignment.Center) {
-                val (measure, dark) = rememberOnDark(data)            // white over a dark background picture
-                Column(measure, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(120.dp, 110.dp).border(1.5.dp, if (dark) Reed.onDarkDim else Reed.border, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+                val (measure, dark) = rememberOnDark(data)            // white over a dark background picture: the box…
+                val (labelAt, labelDark) = rememberOnDark(data)      // …and its label, each from what's right behind it
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(120.dp, 110.dp).then(measure).border(1.5.dp, if (dark) Reed.onDarkDim else Reed.border, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
                         Text("+", fontSize = 34.sp, color = if (dark) Reed.onDarkDim else Reed.dim)
                     }
                     Gap(10.dp)
-                    Text("New folder", style = Reed.small.copy(color = if (dark) Reed.onDarkDim else Reed.dim))
+                    Text("New folder", style = Reed.small.copy(color = if (labelDark) Reed.onDarkDim else Reed.dim), modifier = labelAt)
                 }
             }
         }
@@ -827,8 +828,9 @@ private fun Modifier.groupCard(top: Boolean, bottom: Boolean): Modifier {
 @Composable
 private fun ColumnHeader(store: LibraryStore, folder: LibraryStore.Folder, ci: Int, col: LibraryStore.Column, drag: DragController, onDialog: (LibDialog) -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().height(44.dp).dragSource(drag) { DragItem.Column(ci, col.title.ifEmpty { "Column ${ci + 1}" }) }
-        .clickable { onDialog(LibDialog.RenameColumn(ci, col.title)) }.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val (rowAt, rowDark) = rememberOnDark(AppData.get(androidx.compose.ui.platform.LocalContext.current))      // white or ink, from the picture right behind it
+    Row(Modifier.fillMaxWidth().height(44.dp).then(rowAt).dragSource(drag) { DragItem.Column(ci, col.title.ifEmpty { "Column ${ci + 1}" }) }
+        .clickable { onDialog(LibDialog.RenameColumn(ci, col.title)) }.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
         Text(col.title.ifEmpty { "Column ${ci + 1}" }, style = Reed.heading.copy(color = if (col.title.isEmpty()) onLine(0.7f) else onLine()), modifier = Modifier.weight(1f))
         Box {
             IconBtn("more", "Column options", { menu = true }, size = 36.dp, tint = onInkDim())
@@ -839,7 +841,7 @@ private fun ColumnHeader(store: LibraryStore, folder: LibraryStore.Folder, ci: I
                 DropdownMenuItem({ Text("Delete column and its files…", color = Reed.danger) }, { menu = false; onDialog(LibDialog.DeleteColumn(ci)) })
             }
         }
-    }
+    }}
     HorizontalDivider(color = onLine(0.6f), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
 }
 
@@ -848,8 +850,9 @@ private fun GroupHeader(data: AppData, store: LibraryStore, folder: LibraryStore
     var menu by remember { mutableStateOf(false) }
     val done = g.items.count { data.isDone(it) }
     // the name takes the room; the count and ⋮ sit at the right edge, in line with the files' ⋮
-    Row(Modifier.fillMaxWidth().height(42.dp).dragSource(drag) { DragItem.Group(ci, gi, g.title) }
-        .clickable { onDialog(LibDialog.RenameGroup(ci, gi, g.title)) }.padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    val (rowAt, rowDark) = rememberOnDark(data)      // white or ink, from the picture right behind it
+    Row(Modifier.fillMaxWidth().height(42.dp).then(rowAt).dragSource(drag) { DragItem.Group(ci, gi, g.title) }
+        .clickable { onDialog(LibDialog.RenameGroup(ci, gi, g.title)) }.padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
         Text(g.title, style = Reed.body.copy(fontWeight = FontWeight.Bold, color = onInk()), maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Text(if (done > 0) "$done/${g.items.size}" else "${g.items.size}", style = Reed.small, modifier = Modifier.padding(start = 8.dp))
@@ -864,7 +867,7 @@ private fun GroupHeader(data: AppData, store: LibraryStore, folder: LibraryStore
                 DropdownMenuItem({ Text("Delete group and its files…", color = Reed.danger) }, { menu = false; onDialog(LibDialog.DeleteGroup(ci, gi)) })
             }
         }
-    }
+    }}
     GroupProgress(done, g.items.size)
 }
 
@@ -876,10 +879,11 @@ private fun FileRow(
     val missing = !File(path).exists()
     val done = data.isDone(path)
     var menu by remember { mutableStateOf(false) }
-    Row(modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(10.dp))
+    val (rowAt, rowDark) = rememberOnDark(data)      // white or ink, from the picture right behind this row
+    Row(modifier.fillMaxWidth().height(60.dp).then(rowAt).clip(RoundedCornerShape(10.dp))
         .dragSource(drag) { DragItem.File(path, folder.id, Formats.displayName(path)) }
         .clickable { if (missing) onDialog(LibDialog.Missing(folder.id, path)) else onOpen(path) }
-        .padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
         Text("${k + 1}", style = Reed.small, modifier = Modifier.width(30.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
         Spacer(Modifier.width(10.dp))
         Thumb(path, Modifier.size(34.dp, 46.dp))
@@ -900,7 +904,7 @@ private fun FileRow(
                 DropdownMenuItem({ Text("Delete file…", color = Reed.danger) }, { menu = false; onDialog(LibDialog.DeleteFile(folder.id, path)) })
             }
         }
-    }
+    }}
 }
 
 // ====================================================================== search
@@ -961,11 +965,12 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
     var clearing by remember { mutableStateOf(false) }
     val (glassAt, glassDark) = rememberOnDark(data)      // white inside, over a dark picture
     Column(modifier.sketch(Reed.card, 18.dp, seed = 7, glass = true).then(glassAt).padding(12.dp)) { GlassContent(glassDark) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        val (rowAt, rowDark) = rememberOnDark(data)      // white or ink, from the picture right behind it
+        Row(Modifier.then(rowAt), verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
             Text("Recently opened", style = Reed.heading.copy(color = onLine()), modifier = Modifier.weight(1f))
             if (list.isNotEmpty()) Text("Clear", style = Reed.small, modifier = Modifier.clip(RoundedCornerShape(8.dp))
                 .clickable { clearing = true }.padding(horizontal = 10.dp, vertical = 6.dp))
-        }
+        }}
         Text("Long-press and drag a file onto a folder", style = Reed.small)
         Gap(8.dp)
         if (list.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Text("Files you open will show up here.", style = Reed.small) }
@@ -973,9 +978,10 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
             items(list, key = { it }) { p ->
                 var menu by remember { mutableStateOf(false) }
                 val done = data.isDone(p)
-                Row(Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(10.dp))
+                val (rowAt, rowDark) = rememberOnDark(data)      // white or ink, from the picture right behind this row
+                Row(Modifier.fillMaxWidth().height(64.dp).then(rowAt).clip(RoundedCornerShape(10.dp))
                     .dragSource(drag) { DragItem.File(p, null, Formats.displayName(p)) }
-                    .clickable { onOpen(p) }, verticalAlignment = Alignment.CenterVertically) {
+                    .clickable { onOpen(p) }, verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
                     Thumb(p, Modifier.padding(start = 6.dp).size(36.dp, 48.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
@@ -995,7 +1001,7 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
                             DropdownMenuItem({ Text("Remove from recent", color = onInk()) }, { menu = false; data.forgetRecent(p) })
                         }
                     }
-                }
+                }}
             }
         }
         Gap(8.dp)

@@ -106,9 +106,10 @@ private fun App(data: AppData, openRequest: androidx.compose.runtime.MutableStat
     val bitmap = data.background
     val picture = remember(bitmap) { bitmap?.asImageBitmap() }
     val density = androidx.compose.ui.platform.LocalDensity.current.density
-    LaunchedEffect(bitmap, data.windowSize) {                     // the blurred picture for glassy panels, worked out off the main thread
+    val radius = Glass.radiusDp(Reed.panelOpacity)                // how blurred: Panel transparency
+    LaunchedEffect(bitmap, data.windowSize, radius) {             // the blurred picture for glassy panels, worked out off the main thread
         val (w, h) = data.windowSize
-        val frost = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Glass.frosted(bitmap, w, h, density) }
+        val frost = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Glass.frosted(bitmap, w, h, density, radius) }
         Glass.show(frost, w, h)
     }
     Box(Modifier.fillMaxSize().dragFingers(drag).onSizeChanged { data.windowSize = it.width to it.height }.drawBehind {

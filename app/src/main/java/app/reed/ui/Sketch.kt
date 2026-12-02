@@ -105,15 +105,13 @@ private fun Modifier.glassDraw(radius: Dp, frost: () -> Pair<Offset, ImageBitmap
     val r = CornerRadius(radius.toPx())
     val inner = Path().apply { addRoundRect(RoundRect(Rect(inset, inset, size.width - inset, size.height - inset), r)) }
     val shadow = Path().apply { addRoundRect(RoundRect(Rect(inset - 0.8f, inset - 0.8f, size.width - inset + 0.8f, size.height - inset + 0.8f), r)) }
-    val sheen = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent), 0f, minOf(90.dp.toPx(), size.height * 0.4f))
     val rim = Brush.linearGradient(listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.5f)),
         Offset.Zero, Offset(size.width, size.height))
     onDrawWithContent {
         val (at, image) = frost()
         clipPath(inner) {
             drawImage(image, dstOffset = IntOffset(-at.x.roundToInt(), -at.y.roundToInt()), dstSize = Glass.window,
-                alpha = Reed.panelOpacity, filterQuality = FilterQuality.High)          // how frosted: Panel transparency
-            drawRect(sheen)
+                filterQuality = FilterQuality.High)                                 // always fully blurred
         }
         drawContent()
         drawPath(shadow, Color.Black.copy(alpha = 0.18f), style = Stroke(1.dp.toPx()))
@@ -186,23 +184,26 @@ fun OnPicture(data: AppData, modifier: Modifier = Modifier, content: @Composable
 object Glass {
     var image by mutableStateOf<ImageBitmap?>(null)
     var window = IntSize.Zero
-    private const val RADIUS_DP = 20f            // how blurred (about the same as desktop reed)
+    /** How blurred (dp): Panel transparency 0 % → 40, 70 % → 6 (as desktop reed). */
+    fun radiusDp(panelOpacity: Float): Float = 40f - ((1f - panelOpacity).coerceIn(0f, 0.7f) / 0.7f) * 34f
 
     fun show(frost: ImageBitmap?, w: Int, h: Int) {
         window = IntSize(w, h)
         image = frost
     }
 
-    fun frosted(picture: Bitmap?, w: Int, h: Int, density: Float): ImageBitmap? =
+    fun frosted(picture: Bitmap?, w: Int, h: Int, density: Float, radiusDp: Float): ImageBitmap? =
         if (picture == null || w <= 0 || h <= 0) null else {
-            // the picture as it covers the window, at a quarter of its size: after the blur there's no detail left
-            // that stretching it back up could lose
+            // the picture as it covers the window; a strong blur is worked out on a smaller copy (after it there's no
+            // detail left that stretching could lose), a light one at full size, so it never looks blocky
             val scale = maxOf(w.toFloat() / picture.width, h.toFloat() / picture.height)
             val sw = (w / scale).toInt().coerceIn(1, picture.width); val sh = (h / scale).toInt().coerceIn(1, picture.height)
             val part = Bitmap.createBitmap(picture, (picture.width - sw) / 2, (picture.height - sh) / 2, sw, sh)
-            val qw = maxOf(8, w / 4); val qh = maxOf(8, h / 4)
+            val radius = radiusDp * density
+            val down = (radius / 10f).coerceIn(1f, 4f)
+            val qw = maxOf(8, (w / down).toInt()); val qh = maxOf(8, (h / down).toInt())
             val small = Bitmap.createScaledBitmap(part, qw, qh, true).copy(Bitmap.Config.ARGB_8888, true)
-            blur(small, maxOf(1, (RADIUS_DP * density / 4 / 1.7f).toInt()))
+            blur(small, maxOf(1, (radius / down / 1.7f).toInt()))
             small.asImageBitmap()
         }
 

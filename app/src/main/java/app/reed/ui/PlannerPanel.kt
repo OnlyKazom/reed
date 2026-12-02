@@ -83,14 +83,15 @@ fun PlannerPanel(data: AppData, folderId: String?, modifier: Modifier = Modifier
 
     val (glassAt, glassDark) = rememberOnDark(data)      // white inside, over a dark picture
     Column(modifier.sketch(Reed.card, 18.dp, seed = 3, glass = true).then(glassAt).padding(12.dp)) { GlassContent(glassDark) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        val (rowAt, rowDark) = rememberOnDark(data)      // white or ink, from the picture right behind it
+        Row(Modifier.then(rowAt), verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
             Column(Modifier.weight(1f)) {
                 Text(if (showingDone) (if (deadlines) "Completed deadlines" else "Completed to-dos") else (if (deadlines) "Deadlines" else "To-do"),
                     style = Reed.heading.copy(color = onLine()))
                 Text(if (deadlines) (if (showingDone) "" else "Closest first") else folder?.name.orEmpty(), style = Reed.small)
             }
             if (!showingDone && deadlines) IconBtn("plus", "Add a deadline", { adding = !adding }, size = 38.dp)
-        }
+        }}
         Spacer(Modifier.height(6.dp))
         if (adding && deadlines && !showingDone) DeadlineAdder(onAdd = { t, d -> planner.addDeadline(t, d); adding = false }, onCancel = { adding = false })
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -147,8 +148,9 @@ private fun DeadlineRow(planner: Planner, d: Planner.Deadline, onEdit: () -> Uni
     var menu by remember { mutableStateOf(false) }
     val (label, urgency) = if (d.done) "done" to "later" else Planner.daysLeft(d.date)
     Box {
-        Row(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(10.dp)).combinedClickable(onClick = onEdit, onLongClick = { menu = true }),
-            verticalAlignment = Alignment.CenterVertically) {
+        val (rowAt, rowDark) = rememberOnDark(AppData.get(androidx.compose.ui.platform.LocalContext.current))      // white or ink, from the picture right behind this row
+        Row(Modifier.fillMaxWidth().height(56.dp).then(rowAt).clip(RoundedCornerShape(10.dp)).combinedClickable(onClick = onEdit, onLongClick = { menu = true }),
+            verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
             Ring(d.done) { planner.setDone(d.id, it) }
             Column(Modifier.weight(1f)) {
                 Text(d.title, style = Reed.body.copy(color = if (d.done) onInkDim() else onInk(), textDecoration = if (d.done) TextDecoration.LineThrough else null),
@@ -164,7 +166,7 @@ private fun DeadlineRow(planner: Planner, d: Planner.Deadline, onEdit: () -> Uni
             Text(label, style = Reed.small.copy(color = if (urgency == "later") onInkDim() else fg,
                 fontWeight = if (urgency == "late" || urgency == "soon") FontWeight.Bold else FontWeight.Normal),
                 modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(12.dp)).background(bg).padding(horizontal = 10.dp, vertical = 4.dp))
-        }
+        }}
         ReedMenu(menu, { menu = false }) {
             DropdownMenuItem({ Text("Edit…", color = onInk()) }, { menu = false; onEdit() })
             DropdownMenuItem({ Text(if (d.done) "Mark as not done" else "Mark as done", color = onInk()) }, { menu = false; planner.setDone(d.id, !d.done) })
@@ -191,10 +193,11 @@ private fun TodoList(planner: Planner, fid: String, showingDone: Boolean, onRena
                     translationY = if (lifted) dragOffset else 0f
                     scaleX = if (lifted) 1.02f else 1f; scaleY = scaleX
                 }) {
-                    Row(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(10.dp))
+                    val (rowAt, rowDark) = rememberOnDark(AppData.get(androidx.compose.ui.platform.LocalContext.current))      // white or ink, from the picture right behind this row
+                    Row(Modifier.fillMaxWidth().height(50.dp).then(rowAt).clip(RoundedCornerShape(10.dp))
                         .background(if (lifted) onLine(0.22f) else Color.Transparent)
                         .combinedClickable(onClick = { if (!showingDone) onRename(t) }, onLongClick = { menu = true }),
-                        verticalAlignment = Alignment.CenterVertically) {
+                        verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
                         Ring(t.done) { planner.setDone(t.id, it, fid) }
                         Text(t.text, style = Reed.body.copy(color = if (t.done) onInkDim() else onInk(), textDecoration = if (t.done) TextDecoration.LineThrough else null),
                             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -214,7 +217,7 @@ private fun TodoList(planner: Planner, fid: String, showingDone: Boolean, onRena
                         }, contentAlignment = Alignment.Center) {
                             Icon(ReedIcons.get("drag"), "Drag to reorder", Modifier.size(20.dp), tint = onInkDim())
                         }
-                    }
+                    }}
                     ReedMenu(menu, { menu = false }) {
                         if (!showingDone) DropdownMenuItem({ Text("Rename…", color = onInk()) }, { menu = false; onRename(t) })
                         DropdownMenuItem({ Text(if (t.done) "Mark as not done" else "Mark as done", color = onInk()) }, { menu = false; planner.setDone(t.id, !t.done, fid) })

@@ -227,6 +227,8 @@ class AppScreenshotsTest {
         val bmp = android.graphics.Bitmap.createBitmap(800, 500, android.graphics.Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(bmp)
         c.drawColor(color)
+        if (color == android.graphics.Color.rgb(16, 18, 34))           // the dark one turns light near the bottom
+            c.drawRect(0f, 330f, 800f, 500f, android.graphics.Paint().apply { this.color = android.graphics.Color.rgb(228, 222, 204) })
         val paint = android.graphics.Paint().apply { this.color = android.graphics.Color.rgb(240, 200, 120) }
         for (k in 0 until 60) c.drawRect((k * 53 % 800).toFloat(), (220 + k * 37 % 280).toFloat(), (k * 53 % 800 + 8).toFloat(), (220 + k * 37 % 280 + 10).toFloat(), paint)
         file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
