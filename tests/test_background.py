@@ -62,11 +62,10 @@ class BackgroundTest(unittest.TestCase):
         settle()
         self.assertTrue(os.path.exists(background_path()), "a copy is kept in reed's own folder")
         os.remove(picture)                                      # the original can go: the copy stays
-        c = self.corner()
-        self.assertGreater(c.blue(), c.red() + 40, f"the blue picture shows, under a paper wash: {c.name()}")
-        self.win.library.pictureFadeChanged.emit(0.85)          # more fade: closer to paper
-        settle(100)
-        self.assertGreater(self.corner().red(), c.red())
+        self.assertEqual(self.corner().name(), QColor(20, 90, 200).name(), "the picture shows at full strength")
+        self.win.library.panelTransparencyChanged.emit(0.5)      # the slider: how see-through the panels are
+        self.assertAlmostEqual(theme.panel_opacity, 0.5)
+        self.win.library.panelTransparencyChanged.emit(0.12)
         self.win.library._remove_picture()
         settle()
         self.assertFalse(os.path.exists(background_path()))
@@ -88,7 +87,6 @@ class BackgroundTest(unittest.TestCase):
     def test_text_on_the_background_turns_white_over_a_dark_picture(self):
         lib = self.win.library
         self.assertFalse(lib.dark_behind(lib.title))
-        lib.pictureFadeChanged.emit(0.35)                        # the usual fade (the test before may have left it high)
         self.use_picture(QColor(15, 18, 30))                     # night: even under the paper wash it's dark
         self.assertTrue(lib.dark_behind(lib.title))
         self.assertIn(theme.ON_DARK.name(), lib.title.styleSheet())

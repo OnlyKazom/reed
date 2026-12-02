@@ -636,7 +636,7 @@ def tool_button(name, tip, slot=None):
 class LibraryView(QWidget):
     openRequested = Signal(str)
     pictureChanged = Signal()           # a background picture was chosen or removed
-    pictureFadeChanged = Signal(float)
+    panelTransparencyChanged = Signal(float)
     helpRequested = Signal()
 
     def __init__(self, settings, parent=None):
@@ -1115,18 +1115,17 @@ class LibraryView(QWidget):
         box = QWidget()
         lay = QVBoxLayout(box)
         lay.setContentsMargins(12, 6, 12, 8)
-        lay.addWidget(QLabel("Picture fade", objectName="dim"))
+        lay.addWidget(QLabel("Panel transparency", objectName="dim"))
         slider = QSlider(Qt.Horizontal)
-        slider.setRange(0, 85)                 # how much paper is washed over the picture (%)
-        slider.setValue(round(float(self.settings.value("picture_fade", 0.35)) * 100))
+        slider.setRange(0, 70)                 # how see-through bars, panels, columns and menus are (%)
+        slider.setValue(round((1 - theme.panel_opacity) * 100))
         slider.setMinimumWidth(200)
-        slider.setToolTip("More fade makes text and pages easier to read over a busy picture")
-        slider.valueChanged.connect(lambda v: self.pictureFadeChanged.emit(v / 100))
+        slider.setToolTip("How much of the background picture shows through the panels")
+        slider.valueChanged.connect(lambda v: self.panelTransparencyChanged.emit(v / 100))
         lay.addWidget(slider)
         wa = QWidgetAction(menu)
         wa.setDefaultWidget(box)
         menu.addAction(wa)
-        menu.aboutToShow.connect(lambda: box.setEnabled(os.path.exists(background_path())))
         return menu
 
     def _choose_picture(self):

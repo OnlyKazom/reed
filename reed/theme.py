@@ -24,9 +24,15 @@ HOVER = "rgba(58, 55, 51, 0.07)"
 PRESSED = "rgba(58, 55, 51, 0.13)"
 BORDER = "rgba(58, 55, 51, 0.22)"
 ACCENT = INK                            # marks what's hovered, selected or active
+panel_opacity = 0.88                   # how solid bars, panels, columns and menus are (Settings → Panel transparency)
 ON_DARK = QColor("#ffffff")             # text and icons over a dark part of a background picture
 ON_DARK_DIM = QColor("#e4dfd6")
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+
+
+def set_panel_opacity(value: float) -> None:
+    global panel_opacity
+    panel_opacity = max(0.3, min(1.0, value))
 
 
 def accent(alpha: float) -> QColor:

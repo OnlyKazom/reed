@@ -3,7 +3,7 @@ import os
 import sys
 
 from PySide6.QtCore import QEvent, QRect, QSettings, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QImage, QKeySequence, QPainter, QPixmap
+from PySide6.QtGui import QAction, QImage, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QProgressBar, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -17,14 +17,13 @@ from reed.transition import Transition
 
 
 class Backdrop(QWidget):
-    """The window's background: plain paper, or the picture you chose, filling the window, with a wash of
-    paper over it (how strong: Settings → Picture fade). It can tell how dark it is behind any spot, so text
-    drawn straight on it can turn white where the picture is dark (luminance)."""
-    changed = Signal()            # the picture, its fade or the window size changed: what's dark may have too
+    """The window's background: plain paper, or the picture you chose, at full strength, filling the window.
+    It can tell how dark it is behind any spot, so text drawn straight on it can turn white where the picture
+    is dark (luminance)."""
+    changed = Signal()            # the picture or the window size changed: what's dark may have too
 
-    def __init__(self, fade: float, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.fade = fade
         self._picture = None
         self._scaled = None
         self._small = None        # a tiny copy of what's painted, to measure brightness from
@@ -38,12 +37,6 @@ class Backdrop(QWidget):
         self.update()
         self.changed.emit()
 
-    def set_fade(self, value: float):
-        self.fade = value
-        self._small = None
-        self.update()
-        self.changed.emit()
-
     def resizeEvent(self, event):
         self._scaled = self._small = None
         super().resizeEvent(event)
@@ -53,17 +46,11 @@ class Backdrop(QWidget):
         """How bright the background is under rect (in this widget's coordinates): 0 black … 1 white."""
         if self._picture is None or self.width() <= 0 or self.height() <= 0:
             return theme.PAPER.lightnessF()
-        if self._small is None:                                   # the picture as painted, washed, 96 px wide
+        if self._small is None:                                   # the picture as painted, 96 px wide
             w = 96
             h = max(1, round(w * self.height() / self.width()))
             big = self._picture.toImage().scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            img = big.copy((big.width() - w) // 2, (big.height() - h) // 2, w, h).convertToFormat(QImage.Format_RGB32)
-            p = QPainter(img)
-            wash = QColor(theme.PAPER)
-            wash.setAlphaF(self.fade)
-            p.fillRect(img.rect(), wash)
-            p.end()
-            self._small = img
+            self._small = big.copy((big.width() - w) // 2, (big.height() - h) // 2, w, h).convertToFormat(QImage.Format_RGB32)
         img = self._small
         sx, sy = img.width() / self.width(), img.height() / self.height()
         r = QRect(int(rect.left() * sx), int(rect.top() * sy), max(1, int(rect.width() * sx)), max(1, int(rect.height() * sy)))
@@ -91,9 +78,6 @@ class Backdrop(QWidget):
                                     size.width(), size.height())
             self._scaled.setDevicePixelRatio(dpr)
         p.drawPixmap(0, 0, self._scaled)
-        wash = QColor(theme.PAPER)
-        wash.setAlphaF(self.fade)
-        p.fillRect(self.rect(), wash)
 
 
 class BusyPill(Frame):
@@ -137,7 +121,8 @@ class MainWindow(QMainWindow):
         if geometry is not None:
             self.restoreGeometry(geometry)
 
-        self.backdrop = Backdrop(float(self.settings.value("picture_fade", 0.35)))
+        theme.set_panel_opacity(1 - float(self.settings.value("panel_transparency", 1 - theme.panel_opacity)))
+        self.backdrop = Backdrop()
         self.setCentralWidget(self.backdrop)
         layout = QVBoxLayout(self.backdrop)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -154,7 +139,7 @@ class MainWindow(QMainWindow):
         self._target = self.library
 
         self.library.openRequested.connect(self.open_pdf)
-        self.library.pictureFadeChanged.connect(self._set_picture_fade)
+        self.library.panelTransparencyChanged.connect(self._set_panel_transparency)
         self.library.pictureChanged.connect(self.backdrop.reload)
         self.backdrop.changed.connect(self.library.retint)
         self.reader.backRequested.connect(self.show_library)
@@ -301,9 +286,11 @@ class MainWindow(QMainWindow):
             if recent:
                 self.open_pdf(recent[0])
 
-    def _set_picture_fade(self, value: float):
-        self.backdrop.set_fade(value)
-        self.settings.setValue("picture_fade", value)
+    def _set_panel_transparency(self, value: float):
+        theme.set_panel_opacity(1 - value)
+        self.settings.setValue("panel_transparency", value)
+        for w in QApplication.allWidgets():
+            w.update()
 
     # ------------------------------------------------------------------ syncing with the tablet
 

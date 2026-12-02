@@ -57,9 +57,8 @@ def _sheet(p: QPainter, rect: QRectF, radius: float, opacity: float, seed: int):
     p.strokePath(outline, QPen(theme.accent(0.88), 1.35, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
 
 
-# kind: (corner radius, opacity); the reader's panels float over the pages, so they're nearly opaque; the
-# library's columns and side panels let a background picture show through a little
-SHEETS = {"panel": (12, 0.97), "menu": (9, 1.0), "column": (12, 0.82), "side": (14, 0.82)}
+# kind: corner radius. How solid they all are is yours to set: Settings → Panel transparency (theme.panel_opacity)
+SHEETS = {"panel": 12, "menu": 9, "column": 12, "side": 14}
 
 
 def paint(widget, kind: str):
@@ -67,7 +66,7 @@ def paint(widget, kind: str):
     p.setRenderHint(QPainter.Antialiasing)
     rect = QRectF(widget.rect())
     if kind in SHEETS:
-        _sheet(p, rect, *SHEETS[kind], seed=zlib.crc32(f"{kind} {widget.width() // 7} {widget.height() // 7}".encode()) & 0xFFFF)
+        _sheet(p, rect, SHEETS[kind], theme.panel_opacity, seed=zlib.crc32(f"{kind} {widget.width() // 7} {widget.height() // 7}".encode()) & 0xFFFF)
     elif kind == "group":                   # a group inside a column: just a faint pencil wash
         path = QPainterPath()
         path.addRoundedRect(rect.adjusted(2, 1, -2, -1), 9, 9)
