@@ -1,6 +1,7 @@
-"""Syncing with the home server while reed is open: when it opens, a few seconds after the library or the planner
-changes, every minute, and once more when it closes. Also the "Sync" window (log in to the server) and the
-library's sync button. The sync itself runs in a background thread (reed.syncclient)."""
+"""Syncing with the home server while reed is open: when it opens or you come back to its window, a moment after
+anything changes here (the library, the planner, check marks; reading positions once you leave the book), every
+15 seconds while it's in front (to get what changed elsewhere), and once more when it closes. Also the "Sync"
+window (log in to the server) and the library's sync button. The sync itself runs in a background thread (reed.syncclient)."""
 import os
 import threading
 import time
@@ -31,17 +32,27 @@ class SyncManager(QObject):
         self._seen = None                                  # files' times at the last sync
         self._done.connect(self._finish)
         self._ask.connect(self._question)
-        self._soon = QTimer(self, singleShot=True, interval=4000)
+        self._soon = QTimer(self, singleShot=True, interval=1000)
         self._soon.timeout.connect(self.sync_now)
-        self._watch = QTimer(self, interval=3000)          # the library or the planner changed here: sync soon
+        self._watch = QTimer(self, interval=1000)          # something changed here: sync in a moment
         self._watch.timeout.connect(self._check)
-        self._every = QTimer(self, interval=60_000)
-        self._every.timeout.connect(self.sync_now)
+        self._every = QTimer(self, interval=15_000)        # what changed on the other devices
+        self._every.timeout.connect(self._tick)
+        self._ended = 0.0                                  # when the last sync ended (monotonic)
 
     def start(self):
         self._watch.start()
         self._every.start()
+        QApplication.instance().applicationStateChanged.connect(self._app_state)
         QTimer.singleShot(1500, self.sync_now)
+
+    def _app_state(self, state):
+        if state == Qt.ApplicationActive and time.monotonic() - self._ended > 5:
+            self.sync_now()                                # back in reed's window
+
+    def _tick(self):
+        if QApplication.applicationState() == Qt.ApplicationActive:
+            self.sync_now()
 
     def library(self):
         if self._library:
@@ -49,10 +60,14 @@ class SyncManager(QObject):
         from reed.syncpc import PcLibrary
         return PcLibrary()
 
+    def _reading(self):
+        stack = getattr(self.window, "stack", None)
+        return stack is not None and stack.currentWidget() is getattr(self.window, "reader", None)
+
     def _stamps(self, with_settings=False):
         lib = self.window.library.store.path
         paths = [lib, os.path.join(os.path.dirname(lib), "planner.json")]
-        if with_settings:
+        if with_settings:                                  # check marks, and positions (saved often while reading)
             paths.append(self.window.settings.fileName())
         out = []
         for p in paths:
@@ -63,8 +78,10 @@ class SyncManager(QObject):
         return out
 
     def _check(self):
-        if self.client.logged_in and not self.busy and self._seen is not None \
-                and self._stamps() != self._seen[:2] and not self._soon.isActive():
+        if not self.client.logged_in or self.busy or self._seen is None or self._soon.isActive():
+            return
+        now = self._stamps(with_settings=not self._reading())     # positions go once you leave the book
+        if now != self._seen[:len(now)]:
             self._soon.start()
 
     # ---- one sync
@@ -81,8 +98,9 @@ class SyncManager(QObject):
 
     def _finish(self, result):
         self.busy = False
+        self._ended = time.monotonic()
         self.last = dict(result, at=time.time())
-        if result["ok"]:
+        if result["ok"] and result.get("changed"):
             self.window.sync_reload(result["moved"], result["trashed"])
         self._seen = self._stamps(with_settings=True)
         self.finished.emit(self.last)

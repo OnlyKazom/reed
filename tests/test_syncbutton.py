@@ -121,9 +121,23 @@ class SyncButtonTest(unittest.TestCase):
         self.assertTrue(settle(lambda: self.btn.state != "syncing"))
         self.assertEqual("idle", self.btn.state, self.btn.toolTip())
         self.assertIn("Synced at", self.btn.toolTip())
-        self.assertEqual(["flush", "reload"], self.win.calls)
+        self.assertEqual(["flush"], self.win.calls, "nothing new came back, so the library isn't reloaded")
         self.assertEqual(1, len(os.listdir(os.path.join(self.tmp, "server", "files"))), "the book is on the server")
         self.assertEqual([], self.opened)
+
+    def test_a_change_here_is_synced_by_itself_a_moment_later(self):
+        self.login()
+        f = self.lib.store.add_folder("Anatomy")
+        self.mgr.start()
+        self.assertTrue(settle(lambda: self.mgr.last is not None), "it syncs when reed opens")
+        self.assertTrue(self.mgr.last["ok"], self.mgr.last)
+        src = os.path.join(self.tmp, "lower limb.pdf")
+        with open(src, "w") as fh:
+            fh.write("%PDF lower limb\n" * 1000)
+        time.sleep(0.05)                                       # (a new modification time for library.json)
+        self.lib.store.place_files(f["id"], [src])
+        files = os.path.join(self.tmp, "server", "files")
+        self.assertTrue(settle(lambda: len(os.listdir(files)) == 1, 6000), "the new book went up without a click")
 
     def test_a_server_that_cant_be_reached_says_why(self):
         self.login()

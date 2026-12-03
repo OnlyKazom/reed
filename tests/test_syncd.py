@@ -112,7 +112,11 @@ class ServerTest(unittest.TestCase):
                          os.path.getsize(os.path.join(self.tab.store.root, "Internal medicine", "big.pdf")))
         self.assertTrue(self.pc_c.sync_once(self.pc)["ok"])
         self.assertEqual(names(self.tab), names(self.pc))
-        self.assertEqual("Up to date", self.pc_c.sync_once(self.pc)["note"])
+        before = os.path.getmtime(self.pc.store.path)
+        r = self.pc_c.sync_once(self.pc)
+        self.assertEqual("Up to date", r["note"])
+        self.assertFalse(r["changed"])
+        self.assertEqual(before, os.path.getmtime(self.pc.store.path), "nothing new: the library isn't rewritten")
 
         # deleted on the tablet → gone from the server and then from the computer (into its trash)
         f = self.tab.store.folders[0]

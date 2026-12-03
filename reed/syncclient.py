@@ -70,6 +70,22 @@ def find_servers(port=PORT, timeout=0.8):
         return [r for r in ex.map(probe, hosts) if r]
 
 
+def _differs(snap, merged):
+    """Would applying *merged* change anything here? (Folders, books and their names, the planner, and reading
+    positions or check marks newer than this computer's.)"""
+    from reed.syncengine import _planner_records
+    if snap["folders"] != merged["folders"] or snap["books"] != merged["books"]:
+        return True
+    if "planner" in merged and _planner_records(snap.get("planner")) != _planner_records(merged["planner"]):
+        return True
+    for fp, st in merged.get("state", {}).items():
+        mine = snap.get("state", {}).get(fp, {})
+        for field in ("pos", "done"):
+            if (st.get(field) or {}).get("t", 0) > (mine.get(field) or {}).get("t", 0):
+                return True
+    return False
+
+
 class Client:
     def __init__(self, ddir=None):
         self.dir = ddir or data_dir()
@@ -157,8 +173,9 @@ class Client:
 
     def sync_once(self, lib, decide=None):
         """Sync *lib* (a reed.syncpc.PcLibrary) with the server. decide(delete_server, delete_here) → bool is asked
-        when a lot would be deleted at once. Returns {"ok", "note", "moved", "trashed", "loggedout"}."""
-        out = {"ok": False, "note": "", "moved": {}, "trashed": [], "loggedout": False}
+        when a lot would be deleted at once. Returns {"ok", "changed", "note", "moved", "trashed", "loggedout"} —
+        changed: the library here was changed by the sync."""
+        out = {"ok": False, "changed": False, "note": "", "moved": {}, "trashed": [], "loggedout": False}
         r = self.reach()
         if r is None:
             out["note"] = f"Can't reach {self.server_name} — is it on, and is this computer on the home Wi-Fi?"
@@ -200,8 +217,13 @@ class Client:
                     dst = os.path.join(staging, head["fp"].replace("#", "-") + ".part")
                     c.recv_file_into(int(head["size"]), dst)
                     staged[head["fp"]] = dst
-                result = lib.apply(m["merged"], paths, staged, m.get("idmap") or {})
-                complete = all(fp in result["where"] for fp in m["merged"]["books"])
+                merged = m["merged"]
+                changed = bool(staged or m.get("idmap")) or _differs(snap, merged)
+                if changed:                            # (nothing new: the files aren't touched, the app isn't reloaded)
+                    result = lib.apply(merged, paths, staged, m.get("idmap") or {})
+                else:
+                    result = {"moved": {}, "trashed": [], "where": paths}
+                complete = all(fp in result["where"] for fp in merged["books"])
                 c.send({"op": "applied", "ok": complete})
                 try:
                     c.recv()
@@ -212,7 +234,7 @@ class Client:
                     os.remove(os.path.join(staging, f))
                 os.rmdir(staging)
             n = len(need) + len(m["send"])
-            out.update(ok=True, moved=result["moved"], trashed=result["trashed"],
+            out.update(ok=True, changed=changed, moved=result["moved"], trashed=result["trashed"],
                        note="Up to date" if n == 0 else f"Synced ({n} book{'' if n == 1 else 's'} sent or received)")
             return out
         except (OSError, ConnectionError, ValueError, KeyError) as e:
