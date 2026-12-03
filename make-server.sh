@@ -11,5 +11,7 @@ import zipfile
 with zipfile.ZipFile("reed-server.zip", "w", zipfile.ZIP_DEFLATED) as z:
     for f in ("__init__.py", "syncd.py", "syncengine.py", "formats.py"):
         z.write(f"reed/{f}", f"reed/{f}")
+    # (Homedroid drops a lone top folder when it unpacks: a second entry at the top keeps reed/ in place)
+    z.writestr("requirements.txt", "# reed's sync server needs nothing beyond Python itself\n")
 PY
 echo "$DIR/reed-server.zip"
