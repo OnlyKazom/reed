@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -60,9 +61,27 @@ class MainActivity : ComponentActivity() {
         val data = AppData.get(this)
         Reed.panelOpacity = 1f - data.float("panel_transparency", 0.12f)
         handleIntent(intent)
+        data.background?.let { picture ->             // start blurring the picture for the glass now, while the screen is built
+            val win = windowManager.currentWindowMetrics.bounds
+            val density = resources.displayMetrics.density
+            Thread { Glass.frosted(picture, win.width(), win.height(), density, Glass.radiusDp(Reed.panelOpacity)) }.start()
+        }
         setContent {
             ReedTheme { App(data, openRequest) }
         }
+        // keep the start screen up until the library is drawn with its final look (glass in place, white/ink worked
+        // out), instead of showing paper panels that turn into glass a moment later
+        val content = findViewById<android.view.View>(android.R.id.content)
+        val started = android.os.SystemClock.uptimeMillis()
+        var settled = 0
+        content.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (Glass.ready) settled++                // two more frames: each label has measured where it sits
+                val go = settled > 2 || android.os.SystemClock.uptimeMillis() - started > 1500
+                if (go) content.viewTreeObserver.removeOnPreDrawListener(this)
+                return go
+            }
+        })
     }
 
     override fun onResume() {
@@ -111,9 +130,12 @@ private fun App(data: AppData, openRequest: androidx.compose.runtime.MutableStat
     val radius = Glass.radiusDp(Reed.panelOpacity)                // how blurred: Panel transparency
     LaunchedEffect(bitmap, data.windowSize, radius) {             // the blurred picture for glassy panels, worked out off the main thread
         val (w, h) = data.windowSize
+        if (w <= 0 || h <= 0) return@LaunchedEffect           // not laid out yet
         val frost = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Glass.frosted(bitmap, w, h, density, radius) }
         Glass.show(frost, w, h)
     }
+    val ready = bitmap == null || Glass.image != null
+    SideEffect { Glass.ready = ready }
     Box(Modifier.fillMaxSize().dragFingers(drag).onSizeChanged { data.windowSize = it.width to it.height }
         .onGloballyPositioned { Glass.origin = it.positionOnScreen() }.drawBehind {
         if (picture == null) { drawRect(Reed.paper); return@drawBehind }

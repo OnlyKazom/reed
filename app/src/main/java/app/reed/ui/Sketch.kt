@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.RoundRect
@@ -169,7 +170,10 @@ fun ReaderInk(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     if (glass == null) { Box(modifier) { content() }; return }
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val dark = remember(glass.tick, bounds) { glass.darkBehind(bounds) }
-    Box(modifier.onGloballyPositioned { bounds = it.boundsInRoot() }) { CompositionLocalProvider(LocalOnDark provides dark) { content() } }
+    val known = bounds != Rect.Zero                  // not drawn until measured, so it never shows the wrong ink for a frame
+    Box(modifier.onGloballyPositioned { bounds = it.boundsInRoot() }.drawWithContent { if (known) drawContent() }) {
+        CompositionLocalProvider(LocalOnDark provides dark) { content() }
+    }
 }
 
 /** Set inside the reader: its panels are glass over the page (menus and dialogs set it back to none). */
@@ -227,7 +231,11 @@ fun GlassContent(dark: Boolean, content: @Composable () -> Unit) = CompositionLo
 fun rememberOnDark(data: AppData): Pair<Modifier, Boolean> {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val dark = data.darkBehind(bounds)
-    return Modifier.onGloballyPositioned { bounds = Rect(it.positionOnScreen() - Glass.origin, it.size.toSize()) } to dark
+    // not drawn until it knows where it is: otherwise it shows ink for a frame and then turns white (a flicker on start
+    // and on coming back from a book)
+    val known = data.background == null || (bounds != Rect.Zero && data.windowSize.first > 0)
+    return Modifier.onGloballyPositioned { bounds = Rect(it.positionOnScreen() - Glass.origin, it.size.toSize()) }
+        .drawWithContent { if (known) drawContent() } to dark
 }
 
 /** Measures where [content] sits; inside it, [onInk] / [onInkDim] (and [IconBtn]'s tint) follow the picture behind. */
@@ -243,6 +251,8 @@ object Glass {
     var window = IntSize.Zero
     /** Where the window's root is on screen: glass in a menu (a window of its own) finds its place from it. */
     var origin = Offset.Zero
+    /** The window shows its final look (the blurred picture is in place, or there's no picture): the first frame may be drawn. */
+    var ready = false
     /** How blurred (dp): Panel transparency 0 % → 40, 70 % → 6 (as desktop reed). */
     fun radiusDp(panelOpacity: Float): Float = 40f - ((1f - panelOpacity).coerceIn(0f, 0.7f) / 0.7f) * 34f
 
@@ -251,7 +261,17 @@ object Glass {
         image = frost
     }
 
-    fun frosted(picture: Bitmap?, w: Int, h: Int, density: Float, radiusDp: Float): ImageBitmap? =
+    private var memo: Pair<List<Any>, ImageBitmap?>? = null
+
+    /** The blurred picture for a [w]×[h] window; the last one is kept, so asking again (or ahead, at start) is free. */
+    @Synchronized
+    fun frosted(picture: Bitmap?, w: Int, h: Int, density: Float, radiusDp: Float): ImageBitmap? {
+        val key = listOf(picture ?: 0, w, h, density, radiusDp)
+        memo?.let { if (it.first == key) return it.second }
+        return frostedNow(picture, w, h, density, radiusDp).also { memo = key to it }
+    }
+
+    private fun frostedNow(picture: Bitmap?, w: Int, h: Int, density: Float, radiusDp: Float): ImageBitmap? =
         if (picture == null || w <= 0 || h <= 0) null else {
             // the picture as it covers the window; a strong blur is worked out on a smaller copy (after it there's no
             // detail left that stretching could lose), a light one at full size, so it never looks blocky
