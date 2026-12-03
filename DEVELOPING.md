@@ -36,8 +36,10 @@ export JAVA_HOME=~/.local/opt/jdk-21
 ~/Android/Sdk/platform-tools/adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-`adb install -r` updates the app in place and keeps its settings. `SyncIntegrationTest` runs the PC's sync helper
-from `../reed/.venv`; it is skipped when that isn't set up.
+`adb install -r` updates the app in place and keeps its settings. `SyncIntegrationTest` runs reed's sync server
+and the PC's sync client from `../reed/.venv`; it is skipped when that isn't set up. Sync goes through the home server
+(see `../reed/DEVELOPING.md`): the tablet finds it by asking every address on the Wi-Fi on port 47121, and logs in
+with the account's name and password (only a token is kept).
 
 ## 3. Things that matter
 

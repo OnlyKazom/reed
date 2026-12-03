@@ -10,6 +10,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -23,8 +24,9 @@ import java.net.ServerSocket
 import java.util.concurrent.TimeUnit
 
 /**
- * The tablet's sync code against the real helper from desktop reed (reed/syncd.py), started here
- * with a sandboxed computer library: pairing, a first sync, books both ways, positions, a deletion.
+ * The tablet's sync code against the real sync server from desktop reed (reed/syncd.py), started here, with the
+ * computer's side (reed/syncclient.py on a sandboxed computer library) syncing with the same server on its own:
+ * the account, first syncs, books going both ways through the server, positions, a deletion, the planner.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -35,8 +37,12 @@ class SyncIntegrationTest {
     // under the home directory (the computer's trash doesn't work in /tmp), cleaned up afterwards
     private val box = File(System.getProperty("user.home"), ".cache/reed-sync-it-${System.nanoTime()}")
     private val pcDocs = File(box, "docs/reed")
-    private var helper: Process? = null
+    private var server: Process? = null
     private var port = 0
+    private val env by lazy {
+        mapOf("PYTHONPATH" to reedDir.path, "XDG_CONFIG_HOME" to File(box, "config").path, "XDG_DATA_HOME" to File(box, "data").path,
+            "XDG_CACHE_HOME" to File(box, "cache").path, "XDG_RUNTIME_DIR" to File(box, "rt").apply { mkdirs() }.path, "QT_QPA_PLATFORM" to "offscreen")
+    }
 
     @Before fun start() {
         assumeTrue("desktop reed is next to this project", python.canExecute())
@@ -45,21 +51,38 @@ class SyncIntegrationTest {
         for (d in listOf("config", "data", "cache")) File(box, d).mkdirs()
         File(box, "config/user-dirs.dirs").writeText("XDG_DOCUMENTS_DIR=\"${File(box, "docs").path}\"\n")
         port = ServerSocket(0).use { it.localPort }
-        helper = ProcessBuilder(python.path, "-m", "reed.syncd", "--port", "$port", "--forever").apply {
-            environment().putAll(mapOf("PYTHONPATH" to reedDir.path, "XDG_CONFIG_HOME" to File(box, "config").path,
-                "XDG_DATA_HOME" to File(box, "data").path, "XDG_CACHE_HOME" to File(box, "cache").path,
-                "XDG_RUNTIME_DIR" to File(box, "rt").apply { mkdirs() }.path, "QT_QPA_PLATFORM" to "offscreen"))
+        server = ProcessBuilder(python.path, "-m", "reed.syncd", "--port", "$port", "--data", File(box, "server").path).apply {
+            environment().putAll(mapOf("PYTHONPATH" to reedDir.path))
             redirectErrorStream(true)
-            redirectOutput(File(box, "helper.log"))
+            redirectOutput(File(box, "server.log"))
         }.start()
         val end = System.currentTimeMillis() + 15000
         while (System.currentTimeMillis() < end && runCatching { java.net.Socket("127.0.0.1", port).close() }.isFailure) Thread.sleep(100)
+        File(box, "pc.py").writeText("""
+            import sys
+            from reed.syncclient import Client
+            c = Client()
+            if sys.argv[1] in ("create", "login"):
+                print(c.login("127.0.0.1", int(sys.argv[2]), "me", "pw", create=sys.argv[1] == "create") or "OK")
+            else:
+                from reed.syncpc import PcLibrary
+                r = c.sync_once(PcLibrary())
+                print("OK" if r["ok"] else r["note"])
+        """.trimIndent())
     }
 
     @After fun stop() {
-        helper?.destroy()
+        server?.destroy()
         AppData.forgetForTests()
         box.deleteRecursively()
+    }
+
+    /** The computer's side: create the account / log in / sync once. */
+    private fun pc(vararg args: String): String {
+        val p = ProcessBuilder(python.path, File(box, "pc.py").path, *args).apply { environment().putAll(env); redirectErrorStream(true) }.start()
+        val out = p.inputStream.bufferedReader().readText()
+        p.waitFor(60, TimeUnit.SECONDS)
+        return out.trim().lines().last()
     }
 
     private fun pdf(dir: File, name: String, kb: Int = 30) = File(dir, name).apply {
@@ -87,7 +110,7 @@ class SyncIntegrationTest {
     private fun waitFor(what: String, cond: () -> Boolean) {
         val end = System.currentTimeMillis() + 30000
         while (!cond() && System.currentTimeMillis() < end) { shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS); Thread.sleep(20) }
-        assertTrue("timed out: $what\n" + File(box, "helper.log").takeIf { it.exists() }?.readText().orEmpty(), cond())
+        assertTrue("timed out: $what\n" + File(box, "server.log").takeIf { it.exists() }?.readText().orEmpty(), cond())
     }
 
     private fun syncAndWait(data: AppData) {
@@ -96,60 +119,49 @@ class SyncIntegrationTest {
         assertEquals(data.sync.message, SyncManager.State.OK, data.sync.state)
     }
 
+    /** Log the tablet in (it syncs right away); returns the error, or null. */
+    private fun login(data: AppData, password: String = "pw"): String? {
+        var err: String? = "waiting"
+        data.sync.login(SyncManager.Found("server", "127.0.0.1", port, "", true), "Me", password) { err = it }
+        waitFor("login") { err != "waiting" }
+        if (err == null) waitFor("first sync") { data.sync.state == SyncManager.State.OK || data.sync.state == SyncManager.State.ERROR }
+        return err
+    }
+
     /** Seen on the tablet: a book named "lec 1: the approach.pdf" on the computer stopped every sync (Android refuses ':'). */
     @Test fun aNameTheTabletCantStoreIsSwappedOnBoth() {
         seedComputer("lec 1: the approach.pdf", "L2.pdf")
+        assertEquals("OK", pc("create", "$port"))
+        assertEquals("OK", pc("sync"))
         val data = AppData.get(context)
-        File(box, "data/reed/sync").mkdirs()
-        File(box, "data/reed/sync/pairing.json").writeText("""{"code": "246810", "expires": ${System.currentTimeMillis() + 60000}}""")
-        var pairErr: String? = "waiting"
-        data.sync.pair("127.0.0.1", port, "246 810") { pairErr = it }
-        waitFor("pairing") { pairErr != "waiting" }
-        waitFor("first sync") { data.sync.state == SyncManager.State.OK || data.sync.state == SyncManager.State.ERROR }
+        assertNull(login(data))
         assertEquals(data.sync.message, SyncManager.State.OK, data.sync.state)
-        val safe = "lec 1\uA789 the approach.pdf"
+        val safe = "lec 1꞉ the approach.pdf"
         assertEquals(listOf("L2.pdf", safe), data.store.files(data.store.folders.single()).map { File(it).name }.sorted())
+        assertEquals("OK", pc("sync"))
         assertEquals("the computer's file got the same name", listOf("L2.pdf", safe), computerBooks())
         assertTrue(File(pcDocs, "Internal medicine/$safe").isFile)
         assertFalse(File(pcDocs, "Internal medicine/lec 1: the approach.pdf").exists())
         syncAndWait(data)                                     // and the next sync has nothing to change
-        assertEquals(listOf("L2.pdf", safe), computerBooks())
+        assertEquals("Up to date", data.sync.message)
     }
 
-    /** The computer's sync button: it asks reed on the tablet (listening while it's open) to sync now. */
-    @Test fun theComputersSyncButtonAsksTheTabletToSync() {
-        seedComputer("L1.pdf")
+    /** The tablet can be the first device: it creates the account; a wrong password is refused elsewhere. */
+    @Test fun theTabletCreatesTheAccountAndTheComputerLogsIn() {
         val data = AppData.get(context)
-        File(box, "data/reed/sync").mkdirs()
-        File(box, "data/reed/sync/pairing.json").writeText("""{"code": "246810", "expires": ${System.currentTimeMillis() + 60000}}""")
-        var pairErr: String? = "waiting"
-        data.sync.pair("127.0.0.1", port, "246 810") { pairErr = it }
-        waitFor("pairing") { pairErr != "waiting" }
-        waitFor("first sync") { data.sync.state == SyncManager.State.OK || data.sync.state == SyncManager.State.ERROR }
-        assertEquals(data.sync.message, SyncManager.State.OK, data.sync.state)
-        data.sync.nudgePort = ServerSocket(0).use { it.localPort }
-        data.sync.listenForNudges()
-
-        // the computer gets a new book; its sync button is pressed
-        val lib = computerLibrary()
-        lib.getJSONArray("folders").getJSONObject(0).getJSONArray("columns").getJSONObject(0).getJSONArray("groups").getJSONObject(0)
-            .getJSONArray("items").put(pdf(File(pcDocs, "Internal medicine"), "L2.pdf").path)
-        File(box, "data/reed/library.json").writeText(lib.toString())
-        val press = ProcessBuilder(python.path, "-c", "import sys; from reed import syncd; h = syncd.Helper(); " +
-            "print(syncd.nudge(next(iter(h.devices().values())), h.me['id'], port=int(sys.argv[1])))", "${data.sync.nudgePort}").apply {
-            environment().putAll(mapOf("PYTHONPATH" to reedDir.path, "XDG_DATA_HOME" to File(box, "data").path, "XDG_CONFIG_HOME" to File(box, "config").path))
-            redirectErrorStream(true)
-        }.start()
-        var answer = ""
-        val reader = Thread { answer = press.inputStream.bufferedReader().readText() }.apply { start() }
-        waitFor("the button's answer") { !reader.isAlive }
-        assertEquals("the tablet said yes", "None", answer.trim())
-        waitFor("a sync after the nudge, bringing the new book") {
-            data.sync.state == SyncManager.State.OK && data.store.files(data.store.folders.single()).any { it.endsWith("L2.pdf") }
-        }
+        assertNull(login(data))
+        assertTrue(data.sync.loggedIn)
+        assertEquals("Me", data.sync.user)
+        assertFalse("the password isn't kept", context.getSharedPreferences("reed", Context.MODE_PRIVATE).all.values.any { it == "pw" })
+        assertEquals("the computer logs in with the same name (any case) and password", "OK", pc("login", "$port"))
+        AppData.forgetForTests()
+        context.getSharedPreferences("reed", Context.MODE_PRIVATE).edit().clear().commit()
+        val other = AppData.get(context)
+        assertEquals("Wrong name or password.", login(other, "nope"))
+        assertFalse(other.sync.loggedIn)
     }
 
-    @Test fun pairSyncBothWaysPositionsAndDeletion() {
+    @Test fun booksGoBothWaysThroughTheServer() {
         seedComputer("L1.pdf", "L2.pdf", "L3.pdf")
         val data = AppData.get(context)
         // the tablet already has L1 (same file) in a folder of the same name, plus a book the computer doesn't have
@@ -160,23 +172,19 @@ class SyncIntegrationTest {
         val l1 = data.store.files(f).first()
         data.savePosition(l1, AppData.Position(12, 0.5f, 1f, "width"), 40)
 
-        // pairing with the code shown on the computer
-        File(box, "data/reed/sync").mkdirs()
-        File(box, "data/reed/sync/pairing.json").writeText("""{"code": "246810", "expires": ${System.currentTimeMillis() + 60000}}""")
-        var pairErr: String? = "waiting"
-        data.sync.pair("127.0.0.1", port, "246 810") { pairErr = it }
-        waitFor("pairing") { pairErr != "waiting" }
-        assertEquals(null, pairErr)
-        waitFor("first sync") { data.sync.state == SyncManager.State.OK || data.sync.state == SyncManager.State.ERROR }
+        // the computer goes first and puts its library on the server; later the tablet logs in
+        assertEquals("OK", pc("create", "$port"))
+        assertEquals("OK", pc("sync"))
+        assertNull(login(data))
         assertEquals(data.sync.message, SyncManager.State.OK, data.sync.state)
-
-        // both have all four books; the tablet's folder took the computer's ids; nothing was copied twice
-        assertEquals(listOf("L1.pdf", "L2.pdf", "L3.pdf", "tablet notes.pdf"), computerBooks())
+        // the tablet has all four books; its folder took the computer's ids; nothing was copied twice
         val tf = data.store.folders.single()
         assertEquals("pcfolder1", tf.id)
         assertEquals(listOf("L1.pdf", "L2.pdf", "L3.pdf", "tablet notes.pdf"), data.store.files(tf).map { File(it).name }.sorted())
+        // the computer, next time it's on, gets the tablet's book and reading position from the server
+        assertEquals("OK", pc("sync"))
+        assertEquals(listOf("L1.pdf", "L2.pdf", "L3.pdf", "tablet notes.pdf"), computerBooks())
         assertTrue(File(pcDocs, "Internal medicine/tablet notes.pdf").isFile)
-        // the reading position went to the computer
         val conf = File(box, "config/reed/reed.conf").readText()
         assertTrue("position on the computer:\n$conf", conf.contains("page=12"))
 
@@ -184,6 +192,7 @@ class SyncIntegrationTest {
         val l2 = data.store.files(data.store.folders.single()).first { it.endsWith("L2.pdf") }
         data.store.deleteFile(tf.id, l2)
         syncAndWait(data)
+        assertEquals("OK", pc("sync"))
         assertEquals(listOf("L1.pdf", "L3.pdf", "tablet notes.pdf"), computerBooks())
         assertFalse(File(pcDocs, "Internal medicine/L2.pdf").exists())
         assertTrue("in the computer's trash", File(box, "data/Trash/files").listFiles().orEmpty().any { it.name.startsWith("L2") })
@@ -194,6 +203,7 @@ class SyncIntegrationTest {
         g.put("title", "cardiology")
         g.getJSONArray("items").put(pdf(File(pcDocs, "Internal medicine"), "L4.pdf").path)
         File(box, "data/reed/library.json").writeText(lib.toString())
+        assertEquals("OK", pc("sync"))
         syncAndWait(data)
         val after = data.store.folders.single()
         assertEquals("cardiology", after.columns[0].groups[0].title)
@@ -203,6 +213,8 @@ class SyncIntegrationTest {
         data.planner.addDeadline("OSCE", java.time.LocalDate.now().plusDays(3))
         data.planner.addTodo(after.id, "Revise ECG")
         File(box, "data/reed/planner.json").writeText("""{"deadlines": [{"id": "pc1", "title": "Cardiology exam", "date": "2026-11-01", "done": false}], "todos": {}}""")
+        syncAndWait(data)
+        assertEquals("OK", pc("sync"))
         syncAndWait(data)
         val pcPlan = JSONObject(File(box, "data/reed/planner.json").readText())
         val pcTitles = pcPlan.getJSONArray("deadlines").let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("title") } }.toSet()

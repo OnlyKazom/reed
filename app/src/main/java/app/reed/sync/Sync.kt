@@ -1,8 +1,6 @@
 package app.reed.sync
 
 import android.content.Context
-import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -22,25 +20,31 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.net.Inet4Address
 import java.net.InetSocketAddress
-import java.net.ServerSocket
+import java.net.NetworkInterface
 import java.net.Socket
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /*
- * Syncing the library with reed on the computer, over the home network — the tablet's side.
- * The computer's helper (reed/syncd.py) does the merging; see there for the whole conversation.
+ * Syncing the library with reed's sync server on the home server (an old phone running Homedroid) — the tablet's side.
+ * The server (reed/syncd.py in desktop reed) keeps the library and does the merging; see there for the whole
+ * conversation. The computer syncs with the same server on its own, so the two never need to be on together.
  * Books are known by a fingerprint of their contents; pen notes and highlights stay on the tablet.
  */
 
 const val SYNC_PORT = 47121
-const val NUDGE_PORT = 47122           // while reed is open, the computer's sync button asks for a sync here
-private const val SERVICE_TYPE = "_reed._tcp."
+private const val KDF_ROUNDS = 100_000           // same as reed.syncd.derive_key
+
 
 /** Messages: 4-byte big-endian length + JSON; a file's bytes follow its header. */
 class SyncConn(private val sock: Socket) : Closeable {
@@ -116,11 +120,26 @@ class Fingerprints(private val file: File) {
     }
 }
 
+
+/** The password is never sent or kept: it's stretched (PBKDF2) and only proofs made from that travel — like reed.syncd. */
+object Account {
+    fun key(password: String, saltHex: String): String {
+        val spec = PBEKeySpec(password.toCharArray(), hex(saltHex), KDF_ROUNDS, 256)
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded.toHexString()
+    }
+    fun proof(keyHex: String, nonce: String): String = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(hex(keyHex), "HmacSHA256")) }
+        .doFinal(nonce.toByteArray()).toHexString()
+    fun newSalt(): String = ByteArray(16).also { SecureRandom().nextBytes(it) }.toHexString()
+    internal fun hex(s: String) = ByteArray(s.length / 2) { s.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+    private fun ByteArray.toHexString() = joinToString("") { "%02x".format(it) }
+}
+
 class SyncManager(private val data: AppData, private val context: Context) {
     enum class State { OFF, IDLE, SYNCING, OK, ERROR }
-    class Found(val name: String, val host: String, val port: Int)
-    /** The computer would delete a lot at once (perhaps a library failed to load): ask first. */
-    class Question(val deleteComputer: List<String>, val deleteTablet: List<String>) {
+    /** A sync server on the home network; [account]: it has an account already (else the first login creates it). */
+    class Found(val name: String, val host: String, val port: Int, val server: String, val account: Boolean)
+    /** The sync would delete a lot at once (perhaps a library failed to load): ask first. */
+    class Question(val deleteServer: List<String>, val deleteHere: List<String>) {
         internal val latch = CountDownLatch(1)
         internal var delete = false
         fun answer(delete: Boolean) { this.delete = delete; latch.countDown() }
@@ -133,9 +152,10 @@ class SyncManager(private val data: AppData, private val context: Context) {
     var message by mutableStateOf(""); private set
     var lastSync by mutableLongStateOf(prefs.getLong("sync_last", 0L)); private set
     var question by mutableStateOf<Question?>(null); private set
-    // Compose state, so the sync window and the header icon update the moment pairing changes
-    var computerName by mutableStateOf(prefs.getString("sync_server_name", null)); private set
-    var paired by mutableStateOf(prefs.getString("sync_token", null) != null); private set
+    // Compose state, so the sync window and the header icon update the moment the login changes
+    var serverName by mutableStateOf(prefs.getString("sync_server_name", null)); private set
+    var user by mutableStateOf(prefs.getString("sync_user", null)); private set
+    var loggedIn by mutableStateOf(prefs.getString("sync_token", null) != null); private set
     /** Not while a book is open (a sync could move or remove it); the sync waits until it's closed. */
     var reading = false
     private var applying = false
@@ -149,120 +169,107 @@ class SyncManager(private val data: AppData, private val context: Context) {
 
     /** Sync a moment from now (calls close together make one sync). */
     fun syncSoon(delayMs: Long = 1500) {
-        if (!paired) return
+        if (!loggedIn) return
         main.removeCallbacks(soon); main.postDelayed(soon, delayMs)
     }
 
-    fun onForeground() { syncSoon(800); main.removeCallbacks(every); main.postDelayed(every, 60_000); listenForNudges() }
-    fun onBackground() { main.removeCallbacks(every); main.removeCallbacks(soon); stopNudges() }
+    fun onForeground() { syncSoon(800); main.removeCallbacks(every); main.postDelayed(every, 60_000) }
+    fun onBackground() { main.removeCallbacks(every); main.removeCallbacks(soon) }
 
-    // ---------------------------------------------------------------- "sync now" from the computer
-
-    var nudgePort = NUDGE_PORT                // (tests listen elsewhere)
-    private var nudges: ServerSocket? = null
-
-    /**
-     * While reed is open, the computer's sync button can ask for a sync now: it connects here and proves it's the
-     * paired computer (HMAC of a fresh nonce with the pairing token), and the tablet syncs as usual.
-     */
-    internal fun listenForNudges() {
-        if (!paired || nudges != null) return
-        val server = runCatching { ServerSocket(nudgePort) }.getOrNull() ?: return
-        nudges = server
-        Thread {
-            while (!server.isClosed) {
-                val s = runCatching { server.accept() }.getOrNull() ?: break
-                runCatching {
-                    s.soTimeout = 5000
-                    SyncConn(s).use { c ->
-                        val nonce = UUID.randomUUID().toString()
-                        c.send(JSONObject().put("op", "hello").put("device", deviceId).put("nonce", nonce))
-                        val m = c.recv()
-                        val token = prefs.getString("sync_token", null)
-                        val ok = m.optString("op") == "nudge" && token != null && m.optString("server") == prefs.getString("sync_server", "") &&
-                            MessageDigest.isEqual(mac(token, nonce).toByteArray(), m.optString("mac").toByteArray())
-                        c.send(if (ok) JSONObject().put("op", "ok") else JSONObject().put("op", "error").put("msg", "That isn't the computer this tablet is paired with."))
-                        if (ok) main.post { syncSoon(200) }
-                    }
-                }
-            }
-        }.start()
-    }
-
-    private fun stopNudges() { runCatching { nudges?.close() }; nudges = null }
-
-    private fun mac(token: String, nonce: String) = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(hex(token), "HmacSHA256")) }
-        .doFinal(nonce.toByteArray()).joinToString("") { "%02x".format(it) }
     /** The library changed here (not by a sync): share it soon. */
     fun libraryChanged() { if (!applying) syncSoon(4000) }
 
-    // ---------------------------------------------------------------- finding the computer
+    // ---------------------------------------------------------------- finding the server
 
-    /** Computers running reed's sync helper on this network (looks for a few seconds). */
-    fun discover(timeoutMs: Long = 4000, found: (List<Found>) -> Unit) {
-        val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager
-        val out = LinkedHashMap<String, Found>()
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(t: String) {}
-            override fun onDiscoveryStopped(t: String) {}
-            override fun onStartDiscoveryFailed(t: String, e: Int) {}
-            override fun onStopDiscoveryFailed(t: String, e: Int) {}
-            override fun onServiceLost(s: NsdServiceInfo) {}
-            override fun onServiceFound(s: NsdServiceInfo) {
-                @Suppress("DEPRECATION")
-                nsd.resolveService(s, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(s: NsdServiceInfo, e: Int) {}
-                    override fun onServiceResolved(s: NsdServiceInfo) {
-                        val host = (if (Build.VERSION.SDK_INT >= 34) s.hostAddresses.firstOrNull() else @Suppress("DEPRECATION") s.host)?.hostAddress ?: return
-                        synchronized(out) { out[host] = Found(s.serviceName.removePrefix("reed on "), host, s.port) }
-                    }
-                })
-            }
-        }
-        runCatching { nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener) }
-        main.postDelayed({
-            runCatching { nsd.stopServiceDiscovery(listener) }
-            found(synchronized(out) { out.values.toList() })
-        }, timeoutMs)
+    /** Asks whoever answers at host:port; the hello of a reed sync server (version 2 or later), or null. */
+    private fun hello(host: String, port: Int, timeoutMs: Int): Pair<SyncConn, JSONObject>? {
+        val s = Socket()
+        return try {
+            s.connect(InetSocketAddress(host, port), timeoutMs); s.soTimeout = timeoutMs
+            val c = SyncConn(s)
+            val h = c.recv()
+            if (h.optString("op") == "hello" && h.optInt("version", 1) >= 2) { s.soTimeout = 120_000; c to h } else { s.close(); null }
+        } catch (e: Exception) { runCatching { s.close() }; null }
     }
 
-    private fun connect(host: String, port: Int) = SyncConn(Socket().apply { connect(InetSocketAddress(host, port), 4000); soTimeout = 120_000 })
+    /** reed sync servers on this Wi-Fi: every address of the home network is asked at once (a second or two). */
+    fun scan(port: Int = SYNC_PORT): List<Found> {
+        val prefixes = runCatching {
+            NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>().filter { it.isSiteLocalAddress }
+                .map { it.hostAddress!!.substringBeforeLast('.') }.distinct()
+        }.getOrDefault(emptyList())
+        val pool = Executors.newFixedThreadPool(48)
+        try {
+            val jobs = prefixes.flatMap { p -> (1..254).map { "$p.$it" } }.map { host ->
+                pool.submit<Found?> {
+                    hello(host, port, 800)?.let { (c, h) ->
+                        c.close(); Found(h.optString("name", host), host, port, h.getString("server"), h.optBoolean("account"))
+                    }
+                }
+            }
+            return jobs.mapNotNull { runCatching { it.get(10, TimeUnit.SECONDS) }.getOrNull() }
+        } finally { pool.shutdownNow() }
+    }
 
-    // ---------------------------------------------------------------- pairing
+    /** How servers are looked for (tests replace it, so they don't ask the real network). */
+    var scanner: () -> List<Found> = { scan() }
 
-    /** Pair with a computer using the code reed shows there. Calls back on the main thread with an error, or null. */
-    fun pair(host: String, port: Int, code: String, done: (String?) -> Unit) {
+    /** Looks for servers in the background, then calls back on the main thread. */
+    fun discover(found: (List<Found>) -> Unit) { Thread { val r = scanner(); main.post { found(r) } }.start() }
+
+    /** The server at a typed address, or null. */
+    fun probe(host: String, done: (Found?) -> Unit) {
+        Thread {
+            val r = hello(host.trim(), SYNC_PORT, 3000)?.let { (c, h) -> c.close(); Found(h.optString("name", host), host.trim(), SYNC_PORT, h.getString("server"), h.optBoolean("account")) }
+            main.post { done(r) }
+        }.start()
+    }
+
+    // ---------------------------------------------------------------- logging in
+
+    /** Log in to the server (or, when it has no account yet, create it). Calls back on the main thread with an error, or null. */
+    fun login(server: Found, name: String, password: String, done: (String?) -> Unit) {
         Thread {
             val err = runCatching {
-                connect(host, port).use { c ->
-                    val hello = c.recv()
-                    val name = (runCatching { android.provider.Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull() ?: Build.MODEL)
-                    c.send(JSONObject().put("op", "pair").put("device", deviceId).put("name", name).put("code", code.filter(Char::isDigit)))
+                val (c, hello) = hello(server.host, server.port, 5000) ?: return@runCatching "No reed server answers at ${server.host}."
+                c.use {
+                    val device = (runCatching { android.provider.Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull() ?: Build.MODEL)
+                    val msg = JSONObject().put("user", name.trim()).put("device", deviceId).put("name", device)
+                    if (!hello.optBoolean("account")) {
+                        val salt = Account.newSalt()
+                        c.send(msg.put("op", "create").put("salt", salt).put("key", Account.key(password, salt)))
+                    } else {
+                        c.send(msg.put("op", "login").put("proof", Account.proof(Account.key(password, hello.getString("salt")), hello.getString("nonce"))))
+                    }
                     val r = c.recv()
-                    if (r.optString("op") != "paired") return@runCatching r.optString("msg", "Pairing didn't work.")
+                    if (r.optString("op") != "loggedin") return@runCatching r.optString("msg", "That didn't work.")
                     prefs.edit().putString("sync_token", r.getString("token")).putString("sync_server", hello.getString("server"))
-                        .putString("sync_server_name", hello.optString("name")).putString("sync_host", host).putInt("sync_port", port).apply()
+                        .putString("sync_server_name", hello.optString("name")).putString("sync_host", server.host).putInt("sync_port", server.port)
+                        .putString("sync_user", name.trim()).apply()
                     null
                 }
-            }.getOrElse { "Couldn't reach the computer: ${it.message}" }
+            }.getOrElse { "Couldn't reach the server: ${it.message}" }
             main.post {
-                if (err == null) { paired = true; computerName = prefs.getString("sync_server_name", null); state = State.IDLE; syncNow(); listenForNudges() }
+                if (err == null) {
+                    loggedIn = true; serverName = prefs.getString("sync_server_name", null); user = prefs.getString("sync_user", null)
+                    state = State.IDLE; syncNow()
+                }
                 done(err)
             }
         }.start()
     }
 
-    fun unpair() {
-        prefs.edit().remove("sync_token").remove("sync_server").remove("sync_server_name").remove("sync_host").remove("sync_port").apply()
-        paired = false; computerName = null
+    fun logout() {
+        prefs.edit().remove("sync_token").remove("sync_server").remove("sync_server_name").remove("sync_host").remove("sync_port").remove("sync_user").apply()
+        loggedIn = false; serverName = null; user = null
         state = State.OFF; message = ""
-        stopNudges()
     }
 
     // ---------------------------------------------------------------- one sync
 
     fun syncNow() {
-        if (!paired || busy) return
+        if (!loggedIn || busy) return
         if (reading || data.home == AppData.Home.LOCKED || data.moving != null) { syncSoon(10_000); return }
         busy = true
         state = State.SYNCING; message = "Syncing…"
@@ -277,7 +284,7 @@ class SyncManager(private val data: AppData, private val context: Context) {
                 }.onFailure {
                     state = State.ERROR
                     message = if (it is java.net.SocketTimeoutException || it is java.net.ConnectException || it is java.net.NoRouteToHostException)
-                        "Can't reach ${computerName ?: "the computer"} — is it on, and on the same Wi-Fi?" else "Sync stopped: ${it.message}"
+                        "Can't reach ${serverName ?: "the server"} — is it on, and is this tablet on the home Wi-Fi?" else "Sync stopped: ${it.message}"
                 }
             }
         }.start()
@@ -285,15 +292,13 @@ class SyncManager(private val data: AppData, private val context: Context) {
 
     /** Runs on a background thread; library changes happen on the main thread. Returns (ok, message). */
     private fun syncOnce(): Pair<Boolean, String> {
-        val c = reach() ?: return false to "Can't find ${computerName ?: "the computer"} on this network — is it on, and on the same Wi-Fi?"
+        val (c, hello) = reach() ?: return false to "Can't find ${serverName ?: "the server"} — is it on, and is this tablet on the home Wi-Fi?"
         c.use {
-            val hello = c.recv()
-            if (hello.optString("server") != prefs.getString("sync_server", "")) return false to "That's a different computer — pair again."
-            c.send(JSONObject().put("op", "auth").put("device", deviceId).put("mac", mac(prefs.getString("sync_token", "")!!, hello.getString("nonce"))))
+            c.send(JSONObject().put("op", "auth").put("device", deviceId).put("mac", Account.proof(prefs.getString("sync_token", "")!!, hello.getString("nonce"))))
             val auth = c.recv()
             if (auth.optString("op") != "ok") {
-                if (auth.optBoolean("unpaired")) main.post { unpair() }
-                return false to auth.optString("msg", "The computer said no.")
+                if (auth.optBoolean("unpaired")) main.post { logout() }
+                return false to auth.optString("msg", "The server said no.")
             }
             // what this tablet has
             val layout = onMain { layoutNow() }
@@ -301,14 +306,15 @@ class SyncManager(private val data: AppData, private val context: Context) {
             c.send(JSONObject().put("op", "sync").put("state", snap))
             var r = c.recv()
             if (r.optString("op") == "confirm") {
-                val q = Question(r.optJSONArray("delete_computer").strings(), r.optJSONArray("delete_tablet").strings())
+                val q = Question(r.optJSONArray("delete_server").strings(), r.optJSONArray("delete_here").strings())
                 main.post { question = q }
                 q.latch.await(5, TimeUnit.MINUTES)
                 main.post { question = null }
                 c.send(JSONObject().put("op", "decide").put("delete", q.delete))
                 r = c.recv()
             }
-            // books the computer needs
+            if (r.optString("op") != "need") return false to r.optString("msg", "The server stopped the sync.")
+            // books the server needs
             val need = r.getJSONArray("fps")
             for (i in 0 until need.length()) {
                 val fp = need.getString(i)
@@ -341,19 +347,20 @@ class SyncManager(private val data: AppData, private val context: Context) {
         }
     }
 
-    /** The paired computer: at its last address, or found again on the network. */
-    private fun reach(): SyncConn? {
-        val host = prefs.getString("sync_host", null)
+    private var lastScan = 0L
+
+    /** The server this tablet is logged in to: at its last address, or found again on the network (at most every 10 minutes). */
+    private fun reach(): Pair<SyncConn, JSONObject>? {
+        val want = prefs.getString("sync_server", null) ?: return null
         val port = prefs.getInt("sync_port", SYNC_PORT)
-        if (host != null) runCatching { return connect(host, port) }
-        val latch = CountDownLatch(1)
-        var found: List<Found> = emptyList()
-        main.post { discover { found = it; latch.countDown() } }
-        latch.await(8, TimeUnit.SECONDS)
-        val name = computerName
-        val pick = found.firstOrNull { it.name == name } ?: found.singleOrNull() ?: return null
-        prefs.edit().putString("sync_host", pick.host).putInt("sync_port", pick.port).apply()
-        return runCatching { connect(pick.host, pick.port) }.getOrNull()
+        prefs.getString("sync_host", null)?.let { host ->
+            hello(host, port, 4000)?.let { (c, h) -> if (h.getString("server") == want) return c to h else c.close() }
+        }
+        if (System.currentTimeMillis() - lastScan < 10 * 60_000) return null
+        lastScan = System.currentTimeMillis()
+        val pick = scanner().firstOrNull { it.server == want && it.port == port } ?: return null
+        prefs.edit().putString("sync_host", pick.host).apply()
+        return hello(pick.host, port, 4000)
     }
 
     // ---------------------------------------------------------------- snapshot
@@ -531,6 +538,5 @@ class SyncManager(private val data: AppData, private val context: Context) {
         return out!!.getOrThrow()
     }
 
-    private fun hex(s: String) = ByteArray(s.length / 2) { s.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
     private fun JSONArray?.strings() = if (this == null) emptyList() else List(length()) { getString(it) }
 }

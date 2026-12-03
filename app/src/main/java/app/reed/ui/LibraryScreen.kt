@@ -209,7 +209,7 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
         }
     }
 
-    // changes made here go to the computer a few seconds later
+    // changes made here go to the home server a few seconds later
     val firstRev = remember { rev }
     val firstProgress = remember { progressRev }
     val planRev = data.planner.revision
@@ -326,7 +326,7 @@ private fun Header(
             OnPicture(data) { IconBtn("folder-plus", "New folder", onNewFolder) }
             OnPicture(data) { IconBtn("import", "Import a folder", onImportFolder) }
         }
-        if (data.sync.paired) OnPicture(data) { SyncButton(data) { syncDialog = true } }      // tap: sync now · hold: the sync window
+        if (data.sync.loggedIn) OnPicture(data) { SyncButton(data) { syncDialog = true } }      // tap: sync now · hold: the sync window
         if (!wide) OnPicture(data) { IconBtn("checklist", if (folder == null) "Deadlines" else "To-do", onPlanner) }
         if (!wide) OnPicture(data) { IconBtn("clock", "Recently opened", onRecents) }
         Box {
@@ -343,16 +343,16 @@ private fun Header(
                     modifier = Modifier.width(240.dp).padding(horizontal = 12.dp),
                     colors = SliderDefaults.colors(thumbColor = onLine(), activeTrackColor = onLine(), inactiveTrackColor = onLine(0.25f)))
                 HorizontalDivider(color = onLine(0.2f), modifier = Modifier.padding(top = 4.dp))
-                DropdownMenuItem({ Text("Sync with computer…", color = onInk()) }, { settings = false; syncDialog = true })
+                DropdownMenuItem({ Text("Sync…", color = onInk()) }, { settings = false; syncDialog = true })
                 DropdownMenuItem({ Text("Gestures & pen", color = onInk()) }, { settings = false; onHelp() })
             }
         }
     }
 }
 
-// ====================================================================== syncing with the computer
+// ====================================================================== syncing (through the home server)
 
-/** In the header once paired: shows the sync state and turns while syncing; a tap syncs now (saying how it went), holding it opens the sync window. */
+/** In the header once logged in: shows the sync state and turns while syncing; a tap syncs now (saying how it went), holding it opens the sync window. */
 @Composable
 private fun SyncButton(data: AppData, onLongClick: () -> Unit) {
     val s = data.sync
@@ -383,7 +383,7 @@ private fun ago(t: Long): String {
     return when { m < 1 -> "just now"; m < 60 -> "$m min ago"; m < 48 * 60 -> "${m / 60} h ago"; else -> "${m / 1440} days ago" }
 }
 
-/** Pair with reed on the computer (it shows a code), or see how syncing is going. */
+/** Log in to reed's sync server on the home network (the first device creates the account), or see how syncing is going. */
 @Composable
 private fun SyncDialog(data: AppData, onClose: () -> Unit) {
     val s = data.sync
@@ -391,92 +391,97 @@ private fun SyncDialog(data: AppData, onClose: () -> Unit) {
     var pick by remember { mutableStateOf<app.reed.sync.SyncManager.Found?>(null) }
     var manual by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    var pairing by remember { mutableStateOf(false) }
-    var askUnpair by remember { mutableStateOf(false) }
-    LaunchedEffect(s.paired) { if (!s.paired) s.discover { found = it } }
+    var busy by remember { mutableStateOf(false) }
+    var askLogout by remember { mutableStateOf(false) }
+    LaunchedEffect(s.loggedIn) { if (!s.loggedIn) s.discover { found = it; if (pick == null) pick = it.firstOrNull() } }
+    val creating = pick?.account == false
+    val ready = pick != null && name.isNotBlank() && password.isNotEmpty() && !busy
     ReedAlert(onDismissRequest = onClose,
         confirmButton = {
-            if (s.paired) androidx.compose.material3.TextButton({ s.syncNow() }, enabled = s.state != app.reed.sync.SyncManager.State.SYNCING) {
+            if (s.loggedIn) androidx.compose.material3.TextButton({ s.syncNow() }, enabled = s.state != app.reed.sync.SyncManager.State.SYNCING) {
                 Text("Sync now", color = Reed.text) }
-            else if (pick != null || manual) androidx.compose.material3.TextButton({
-                val target = pick ?: app.reed.sync.SyncManager.Found(address.trim(), address.trim(), app.reed.sync.SYNC_PORT)
-                pairing = true; error = null
-                s.pair(target.host, target.port, code) { e -> pairing = false; error = e }
-            }, enabled = code.count(Char::isDigit) == 6 && !pairing && (pick != null || address.isNotBlank())) {
-                Text(if (pairing) "Pairing…" else "Pair", color = if (code.count(Char::isDigit) == 6 && !pairing) Reed.text else Reed.dim) }
+            else if (manual && pick == null) androidx.compose.material3.TextButton({
+                busy = true; error = null
+                s.probe(address) { f -> busy = false; if (f == null) error = "No reed server answers at ${address.trim()}." else pick = f }
+            }, enabled = address.isNotBlank() && !busy) { Text("Connect", color = if (address.isNotBlank()) Reed.text else Reed.dim) }
+            else if (pick != null) androidx.compose.material3.TextButton({
+                if (creating && password != again) { error = "The two passwords aren't the same."; return@TextButton }
+                busy = true; error = null
+                s.login(pick!!, name, password) { e -> busy = false; error = e }
+            }, enabled = ready) {
+                Text(if (busy) "Logging in…" else if (creating) "Create account" else "Log in", color = if (ready) Reed.text else Reed.dim) }
         },
         dismissButton = {
             Row {
-                if (s.paired) androidx.compose.material3.TextButton({ askUnpair = true }) { Text("Unpair", color = Reed.dim) }
+                if (s.loggedIn) androidx.compose.material3.TextButton({ askLogout = true }) { Text("Log out", color = Reed.dim) }
                 androidx.compose.material3.TextButton(onClose) { Text("Close", color = Reed.dim) }
             }
         },
-        title = { Text("Sync with computer", style = Reed.heading) },
+        title = { Text("Sync", style = Reed.heading) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.widthIn(max = 460.dp)) {
-                if (s.paired) {
-                    Text("Paired with ${s.computerName ?: "your computer"}. Books, folders and groups, reading positions and check marks " +
-                         "sync by themselves whenever both are on the same Wi-Fi. Pen notes and highlights stay on this tablet.", style = Reed.body)
+                if (s.loggedIn) {
+                    Text("Logged in to ${s.serverName ?: "your home server"} as ${s.user ?: "you"}. Books, folders and groups, reading positions, " +
+                         "check marks and the planner sync through it by themselves — your computer gets them even when this tablet is off. " +
+                         "Pen notes and highlights stay on this tablet.", style = Reed.body)
                     Text(when (s.state) {
                         app.reed.sync.SyncManager.State.SYNCING -> "Syncing…"
                         else -> (s.message.ifEmpty { "Waiting for the next sync" }) + " · last synced ${ago(s.lastSync)}"
                     }, style = Reed.small.copy(color = if (s.state == app.reed.sync.SyncManager.State.ERROR) Reed.danger else Reed.dim))
                 } else {
-                    Text("On the computer, open reed → Settings → Sync with a tablet. It shows a code; pick the computer here and type it.", style = Reed.body)
-                    val list = found
+                    val p = pick
                     when {
-                        list == null -> Text("Looking for computers on your Wi-Fi…", style = Reed.small)
-                        list.isEmpty() && !manual -> Text("No computer found. Is it on, on the same Wi-Fi, with reed's sync helper installed?", style = Reed.small)
+                        p != null -> Text("Server: ${p.name} (${p.host}). " + if (p.account) "Log in with your name and password."
+                            else "It has no account yet — choose a name and a password. You'll log in with them on your other devices.", style = Reed.body)
+                        found == null && !manual -> Text("Looking for your home server on this Wi-Fi…", style = Reed.small)
+                        !manual -> Text("No server found. Is it on, and is this tablet on the home Wi-Fi?", style = Reed.small)
                     }
-                    list.orEmpty().forEach { f ->
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .background(if (pick == f) Reed.ink(0.3f) else Reed.ink(0.08f))
-                            .clickable { pick = f; manual = false }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(ReedIcons.get("sync"), null, Modifier.size(18.dp), tint = Reed.ink)
-                            Spacer(Modifier.width(10.dp))
-                            Text(f.name, style = Reed.body, modifier = Modifier.weight(1f))
-                            Text(f.host, style = Reed.small)
-                        }
+                    if (p == null && !manual) Text("Type its address instead", style = Reed.small.copy(color = Reed.ink),
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { manual = true }.padding(4.dp))
+                    if (p == null && manual) LabeledField("Server's address (e.g. 192.168.10.69)", address, { address = it }, KeyboardType.Uri)
+                    if (p != null) {
+                        LabeledField("Name", name, { name = it }, KeyboardType.Text)
+                        LabeledField("Password", password, { password = it }, KeyboardType.Password, secret = true)
+                        if (creating) LabeledField("Password again", again, { again = it }, KeyboardType.Password, secret = true)
                     }
-                    if (!manual) Text("Type its address instead", style = Reed.small.copy(color = Reed.ink),
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { manual = true; pick = null }.padding(4.dp))
-                    else LabeledField("Computer's address (e.g. 192.168.10.115)", address, { address = it }, KeyboardType.Uri)
-                    if (pick != null || manual) LabeledField("Code shown on the computer", code, { code = it.filter(Char::isDigit).take(6) }, KeyboardType.Number)
                     error?.let { Text(it, style = Reed.small.copy(color = Reed.danger)) }
                 }
             }
         })
-    if (askUnpair) Confirm("Unpair", "Stop syncing with ${s.computerName ?: "the computer"}? Nothing is deleted on either side.", "Unpair", danger = false) { ok ->
-        askUnpair = false; if (ok) s.unpair()
+    if (askLogout) Confirm("Log out", "Stop syncing with ${s.serverName ?: "the server"}? Nothing is deleted here or on the server.", "Log out", danger = false) { ok ->
+        askLogout = false; if (ok) s.logout()
     }
 }
 
 @Composable
-private fun LabeledField(label: String, value: String, onChange: (String) -> Unit, type: KeyboardType) {
+private fun LabeledField(label: String, value: String, onChange: (String) -> Unit, type: KeyboardType, secret: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = Reed.small)
         BasicTextField(value, onChange, singleLine = true, textStyle = Reed.heading, cursorBrush = SolidColor(Reed.ink),
             keyboardOptions = KeyboardOptions(keyboardType = type),
+            visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Reed.wash)
                 .border(1.dp, Reed.ink(0.5f), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp))
     }
 }
 
-/** The computer would delete a lot at once (maybe a library failed to load): ask before anything goes. */
+/** The sync would delete a lot at once (maybe a library failed to load): ask before anything goes. */
 @Composable
 private fun SyncQuestion(q: app.reed.sync.SyncManager.Question) {
     val lines = buildList {
-        if (q.deleteComputer.isNotEmpty()) add("On the computer: " + q.deleteComputer.take(8).joinToString(", ") + if (q.deleteComputer.size > 8) " … (${q.deleteComputer.size} in all)" else "")
-        if (q.deleteTablet.isNotEmpty()) add("On this tablet: " + q.deleteTablet.take(8).joinToString(", ") + if (q.deleteTablet.size > 8) " … (${q.deleteTablet.size} in all)" else "")
+        if (q.deleteHere.isNotEmpty()) add("On this tablet: " + q.deleteHere.take(8).joinToString(", ") + if (q.deleteHere.size > 8) " … (${q.deleteHere.size} in all)" else "")
+        if (q.deleteServer.isNotEmpty()) add("On the server and your other devices: " + q.deleteServer.take(8).joinToString(", ") + if (q.deleteServer.size > 8) " … (${q.deleteServer.size} in all)" else "")
     }
     ReedAlert(onDismissRequest = {},
         confirmButton = { androidx.compose.material3.TextButton({ q.answer(false) }) { Text("Keep them all", color = Reed.text) } },
         dismissButton = { androidx.compose.material3.TextButton({ q.answer(true) }) { Text("Delete them", color = Reed.danger) } },
         title = { Text("Delete these books?", style = Reed.heading) },
         text = { Text("This sync would delete a lot of books at once:\n\n" + lines.joinToString("\n\n") +
-            "\n\nIf you didn't delete them on purpose, keep them all — they'll be on both again.", style = Reed.body) })
+            "\n\nIf you didn't delete them on purpose, keep them all — they'll be everywhere again.", style = Reed.body) })
 }
 
 /**
@@ -1028,7 +1033,7 @@ private fun HelpDialog(onClose: () -> Unit) {
         "Tap the page" to "Show or hide the reader's controls",
         "Finger" to "Scroll · pinch to zoom · double-tap to zoom",
         "Long-press text" to "Select it, then copy or highlight",
-        "Sync button (library)" to "Tap to sync with the computer now · hold it for the sync settings",
+        "Sync button (library)" to "Tap to sync now · hold it for the sync settings",
         "Long-press elsewhere" to "Draw a loop touching pen ink to pick it up (or long-press right on it): drag it, pinch and twist it with two fingers, or delete it",
         "Two-finger tap" to "Undo the last ink",
         "Back" to "Close a panel → hide controls → back to the library",
