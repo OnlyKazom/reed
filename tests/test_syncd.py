@@ -1,15 +1,12 @@
-"""The sync helper end to end over TCP: pairing, a first sync, books both ways, and the mass-deletion guard.
-A small Python stand-in for the tablet speaks the same protocol as reed on Android."""
-import hashlib
-import hmac
-import json
+"""The sync server end to end over TCP: the account (create, log in, wrong password), first syncs, books going
+from one device to the other through the server, deletions, the planner and the mass-deletion guard.
+Two computers' libraries stand in for the computer and the tablet (both speak the same protocol)."""
 import os
 import shutil
 import socket
 import sys
 import tempfile
 import threading
-import time
 import unittest
 
 SANDBOX = tempfile.mkdtemp(prefix="reed-syncd-test-", dir=os.path.expanduser("~/.cache"))
@@ -20,7 +17,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PySide6.QtCore import QSettings
 
-from reed.syncd import Conn, Helper, nudge
+from reed.syncclient import Client
+from reed.syncd import Conn, Server
 from reed.syncpc import Fingerprints, PcLibrary
 
 
@@ -38,73 +36,22 @@ def pdf(text, kb=50):
     return p
 
 
-class FakeTablet:
-    def __init__(self, lib, port):
-        self.lib, self.port, self.device, self.token = lib, port, "tablet-1", None
-
-    def connect(self):
-        s = socket.create_connection(("127.0.0.1", self.port), timeout=20)
-        c = Conn(s)
-        hello = c.recv()
-        return c, hello
-
-    def pair(self, code):
-        c, hello = self.connect()
-        c.send({"op": "pair", "device": self.device, "name": "Test tablet", "code": code})
-        r = c.recv()
-        c.sock.close()
-        if r["op"] == "paired":
-            self.token = r["token"]
-        return r
-
-    def sync(self, decide=None):
-        c, hello = self.connect()
-        mac = hmac.new(bytes.fromhex(self.token), hello["nonce"].encode(), hashlib.sha256).hexdigest()
-        c.send({"op": "auth", "device": self.device, "mac": mac})
-        r = c.recv()
-        if r["op"] != "ok":
-            return r
-        snap, paths = self.lib.snapshot()
-        c.send({"op": "sync", "state": snap})
-        r = c.recv()
-        if r["op"] == "confirm":
-            self.confirmed = r
-            c.send({"op": "decide", "delete": bool(decide)})
-            r = c.recv()
-        assert r["op"] == "need", r
-        for fp in r["fps"]:
-            c.send_file(fp, paths[fp])
-        r = c.recv()
-        assert r["op"] == "merged", r
-        staged = {}
-        incoming = os.path.join(self.lib.store.root, ".incoming")
-        os.makedirs(incoming, exist_ok=True)
-        for fp in r["send"]:
-            head = c.recv()
-            dst = os.path.join(incoming, fp + ".part")
-            c.recv_file_into(head["size"], dst)
-            staged[fp] = dst
-        self.lib.apply(r["merged"], paths, staged, r["idmap"])
-        c.send({"op": "applied", "ok": True})
-        bye = c.recv()
-        c.sock.close()
-        return bye
-
-
 def names(lib):
     return sorted(os.path.basename(p) for f in lib.store.folders for p in lib.store.files(f))
 
 
-class HelperTest(unittest.TestCase):
+class ServerTest(unittest.TestCase):
     def setUp(self):
-        self.pc, self.tab = make("pc"), make("tablet")
-        self.helper = Helper(library=self.pc, ddir=os.path.join(SANDBOX, "sync"))
+        self.tmp = tempfile.mkdtemp(dir=SANDBOX)
+        self.server = Server(os.path.join(self.tmp, "server"))
         self.srv = socket.socket()
         self.srv.bind(("127.0.0.1", 0))
-        self.srv.listen(2)
+        self.srv.listen(4)
         self.port = self.srv.getsockname()[1]
         threading.Thread(target=self._serve, daemon=True).start()
-        self.tablet = FakeTablet(self.tab, self.port)
+        self.pc, self.tab = make(os.path.join(self.tmp, "pc")), make(os.path.join(self.tmp, "tablet"))
+        self.pc_c = Client(os.path.join(self.tmp, "pc-sync"))
+        self.tab_c = Client(os.path.join(self.tmp, "tab-sync"))
 
     def _serve(self):
         while True:
@@ -112,120 +59,119 @@ class HelperTest(unittest.TestCase):
                 s, a = self.srv.accept()
             except OSError:
                 return
-            try:
-                self.helper.serve(s, a[0])
-            except Exception as e:                         # shown in the test output
-                print("helper:", repr(e))
-            finally:
-                s.close()
+            threading.Thread(target=self._one, args=(s, a), daemon=True).start()
+
+    def _one(self, s, a):
+        try:
+            self.server.serve(s, a[0])
+        except Exception as e:                             # shown in the test output
+            print("server:", repr(e))
+        finally:
+            s.close()
 
     def tearDown(self):
         self.srv.close()
 
-    def test_sync_now_from_the_computer_nudges_the_tablet(self):
-        with open(os.path.join(SANDBOX, "sync", "pairing.json"), "w") as f:
-            json.dump({"code": "135790", "expires": time.time() * 1000 + 60000}, f)
-        self.assertEqual("paired", self.tablet.pair("135790")["op"])
-        dev = self.helper.devices()[self.tablet.device]
-        self.assertEqual("it hasn't synced with this computer yet", nudge(dev, self.helper.me["id"]))
-        self.assertEqual("bye", self.tablet.sync()["op"])
-        dev = self.helper.devices()[self.tablet.device]
-        self.assertEqual("127.0.0.1", dev["addr"], "the helper notes where the tablet syncs from")
+    def login(self, client, password="sesame", create=False, user="Kazom"):
+        return client.login("127.0.0.1", self.port, user, password, create=create)
 
-        # reed on the tablet, listening: it checks the computer is the paired one, then syncs
-        lsn = socket.socket()
-        lsn.bind(("127.0.0.1", 0))
-        lsn.listen(1)
-        port = lsn.getsockname()[1]
-        heard = []
-        def tablet_side():
-            s, _ = lsn.accept()
-            c = Conn(s)
-            nonce = "n0nce"
-            c.send({"op": "hello", "device": self.tablet.device, "nonce": nonce})
-            m = c.recv()
-            want = hmac.new(bytes.fromhex(self.tablet.token), nonce.encode(), hashlib.sha256).hexdigest()
-            ok = m.get("server") == self.helper.me["id"] and hmac.compare_digest(want, m.get("mac", ""))
-            heard.append(ok)
-            c.send({"op": "ok"} if ok else {"op": "error", "msg": "not paired"})
-            s.close()
-        t = threading.Thread(target=tablet_side, daemon=True)
-        t.start()
-        self.assertIsNone(nudge(dev, self.helper.me["id"], port=port))
-        t.join(5)
-        self.assertEqual([True], heard)
-        lsn.close()
-        self.assertEqual("reed isn't open on it, or it's on another Wi-Fi", nudge(dev, self.helper.me["id"], port=port))
+    def test_account_create_login_and_wrong_password(self):
+        self.assertIn("no account", self.login(self.tab_c))
+        self.assertIsNone(self.login(self.pc_c, create=True))
+        self.assertTrue(self.pc_c.logged_in)
+        for path in (os.path.join(self.tmp, "server", "account.json"), self.pc_c.path):
+            with open(path) as f:
+                self.assertNotIn("sesame", f.read(), "the password is kept nowhere")
+        self.assertIn("already has an account", self.login(self.tab_c, create=True, password="other"))
+        self.assertEqual("Wrong name or password.", self.login(self.tab_c, password="wrong"))
+        self.assertEqual("Wrong name or password.", self.login(self.tab_c, user="someone"))
+        self.assertIsNone(self.login(self.tab_c, user="kazom "))            # the name isn't case-sensitive
+        # a device the server doesn't know (any more) is logged out
+        self.tab_c.cfg["token"] = "00" * 32
+        r = self.tab_c.sync_once(self.tab)
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["loggedout"])
+        self.assertFalse(self.tab_c.logged_in)
 
-    def test_pair_then_sync_both_ways_and_guard_mass_deletion(self):
+    def test_two_devices_sync_through_the_server(self):
         pf = self.pc.store.add_folder("Internal medicine")
         self.pc.store.place_files(pf["id"], [pdf("L1"), pdf("L2"), pdf("big", kb=3000)])
         tf = self.tab.store.add_folder("Internal medicine")
         self.tab.store.place_files(tf["id"], [pdf("L1"), pdf("tablet-only")])
+        self.assertIsNone(self.login(self.pc_c, create=True))
+        self.assertIsNone(self.login(self.tab_c))
 
-        # pairing: a wrong code is refused, the right one gives a token
-        with open(os.path.join(SANDBOX, "sync", "pairing.json"), "w") as f:
-            json.dump({"code": "482913", "expires": time.time() * 1000 + 60000}, f)
-        self.assertEqual("error", self.tablet.pair("111111")["op"])
-        self.assertEqual("paired", self.tablet.pair("482913")["op"])
-        self.assertEqual("error", self.tablet.pair("482913")["op"], "a code works once")
-
-        self.assertEqual("bye", self.tablet.sync()["op"])
-        self.assertEqual(["L1.pdf", "L2.pdf", "big.pdf", "tablet-only.pdf"], names(self.pc))
-        self.assertEqual(names(self.pc), names(self.tab))
+        # the computer goes first (the tablet is off): its books land on the server
+        self.assertTrue(self.pc_c.sync_once(self.pc)["ok"])
+        self.assertEqual(3, len(os.listdir(os.path.join(self.tmp, "server", "files"))))
+        # later the tablet (the computer is off now): it gets them, and its own go up
+        r = self.tab_c.sync_once(self.tab)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(["L1.pdf", "L2.pdf", "big.pdf", "tablet-only.pdf"], names(self.tab))
         self.assertEqual(os.path.getsize(pdf("big", kb=3000)),
                          os.path.getsize(os.path.join(self.tab.store.root, "Internal medicine", "big.pdf")))
+        self.assertTrue(self.pc_c.sync_once(self.pc)["ok"])
+        self.assertEqual(names(self.tab), names(self.pc))
+        self.assertEqual("Up to date", self.pc_c.sync_once(self.pc)["note"])
 
-        # a library that merely lost its list still has its files: they're adopted, nothing looks deleted
-        for f in list(self.tab.store.folders):
-            for p in list(self.tab.store.files(f)):
-                self.tab.store.remove_file(f["id"], p)
-        self.assertEqual("bye", self.tablet.sync()["op"])
-        self.assertEqual(4, len(names(self.pc)))
-        self.assertFalse(hasattr(self.tablet, "confirmed"))
-        # the tablet's books are really gone (e.g. its storage failed): nothing is deleted without asking
-        away = os.path.join(SANDBOX, "away")
-        shutil.move(self.tab.store.root, away)
-        os.makedirs(self.tab.store.root)
-        self.assertEqual("bye", self.tablet.sync(decide=False)["op"])
-        self.assertEqual(4, len(self.tablet.confirmed["delete_computer"]))
-        self.assertEqual(4, len(names(self.pc)), "kept on the computer")
-        self.assertEqual(4, len(names(self.tab)), "and brought back to the tablet")
-
-        # an ordinary deletion on the tablet goes through (into the computer's trash)
+        # deleted on the tablet → gone from the server and then from the computer (into its trash)
         f = self.tab.store.folders[0]
         victim = [p for p in self.tab.store.files(f) if p.endswith("L2.pdf")][0]
         self.tab.store.delete_file(f["id"], victim)
-        self.assertEqual("bye", self.tablet.sync()["op"])
+        self.assertTrue(self.tab_c.sync_once(self.tab)["ok"])
+        self.assertEqual(3, len(os.listdir(os.path.join(self.tmp, "server", "files"))))
+        self.assertEqual(1, len(os.listdir(os.path.join(self.tmp, "server", "trash"))), "kept a while, just in case")
+        r = self.pc_c.sync_once(self.pc)
+        self.assertTrue(r["ok"])
         self.assertNotIn("L2.pdf", names(self.pc))
-        self.assertFalse(os.path.exists(os.path.join(self.pc.store.root, "Internal medicine", "L2.pdf")))
+        self.assertTrue(any(p.endswith("L2.pdf") for p in r["trashed"]))
 
-        # deadlines and to-dos sync both ways (the stand-in tablet keeps them next to its library, like reed does)
-        import json as _j
+        # a renamed folder on the computer reaches the tablet
+        self.pc.store.reload()
+        self.pc.store.update_folder(self.pc.store.folders[0]["id"], name="Medicine")
+        self.assertTrue(self.pc_c.sync_once(self.pc)["ok"])
+        self.assertTrue(self.tab_c.sync_once(self.tab)["ok"])
+        self.tab.store.reload()
+        self.assertEqual(["Medicine"], [f["name"] for f in self.tab.store.folders])
+
+        # deadlines and to-dos travel too
+        import json
         def write_plan(lib, plan):
-            with open(lib.planner_path, "w") as f:
-                _j.dump(plan, f)
+            with open(lib.planner_path, "w") as fh:
+                json.dump(plan, fh)
         fid = self.pc.store.folders[0]["id"]
         write_plan(self.pc, {"deadlines": [{"id": "d1", "title": "Cardiology exam", "date": "2026-11-01"}], "todos": {}})
         write_plan(self.tab, {"deadlines": [{"id": "d2", "title": "OSCE", "date": "2026-10-20"}],
                               "todos": {fid: [{"id": "t1", "text": "Revise ECG"}]}})
-        self.assertEqual("bye", self.tablet.sync()["op"])
+        for c, lib in ((self.pc_c, self.pc), (self.tab_c, self.tab), (self.pc_c, self.pc)):
+            self.assertTrue(c.sync_once(lib)["ok"])
         for lib in (self.pc, self.tab):
             p = lib.planner()
             self.assertEqual({"Cardiology exam", "OSCE"}, {d["title"] for d in p["deadlines"]})
             self.assertEqual(["Revise ECG"], [t["text"] for t in p["todos"][fid]])
-        # ticked on the tablet, deleted on the computer
-        p = self.tab.planner(); p["deadlines"] = [dict(d, done=True, done_at=5) if d["id"] == "d2" else d for d in p["deadlines"]]
-        write_plan(self.tab, p)
-        p = self.pc.planner(); p["deadlines"] = [d for d in p["deadlines"] if d["id"] != "d1"]
-        write_plan(self.pc, p)
-        self.assertEqual("bye", self.tablet.sync()["op"])
-        for lib in (self.pc, self.tab):
-            self.assertEqual([("OSCE", True)], [(d["title"], d["done"]) for d in lib.planner()["deadlines"]])
 
-        # a wrong token is turned away
-        self.tablet.token = "00" * 32
-        self.assertEqual("error", self.tablet.sync()["op"])
+        # the tablet's books are really gone (e.g. its storage failed): nothing is deleted without asking
+        away = os.path.join(self.tmp, "away")
+        shutil.move(self.tab.store.root, away)
+        os.makedirs(self.tab.store.root)
+        asked = []
+        r = self.tab_c.sync_once(self.tab, decide=lambda server, here: asked.append((server, here)) or False)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(3, len(asked[0][0]))
+        self.assertEqual(3, len(names(self.tab)), "brought back to the tablet")
+        self.assertTrue(self.pc_c.sync_once(self.pc)["ok"])
+        self.assertEqual(3, len(names(self.pc)), "and still on the computer")
+
+    def test_a_bad_fingerprint_is_refused(self):
+        self.assertIsNone(self.login(self.pc_c, create=True))
+        r = self.pc_c.reach()
+        c, hello = r
+        from reed.syncd import proof
+        c.send({"op": "auth", "device": self.pc_c.cfg["device"], "mac": proof(self.pc_c.cfg["token"], hello["nonce"])})
+        self.assertEqual("ok", c.recv()["op"])
+        c.send({"op": "sync", "state": {"folders": [], "books": {"../../evil": {"name": "x.pdf", "size": 1}}}})
+        self.assertEqual("error", c.recv()["op"])
+        c.sock.close()
 
 
 def tearDownModule():

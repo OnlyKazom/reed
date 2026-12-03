@@ -224,8 +224,10 @@ class MainWindow(QMainWindow):
             self.addAction(a)
 
         QApplication.instance().installEventFilter(self)
-        from reed.syncbridge import SyncBridge
-        self.sync_bridge = SyncBridge(self)            # the sync helper asks us to save / reload around a sync
+        from reed.syncbridge import SyncManager
+        self.sync = SyncManager(self)                  # syncing with the home server while reed is open
+        self.library.sync_btn.attach(self.sync)
+        self.sync.start()
 
     # ------------------------------------------------------------------ views
 
@@ -367,13 +369,11 @@ class MainWindow(QMainWindow):
 
     def sync_flush(self):
         """A sync is about to read the library: put everything on disk."""
-        self.library.sync_btn.started()
         self.reader.save_state()
         self.settings.sync()
 
     def sync_reload(self, moved: dict, trashed: list):
         """A sync changed the library on disk: show it."""
-        self.library.sync_btn.finished()
         self.settings.sync()
         self.library.store.reload()
         self.library.planner.reload()
@@ -420,6 +420,7 @@ class MainWindow(QMainWindow):
         self._cancel_conversion()
         self.reader.save_state()
         self.settings.setValue("geometry", self.saveGeometry())
+        self.sync.sync_before_closing()
         super().closeEvent(event)
 
 

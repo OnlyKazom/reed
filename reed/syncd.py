@@ -1,57 +1,55 @@
-"""reed's sync helper: the tablet connects here (over the home network) to sync its library.
+"""reed's sync server: runs on the home server (the old phone, in Homedroid's Alpine Linux) and keeps the
+library — every book, the folders and their order, reading positions, check marks, the planner. The computer
+and the tablet each sync with it on their own, so they never need to be on at the same time.
 
-Started by systemd when a connection arrives (socket activation, reed-sync.socket), so it uses
-nothing while idle; it exits after a minute without connections. Can also be run by hand:
-    python -m reed.syncd --port 47121
+    python3 -m reed.syncd --data ~/reed-server            (port 47121; plain Python, no Qt)
+
+One account (a name and a password) for all your devices. The password itself never leaves the device:
+it's stretched with PBKDF2 and only proofs made from that travel (HMAC of a fresh nonce). A device that
+logged in gets its own token and syncs with that from then on.
 
 The conversation (each message: 4-byte big-endian length + JSON; a file follows its header raw):
-    helper → tablet  hello {server, name, nonce}
-    tablet → helper  pair {device, name, code}         (first time: the code shown in reed on the computer)
-                     or auth {device, mac}              (mac = HMAC-SHA256(token, nonce))
-    helper → tablet  paired {token} / ok / error {msg}
-    tablet → helper  sync {state: snapshot}
-    helper → tablet  confirm {delete_computer, delete_tablet}     (only if a lot would be deleted at once)
-    tablet → helper  decide {delete: true / false (keep everything)}
-    helper → tablet  need {fps}            tablet → helper  file {fp, size} + bytes … (or missing {fp})
-    helper → tablet  merged {merged, idmap, send}   then file {fp, size} + bytes for each in send
-    tablet → helper  applied {ok}          helper → tablet  bye
-The helper applies the merged library on the computer before sending it; the shared "base" (what
-both had after this sync) is stored only once the tablet confirms, so an interrupted sync is simply
-done again next time.
-
-"Sync now" from the computer (its sync button): while reed is open on the tablet, the tablet listens on
-NUDGE_PORT; the computer connects to where the tablet last synced from and proves it's the paired
-computer, and the tablet then syncs as usual:
-    tablet → computer  hello {device, nonce}
-    computer → tablet  nudge {server, mac}              (mac = HMAC-SHA256(token, nonce))
-    tablet → computer  ok / error {msg}
+    server → device  hello {server, name, nonce, version, account, salt}   (account: one exists yet)
+    device → server  create {user, salt, key, device, name}     (only while there's no account)
+                     or login {user, proof, device, name}         (proof = HMAC-SHA256(key, nonce))
+                     or auth {device, mac}                         (mac = HMAC-SHA256(token, nonce))
+    server → device  loggedin {token} / ok / error {msg, unpaired}
+    device → server  sync {state: snapshot}
+    server → device  confirm {delete_server, delete_here}         (only if a lot would be deleted at once)
+    device → server  decide {delete: true / false (keep everything)}
+    server → device  need {fps}            device → server  file {fp, size} + bytes … (or missing {fp})
+    server → device  merged {merged, idmap, send}   then file {fp, size} + bytes for each in send
+    device → server  applied {ok}          server → device  bye
+The server merges the device's library with its own (three-way, against what that device had after its
+last sync — see reed.syncengine) and keeps the result. That device's "base" is stored only once the device
+confirms, so an interrupted sync is simply done again next time.
 """
 import argparse
-import fcntl
 import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import socket
-import struct
 import sys
+import threading
 import time
 
 PORT = 47121
-NUDGE_PORT = 47122                 # the tablet's, while reed is open on it
-IDLE_EXIT_S = 60
-SERVICE_TYPE = "_reed._tcp"
+VERSION = 2
+KDF_ROUNDS = 100_000
+TRASH_DAYS = 30
+_FP = re.compile(r"[0-9a-f]{40}(#[0-9]+)?")
 
 
-def data_dir():
-    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(base, "reed", "sync")
+def derive_key(password: str, salt_hex: str) -> str:
+    """What the server keeps instead of the password (the devices compute the same)."""
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt_hex), KDF_ROUNDS).hex()
 
 
-def runtime_socket():
-    """Where the open reed app listens for the helper (see reed.syncbridge)."""
-    return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", f"reed-app-{os.getuid()}.sock")
+def proof(key_hex: str, nonce: str) -> str:
+    return hmac.new(bytes.fromhex(key_hex), nonce.encode(), hashlib.sha256).hexdigest()
 
 
 # ---------------------------------------------------------------------- small helpers
@@ -82,16 +80,16 @@ class Conn:
         while len(buf) < n:
             chunk = self.sock.recv(min(n - len(buf), 1 << 20))
             if not chunk:
-                raise ConnectionError("the tablet went away")
+                raise ConnectionError("the other side went away")
             buf += chunk
         return bytes(buf)
 
     def send(self, msg):
         data = json.dumps(msg, ensure_ascii=False).encode()
-        self.sock.sendall(struct.pack(">I", len(data)) + data)
+        self.sock.sendall(len(data).to_bytes(4, "big") + data)
 
     def recv(self):
-        (n,) = struct.unpack(">I", self._exact(4))
+        n = int.from_bytes(self._exact(4), "big")
         if n > 64 << 20:
             raise ConnectionError("message too large")
         return json.loads(self._exact(n))
@@ -112,77 +110,83 @@ class Conn:
             while left:
                 chunk = self.sock.recv(min(left, 1 << 20))
                 if not chunk:
-                    raise ConnectionError("the tablet went away")
+                    raise ConnectionError("the other side went away")
                 f.write(chunk)
                 left -= len(chunk)
 
 
-# ---------------------------------------------------------------------- the open app
+# ---------------------------------------------------------------------- the server's own copy of the library
 
-class AppBridge:
-    """Talks to reed when it's open: save everything first, reload afterwards."""
+class ServerLibrary:
+    """The library as the server keeps it: state.json (a snapshot, see reed.syncengine) and each book's file
+    under files/<fingerprint>. Files no book uses any more wait in trash/ for 30 days."""
 
-    def __init__(self):
-        self.sock = None
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            s.settimeout(10)
-            s.connect(runtime_socket())
-            self.sock = s
-            self.file = s.makefile("rwb")
-        except OSError:
-            s.close()                                      # reed isn't open: the files are all ours
+    def __init__(self, ddir):
+        self.dir = ddir
+        self.files = os.path.join(ddir, "files")
+        self.trash = os.path.join(ddir, "trash")
+        self.staging = os.path.join(ddir, "incoming")
+        for d in (self.files, self.trash):
+            os.makedirs(d, exist_ok=True)
 
-    def ask(self, msg):
-        if not self.sock:
-            return
-        try:
-            self.file.write((json.dumps(msg) + "\n").encode())
-            self.file.flush()
-            self.file.readline()
-        except OSError:
-            self.sock = None
+    def blob(self, fp):
+        return os.path.join(self.files, fp)
 
-    def close(self):
-        if self.sock:
-            self.sock.close()
+    def snapshot(self):
+        st = read_json(os.path.join(self.dir, "state.json"), None) or {"changed": 0, "folders": [], "books": {}, "state": {}}
+        return st, {fp: self.blob(fp) for fp in st["books"] if os.path.isfile(self.blob(fp))}
+
+    def apply(self, merged, paths, staged, idmap=None):
+        for fp, src in staged.items():
+            os.replace(src, self.blob(fp))
+        where = {fp: self.blob(fp) for fp in merged["books"] if os.path.isfile(self.blob(fp))}
+        # a book whose file never arrived (the device listed it but couldn't send it) isn't kept
+        for f in merged["folders"]:
+            for c in f["columns"]:
+                for g in c["groups"]:
+                    g["items"] = [fp for fp in g["items"] if fp in where]
+        merged["books"] = {fp: b for fp, b in merged["books"].items() if fp in where}
+        merged["state"] = {fp: s for fp, s in merged.get("state", {}).items() if fp in where}
+        write_json(os.path.join(self.dir, "state.json"), merged)
+        now = int(time.time())
+        for name in os.listdir(self.files):
+            if name not in where:
+                os.replace(os.path.join(self.files, name), os.path.join(self.trash, f"{now}-{name}"))
+        for name in os.listdir(self.trash):
+            stamp = name.split("-", 1)[0]
+            if stamp.isdigit() and now - int(stamp) > TRASH_DAYS * 86400:
+                os.remove(os.path.join(self.trash, name))
+        return {"moved": {}, "trashed": [], "where": where}
 
 
-# ---------------------------------------------------------------------- the helper
+# ---------------------------------------------------------------------- the server
 
-class Helper:
-    def __init__(self, library=None, ddir=None):
-        self.dir = ddir or data_dir()
+class Server:
+    def __init__(self, ddir, library=None):
+        self.dir = ddir
         os.makedirs(self.dir, exist_ok=True)
         me = read_json(os.path.join(self.dir, "server.json"), None)
         if not me:
-            me = {"id": secrets.token_hex(8), "name": socket.gethostname()}
+            host = socket.gethostname()
+            me = {"id": secrets.token_hex(8), "name": host if host not in ("", "localhost") else "home server"}
             write_json(os.path.join(self.dir, "server.json"), me)
         self.me = me
-        self._library = library          # tests pass their own PcLibrary
+        self.lib = library or ServerLibrary(self.dir)
+        self.lock = threading.Lock()                       # one sync (or account change) at a time
 
-    def library(self):
-        if self._library is not None:
-            return self._library
-        from reed.syncpc import PcLibrary
-        return PcLibrary()
-
-    # ---- devices
+    def account(self):
+        return read_json(os.path.join(self.dir, "account.json"), None)
 
     def devices(self):
         return read_json(os.path.join(self.dir, "devices.json"), {})
 
-    def _check_code(self, code):
-        p = read_json(os.path.join(self.dir, "pairing.json"), {})
-        tries = p.get("tries", 0)
-        if not p.get("code") or p.get("expires", 0) < time.time() * 1000 or tries >= 5:
-            return False
-        if hmac.compare_digest(str(code), p["code"]):
-            os.remove(os.path.join(self.dir, "pairing.json"))
-            return True
-        p["tries"] = tries + 1
-        write_json(os.path.join(self.dir, "pairing.json"), p)
-        return False
+    def _add_device(self, msg):
+        devices = self.devices()
+        token = secrets.token_hex(32)
+        devices[str(msg.get("device", ""))] = {"name": str(msg.get("name", "device")), "token": token,
+                                               "since": int(time.time() * 1000)}
+        write_json(os.path.join(self.dir, "devices.json"), devices)
+        return {"op": "loggedin", "token": token, "server": self.me["id"], "name": self.me["name"]}
 
     # ---- one connection
 
@@ -190,49 +194,62 @@ class Helper:
         sock.settimeout(120)
         c = Conn(sock)
         nonce = secrets.token_hex(16)
-        c.send({"op": "hello", "server": self.me["id"], "name": self.me["name"], "nonce": nonce, "version": 1})
+        acct = self.account()
+        c.send({"op": "hello", "server": self.me["id"], "name": self.me["name"], "nonce": nonce, "version": VERSION,
+                "account": acct is not None, "salt": acct["salt"] if acct else None})
         msg = c.recv()
-        devices = self.devices()
-        if msg.get("op") == "pair":
-            if not self._check_code(msg.get("code", "")):
-                c.send({"op": "error", "msg": "That code isn't right (or it has expired)."})
-                return
-            token = secrets.token_hex(32)
-            devices[msg["device"]] = {"name": msg.get("name", "tablet"), "token": token, "paired": int(time.time() * 1000)}
-            write_json(os.path.join(self.dir, "devices.json"), devices)
-            c.send({"op": "paired", "token": token, "server": self.me["id"], "name": self.me["name"]})
-            return                                         # the tablet connects again to sync
-        elif msg.get("op") == "auth":
-            dev = devices.get(msg.get("device", ""))
-            want = dev and hmac.new(bytes.fromhex(dev["token"]), nonce.encode(), hashlib.sha256).hexdigest()
-            if not dev or not hmac.compare_digest(want, msg.get("mac", "")):
-                c.send({"op": "error", "msg": "This tablet isn't paired with this computer any more.", "unpaired": True})
-                return
-            c.send({"op": "ok"})
-            addr = (addr or "").removeprefix("::ffff:")       # where to find it for "sync now" from here
-            if addr and dev.get("addr") != addr:
-                dev["addr"] = addr
-                write_json(os.path.join(self.dir, "devices.json"), devices)
-        else:
+        op = msg.get("op")
+        if not msg.get("device"):
+            c.send({"op": "error", "msg": "No device id."})
             return
-        device = msg["device"]
+        if op == "create":
+            with self.lock:
+                if self.account() is not None:
+                    c.send({"op": "error", "msg": "This server already has an account — log in instead."})
+                    return
+                user = str(msg.get("user", "")).strip()
+                salt, key = str(msg.get("salt", "")), str(msg.get("key", ""))
+                if not user or not re.fullmatch(r"[0-9a-f]{32,}", salt) or not re.fullmatch(r"[0-9a-f]{64}", key):
+                    c.send({"op": "error", "msg": "Choose a name and a password."})
+                    return
+                write_json(os.path.join(self.dir, "account.json"), {"user": user, "salt": salt, "key": key})
+                c.send(self._add_device(msg))
+            return
+        if op == "login":
+            good = (acct is not None and str(msg.get("user", "")).strip().lower() == acct["user"].lower()
+                    and hmac.compare_digest(proof(acct["key"], nonce), str(msg.get("proof", ""))))
+            if not good:
+                time.sleep(2)                              # slows down guessing
+                c.send({"op": "error", "msg": "Wrong name or password." if acct else "This server has no account yet."})
+                return
+            with self.lock:
+                c.send(self._add_device(msg))
+            return
+        if op != "auth":
+            return
+        device = str(msg["device"])
+        dev = self.devices().get(device)
+        if not dev or not hmac.compare_digest(proof(dev["token"], nonce), str(msg.get("mac", ""))):
+            c.send({"op": "error", "msg": "This device is logged out of the server — log in again.", "unpaired": True})
+            return
+        c.send({"op": "ok"})
         msg = c.recv()
         if msg.get("op") != "sync":
             return
-        with open(os.path.join(self.dir, "sync.lock"), "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with self.lock:
             self._sync(c, device, msg)
 
     def _sync(self, c, device, msg):
         from reed.syncengine import adopt_ids, mass_deletion, merge, merge_planner, remap_planner
-        base_path = os.path.join(self.dir, f"base-{device}.json")
-        app = AppBridge()
-        staging = None
+        base_path = os.path.join(self.dir, f"base-{re.sub(r'[^A-Za-z0-9_-]', '_', device)}.json")
+        lib = self.lib
+        staging = lib.staging
         try:
-            app.ask({"op": "flush"})
-            lib = self.library()
             sa, paths = lib.snapshot()
             sb = msg["state"]
+            if any(not _FP.fullmatch(fp) for fp in sb.get("books", {})):
+                c.send({"op": "error", "msg": "A book's fingerprint looks wrong."})
+                return
             base = read_json(base_path, None)
             idmap = {}
             if base is None:
@@ -244,32 +261,31 @@ class Helper:
             if suspicious:
                 # a lot would go at once — maybe a library failed to load: ask before deleting anything
                 names = lambda fps, snap: [snap["books"][fp]["name"] for fp in fps]
-                c.send({"op": "confirm", "delete_computer": names(report["delete_a"], sa),
-                        "delete_tablet": names(report["delete_b"], sb)})
+                c.send({"op": "confirm", "delete_server": names(report["delete_a"], sa),
+                        "delete_here": names(report["delete_b"], sb)})
                 answer = c.recv()
                 if answer.get("op") != "decide":
                     return
                 if not answer.get("delete"):
                     merged, report = merge(None, sa, sb)       # keep everything: whatever was deleted comes back
-            # deadlines and to-dos (only when the tablet sends them: an older reed there leaves them alone)
-            if sb.get("planner") is not None:
+            if sb.get("planner") is not None:                  # deadlines and to-dos
                 merged["planner"] = merge_planner((base or {}).get("planner"), sa.get("planner"),
                                                   remap_planner(sb["planner"], idmap))
-            # books the computer doesn't have yet come from the tablet
+            elif sa.get("planner") is not None:
+                merged["planner"] = sa["planner"]
+            # books the server doesn't have yet come from the device
             need = [fp for fp in merged["books"] if fp not in paths]
             c.send({"op": "need", "fps": need})
-            staging = os.path.join(lib.store.root, ".reed-incoming")
             os.makedirs(staging, exist_ok=True)
             staged = {}
             for _ in need:
                 head = c.recv()
-                if head.get("op") == "file":
+                if head.get("op") == "file" and head.get("fp") in need:
                     dst = os.path.join(staging, head["fp"].replace("#", "-") + ".part")
-                    c.recv_file_into(head["size"], dst)
+                    c.recv_file_into(int(head["size"]), dst)
                     staged[head["fp"]] = dst
             result = lib.apply(merged, paths, staged, {})
-            app.ask({"op": "reload", "moved": result["moved"], "trashed": result["trashed"]})
-            # what the tablet doesn't have yet goes the other way
+            # what the device doesn't have yet goes the other way
             send = [fp for fp in merged["books"] if fp not in sb["books"] and fp in result["where"]]
             c.send({"op": "merged", "merged": merged, "idmap": idmap, "send": send})
             for fp in send:
@@ -279,63 +295,42 @@ class Helper:
                 write_json(base_path, merged)
             c.send({"op": "bye"})
         finally:
-            app.close()
-            if staging and os.path.isdir(staging):
+            if os.path.isdir(staging):
                 for f in os.listdir(staging):
                     os.remove(os.path.join(staging, f))
-                os.rmdir(staging)
-
-
-def nudge(dev, server_id, port=None, timeout=3.0):
-    """Ask a paired tablet (its devices.json entry) to sync now. Returns None, or why it didn't work."""
-    addr = dev.get("addr")
-    if not addr:
-        return "it hasn't synced with this computer yet"
-    try:
-        with socket.create_connection((addr, port or NUDGE_PORT), timeout=timeout) as s:
-            s.settimeout(timeout)
-            c = Conn(s)
-            hello = c.recv()
-            mac = hmac.new(bytes.fromhex(dev["token"]), hello["nonce"].encode(), hashlib.sha256).hexdigest()
-            c.send({"op": "nudge", "server": server_id, "mac": mac})
-            r = c.recv()
-            return None if r.get("op") == "ok" else r.get("msg", "the tablet said no")
-    except (OSError, ConnectionError, ValueError, KeyError):
-        return "reed isn't open on it, or it's on another Wi-Fi"
 
 
 # ---------------------------------------------------------------------- main
 
 def listening_socket(port):
-    if os.environ.get("LISTEN_FDS") == "1" and os.environ.get("LISTEN_PID") == str(os.getpid()):
-        return socket.socket(fileno=3)                     # handed over by systemd (reed-sync.socket)
     s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
     s.bind(("::", port))
-    s.listen(4)
+    s.listen(8)
     return s
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=PORT)
-    ap.add_argument("--forever", action="store_true", help="don't exit when idle")
+    ap = argparse.ArgumentParser(description="reed's sync server")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or PORT))
+    ap.add_argument("--data", default=os.path.expanduser("~/reed-server"))
     args = ap.parse_args(argv)
+    server = Server(args.data)
     srv = listening_socket(args.port)
-    srv.settimeout(None if args.forever else IDLE_EXIT_S)
-    helper = Helper()
-    while True:
+    print(f"reed sync server on port {args.port}, data in {args.data}", flush=True)
+
+    def handle(sock, addr):
         try:
-            sock, addr = srv.accept()
-        except socket.timeout:
-            return 0                                       # idle: systemd starts us again when needed
-        try:
-            helper.serve(sock, addr[0])
-        except (ConnectionError, OSError, ValueError, KeyError) as e:
-            print(f"reed sync: {addr[0]}: {e}", file=sys.stderr)
+            server.serve(sock, addr)
+        except (ConnectionError, OSError, ValueError, KeyError, TypeError) as e:
+            print(f"reed sync: {addr}: {e!r}", file=sys.stderr, flush=True)
         finally:
             sock.close()
+
+    while True:
+        sock, addr = srv.accept()
+        threading.Thread(target=handle, args=(sock, addr[0]), daemon=True).start()
 
 
 if __name__ == "__main__":
