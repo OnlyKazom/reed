@@ -32,6 +32,9 @@ for t in tests/test_*.py; do .venv/bin/python -m unittest tests.$(basename $t .p
 - The look is "sketchbook": `theme.py` (paper and ink colours, stylesheet), `frames.py` (hand-drawn outlines),
   `assets/tone*.png` (screentone dots). The window background is plain paper or a picture you choose (Settings),
   kept as a copy in `~/.local/share/reed/background`.
+- All text is white with a thin black outline (`outline.py`): `outline.text()` for what reed paints itself,
+  `outline.Style` for Qt's labels, buttons and menus, `outline.Field` for line edits, `outline.Items` for the
+  contents list. Icons get the same black edge (`icons.icon`). Nothing changes colour with what's behind it.
 - Sync: the computer and the tablet each sync with reed's own sync server (`reed/syncd.py`, plain Python, no Qt) on the
   home server — an old phone running Homedroid (Alpine Linux), TCP 47121, data in `/root/reed-server` there. It keeps
   the library, merges each device's changes (`syncengine.merge`, three-way against that device's last sync) and holds

@@ -64,6 +64,32 @@ class ReaderTest(unittest.TestCase):
         settle(800)
         self.assertIs(self.win.stack.currentWidget(), self.reader)
 
+    def test_text_in_the_bars_fields_is_white_with_a_black_outline(self):
+        self.open(self.contents_book())
+        self.reader.set_ui_visible(True)
+        self.reader.show_find()
+        settle(600)
+
+        def counts(widget):
+            """(white, black) pixels of widget as the window shows it (the bars fade with a graphics effect:
+            the fields inside them must still show their text)."""
+            win = self.win.grab().toImage()
+            k = win.devicePixelRatio()
+            at = widget.mapTo(self.win, widget.rect().topLeft()) * k
+            img = win.copy(at.x(), at.y(), widget.width() * k, widget.height() * k)
+            px = [img.pixelColor(x, y) for y in range(img.height()) for x in range(img.width())]
+            return sum(c.lightness() > 250 for c in px), sum(c.lightness() < 25 for c in px)
+
+        for field in (self.reader.find_field, self.reader.page_field):
+            field.setText("")
+            settle(100)
+            empty = counts(field)
+            field.setText("42")
+            settle(100)
+            shown = counts(field)
+            self.assertGreater(shown[1], empty[1] + 20, "the text shows, with a black outline round it")
+            self.assertGreaterEqual(shown[0], 5, "…and the text itself is white")
+
     # ------------------------------------------------------------------ contents
 
     def contents_book(self):

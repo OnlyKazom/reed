@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphic
                                QInputDialog, QLabel, QLineEdit,
                                QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget)
 
-from reed import icons, theme
+from reed import icons, outline, theme
 from reed.frames import Frame, blurred, glass_rim
 from reed.formats import default_fit, display_name
 from reed.pdfcanvas import PdfCanvas
@@ -52,7 +52,6 @@ def set_done(settings, path: str, done: bool):
 def _button(name, tip, slot=None, checkable=False, color=None, object_name=""):
     b = QToolButton(objectName=object_name)
     b.setIcon(icons.icon(name, color or theme.TEXT.name()))
-    b.setProperty("iconName", name)               # (redrawn white over a dark part of the page)
     b.setIconSize(QSize(19, 19))
     b.setToolTip(tip)
     b.setCheckable(checkable)
@@ -153,6 +152,7 @@ class ContentsTree(QTreeWidget):
         super().__init__()
         self._hover = QPersistentModelIndex()
         self.setSelectionMode(QAbstractItemView.NoSelection)     # a click goes to the chapter; nothing stays selected
+        self.setItemDelegate(outline.Items(self))                 # white titles with a black outline
         self.viewport().setMouseTracking(True)
         self.verticalScrollBar().valueChanged.connect(self._update_hover)
 
@@ -254,8 +254,6 @@ class ReaderView(QWidget):
         self._hide_timer.timeout.connect(lambda: self.set_ui_visible(False))
         self._find_open = False
         self._watching = False
-        self._retint_timer = QTimer(self, singleShot=True, interval=60)
-        self._retint_timer.timeout.connect(self._retint_bars)
         self._watcher = _PressWatcher(self._on_press_anywhere, self)
 
         self.client = RenderClient(self)          # the background process that does the PDF work
@@ -396,43 +394,6 @@ class ReaderView(QWidget):
         for panel in (self.bar, self.toc_panel, self.find_panel):
             if panel.isVisible():
                 panel.update()
-        self._retint_timer.start()
-
-    def _retint_bars(self):
-        """On clear glass, each label, field and icon is ink over a light part of the page behind it and white over
-        a dark one (the black around the pages, night pages)."""
-        for panel in (self.bar, self.toc_panel, self.find_panel):
-            if not panel.isVisible():
-                continue
-            for w in panel.findChildren(QWidget):
-                if not isinstance(w, (QLabel, QToolButton, QLineEdit, QTreeWidget)) or not w.isVisible():
-                    continue
-                rect = QRect(w.mapTo(self, QPoint(0, 0)), w.size())
-                avg = self.canvas.picture_of(rect, 0.1).scaled(1, 1, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).pixelColor(0, 0)
-                dark = 0.2126 * avg.redF() + 0.7152 * avg.greenF() + 0.0722 * avg.blueF() < 0.45
-                if bool(w.property("glassDark")) == dark:
-                    continue
-                w.setProperty("glassDark", dark)
-                w.style().unpolish(w)
-                w.style().polish(w)
-                if w.property("iconName") and w is not self.fullscreen_btn:
-                    w.setIcon(icons.icon(w.property("iconName"), (theme.ON_DARK if dark else theme.TEXT).name()))
-                if w is self.toc:
-                    self._toc_colors()
-                w.update()
-        self._sync_window_buttons()
-
-    def _toc_colors(self):
-        """The contents' page numbers and the marked way to where you are, in the colours of the glass behind."""
-        dark = bool(self.toc.property("glassDark"))
-        it = QTreeWidgetItemIterator(self.toc)
-        while it.value():
-            item = it.value()
-            marked = item in getattr(self, "_toc_marked", ())
-            item.setForeground(1, (theme.ON_DARK if dark else theme.ACCENT) if marked else (theme.ON_DARK_DIM if dark else theme.TEXT_DIM))
-            if marked:
-                item.setData(0, Qt.ForegroundRole, theme.ON_DARK if dark else theme.ACCENT)
-            it += 1
 
     def _place_find(self):
         self.find_panel.adjustSize()
@@ -485,7 +446,6 @@ class ReaderView(QWidget):
         self.scroll_panel.fade(visible and self.canvas.verticalScrollBar().maximum() > 0)
         self._place_find()
         self._update_watch()
-        self._retint_timer.start()
         if not visible and self.focusWidget() is self.page_field:
             self.canvas.setFocus()
 
@@ -510,8 +470,7 @@ class ReaderView(QWidget):
 
     def _sync_window_buttons(self):
         full = self.window().isFullScreen()
-        ink = theme.ON_DARK if self.fullscreen_btn.property("glassDark") else theme.TEXT
-        self.fullscreen_btn.setIcon(icons.icon("fullscreen-exit" if full else "fullscreen", ink.name()))
+        self.fullscreen_btn.setIcon(icons.icon("fullscreen-exit" if full else "fullscreen"))
         self.fullscreen_btn.setToolTip(("Leave full screen" if full else "Full screen") + "  (F11)")
 
     def showEvent(self, event):
@@ -526,7 +485,6 @@ class ReaderView(QWidget):
             self._reveal_current_chapter()
         self.toc_panel.fade(on and self.toc.topLevelItemCount() > 0)
         self._update_watch()
-        self._retint_timer.start()
 
     def toggle_toc(self):
         if self.toc.topLevelItemCount():
@@ -569,7 +527,7 @@ class ReaderView(QWidget):
         while item is not None:            # mark the whole path: main chapter → … → where you are
             for col in (0, 1):
                 item.setData(col, Qt.FontRole, font)
-                item.setData(col, Qt.ForegroundRole, QColor(theme.ACCENT))
+                item.setData(col, Qt.ForegroundRole, QColor(theme.TEXT))
             self._toc_marked.append(item)
             main, item = item, item.parent()
         self.toc.scrollToItem(main, QAbstractItemView.PositionAtCenter)
@@ -675,7 +633,6 @@ class ReaderView(QWidget):
         self._update_watch()
         self._place_find()
         self.find_panel.fade(True)
-        self._retint_timer.start()
         sel = self.canvas.selected_text().strip()
         if sel and "\n" not in sel and len(sel) < 80:
             self.find_field.setText(sel)

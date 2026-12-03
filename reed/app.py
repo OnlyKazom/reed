@@ -2,7 +2,7 @@
 import os
 import sys
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, Qt
 from PySide6.QtGui import QAction, QImage, QKeySequence, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QProgressBar, QStackedWidget, QVBoxLayout, QWidget)
@@ -23,17 +23,12 @@ def frost_radius() -> float:
 
 
 class Backdrop(QWidget):
-    """The window's background: plain paper, or the picture you chose, at full strength, filling the window.
-    It can tell how dark it is behind any spot, so text drawn straight on it can turn white where the picture
-    is dark (luminance)."""
-    changed = Signal()            # the picture or the window size changed: what's dark may have too
+    """The window's background: plain paper, or the picture you chose, at full strength, filling the window."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._picture = None
         self._scaled = None
-        self._small = None        # a tiny copy of what's painted, to measure brightness from
-        self._lum = {}            # brightness already measured, by rect
         self._frost = None        # a much smaller copy: stretched back up it's the blur behind glassy panels
         self.reload()
 
@@ -41,44 +36,12 @@ class Backdrop(QWidget):
         # (through QImage: QPixmap(path) is cached by file name, and a new picture is saved under the same one)
         pm = QPixmap.fromImage(QImage(background_path())) if os.path.exists(background_path()) else QPixmap()
         self._picture = None if pm.isNull() else pm
-        self._scaled = self._small = self._frost = None
+        self._scaled = self._frost = None
         self.update()
-        self.changed.emit()
 
     def resizeEvent(self, event):
-        self._scaled = self._small = self._frost = None
+        self._scaled = self._frost = None
         super().resizeEvent(event)
-        self.changed.emit()
-
-    def luminance(self, rect: QRect) -> float:
-        """How bright the background is under rect (in this widget's coordinates): 0 black … 1 white."""
-        if self._picture is None or self.width() <= 0 or self.height() <= 0:
-            return theme.PAPER.lightnessF()
-        if self._small is None:
-            self._lum = {}                                   # the picture as painted, 96 px wide
-            w = 96
-            h = max(1, round(w * self.height() / self.width()))
-            big = self._picture.toImage().scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            self._small = big.copy((big.width() - w) // 2, (big.height() - h) // 2, w, h).convertToFormat(QImage.Format_RGB32)
-        key = (rect.x(), rect.y(), rect.width(), rect.height())
-        if key not in self._lum:
-            self._lum[key] = self._measure(rect)
-        return self._lum[key]
-
-    def _measure(self, rect: QRect) -> float:
-        img = self._small
-        sx, sy = img.width() / self.width(), img.height() / self.height()
-        r = QRect(int(rect.left() * sx), int(rect.top() * sy), max(1, int(rect.width() * sx)), max(1, int(rect.height() * sy)))
-        r = r.intersected(img.rect())
-        if r.isEmpty():
-            return theme.PAPER.lightnessF()
-        total = n = 0
-        for y in range(r.top(), r.bottom() + 1):
-            for x in range(r.left(), r.right() + 1):
-                c = img.pixelColor(x, y)
-                total += 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF()
-                n += 1
-        return total / n
 
     def has_picture(self) -> bool:
         return self._picture is not None
@@ -200,7 +163,6 @@ class MainWindow(QMainWindow):
         self.library.openRequested.connect(self.open_pdf)
         self.library.panelTransparencyChanged.connect(self._set_panel_transparency)
         self.library.pictureChanged.connect(self.backdrop.reload)
-        self.backdrop.changed.connect(self.library.retint)
         self.reader.backRequested.connect(self.show_library)
         self.busy = BusyPill(self.backdrop)
         self._conversion = None

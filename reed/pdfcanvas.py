@@ -18,7 +18,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QP
                            QClipboard)
 from PySide6.QtWidgets import QAbstractScrollArea, QFrame
 
-from reed import theme
+from reed import outline, theme
 
 
 GAP = 18            # vertical space between pages (px)
@@ -648,8 +648,7 @@ class PdfCanvas(QAbstractScrollArea):
                 p.drawPixmap(r, cached[1], QRectF(cached[1].rect()))
             else:
                 p.fillRect(r, paper)
-                p.setPen(QColor(150, 152, 160) if self.night else QColor(150, 150, 150))
-                p.drawText(r, Qt.AlignCenter, "Loading…")
+                outline.text(p, r, Qt.AlignCenter, "Loading…")
             detail = self._detail.get(i)
             if detail is not None and detail[0][1] == self.night:
                 z, clip, pm = self.page_scale(i), detail[1], detail[2]

@@ -14,58 +14,23 @@ from PySide6.QtWidgets import QApplication
 PAPER = QColor("#f3efe6")               # the window
 SHEET = QColor("#fbf9f4")               # bars, panels, menus
 INK = QColor("#3a3733")                 # lines, icons, what's selected
-TEXT = QColor("#33312e")
-TEXT_DIM = QColor("#8a847a")
+TEXT = QColor("#ffffff")               # all text is white with a thin black outline (reed.outline): readable on anything
+TEXT_DIM = QColor("#d9d4ca")            # quieter text (counts, hints): a light grey, outlined the same way
+OUTLINE = QColor("#000000")
 DANGER = QColor("#b9473f")              # red ink: the close button, a sync error
 BACKDROP = PAPER
 PANEL_SOLID = SHEET.name()
-MENU = SHEET.name()
 HOVER = "rgba(58, 55, 51, 0.07)"
 PRESSED = "rgba(58, 55, 51, 0.13)"
 BORDER = "rgba(58, 55, 51, 0.22)"
 ACCENT = INK                            # marks what's hovered, selected or active
 panel_opacity = 0.88                   # how solid bars, panels, columns and menus are (Settings → Panel transparency)
-ON_DARK = QColor("#ffffff")             # text and icons over a dark part of a background picture
-ON_DARK_DIM = QColor("#e4dfd6")
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 
 
 def set_panel_opacity(value: float) -> None:
     global panel_opacity
     panel_opacity = max(0.3, min(1.0, value))
-
-
-def on_glass_dark(w, rect=None) -> bool:
-    """Is w (or rect, in w's coordinates) inside a glass panel, over a dark part of the background picture?
-    Then what's painted there is white. Decided right where it's painted: a file name over a dark patch turns
-    white even when the rest of its panel is light."""
-    panel = w
-    while panel is not None and not panel.property("glass"):
-        panel = panel.parentWidget()
-    if panel is None:
-        return False
-    backdrop = getattr(w.window(), "backdrop", None)
-    if backdrop is None or not backdrop.has_picture() or not backdrop.isAncestorOf(w):
-        return False
-    from PySide6.QtCore import QRect
-    r = rect if rect is not None else w.rect()
-    return backdrop.luminance(QRect(w.mapTo(backdrop, r.topLeft()), r.size())) < 0.45
-
-
-def text(w, rect=None) -> QColor:
-    """Text colour for something painted in w: ink, or white over dark glass."""
-    return ON_DARK if on_glass_dark(w, rect) else TEXT
-
-
-def dim(w, rect=None) -> QColor:
-    return ON_DARK_DIM if on_glass_dark(w, rect) else TEXT_DIM
-
-
-def ink(w, alpha: float = 1.0, rect=None) -> QColor:
-    """Ink for lines, marks and hovers painted in w (white over dark glass), at alpha."""
-    c = QColor(ON_DARK if on_glass_dark(w, rect) else INK)
-    c.setAlphaF(alpha)
-    return c
 
 
 def accent(alpha: float) -> QColor:
@@ -105,7 +70,8 @@ def text_selection(night: bool) -> QColor:
 
 
 def apply(app: QApplication) -> None:
-    app.setStyle("Fusion")
+    from reed.outline import Style
+    app.setStyle(Style("Fusion"))
     pal = QPalette()
     pal.setColor(QPalette.Window, PAPER)
     pal.setColor(QPalette.WindowText, TEXT)
@@ -149,34 +115,17 @@ QToolButton#winClose:pressed {{ background: rgba(160, 56, 50, 0.95); }}
 QLabel#docTitle {{ font-weight: 600; padding: 0 6px; }}
 QLabel#dim {{ color: {TEXT_DIM.name()}; }}
 QLabel#heading {{ font-size: 20pt; font-weight: 600; }}
-QLabel#panelTitle {{ font-weight: 600; font-size: 11pt; color: {ACCENT.name()}; }}
+QLabel#panelTitle {{ font-weight: 600; font-size: 11pt; }}
 QLabel#emptyHint {{ color: {TEXT_DIM.name()}; font-size: 12pt; }}
-QLabel#helpHeading {{ font-weight: 600; font-size: 12pt; color: {ACCENT.name()}; padding-bottom: 4px; }}
+QLabel#helpHeading {{ font-weight: 600; font-size: 12pt; padding-bottom: 4px; }}
 QFrame#dropIndicator {{ background: {ACCENT.name()}; border-radius: 2px; }}
 
+/* (reed.outline.Field paints a field's box, so its outline doesn't go round the box too) */
 QLineEdit {{
-    background: rgba(58, 55, 51, 0.06); border: 1px solid {BORDER};
-    border-radius: 9px; padding: 6px 10px;
+    background: transparent; border: 1px solid transparent; padding: 6px 10px;
     selection-background-color: {ACCENT.name()}; selection-color: {SHEET.name()};
 }}
-QLineEdit:focus {{ border: 1px solid {accent_rgba(0.7)}; background: rgba(58, 55, 51, 0.09); }}
 QLineEdit#pageField {{ padding: 4px 4px; }}
-/* in a glass panel, over a dark part of the background picture (LibraryView.retint sets glassDark on each) */
-QLabel[glassDark="true"], QLabel#panelTitle[glassDark="true"] {{ color: {ON_DARK.name()}; }}
-QLabel#dim[glassDark="true"], QLabel#emptyHint[glassDark="true"] {{ color: {ON_DARK_DIM.name()}; }}
-QPushButton[glassDark="true"] {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.3); }}
-QPushButton#ghost[glassDark="true"] {{ color: {ON_DARK_DIM.name()}; background: transparent; }}
-QPushButton#ghost[glassDark="true"]:hover {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.12); }}
-QLineEdit[glassDark="true"] {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.3); }}
-QToolButton[glassDark="true"]:hover {{ background: rgba(255, 255, 255, 0.14); }}
-QTreeWidget[glassDark="true"] {{ color: {ON_DARK.name()}; }}
-QMenu[glassDark="true"]::item {{ color: {ON_DARK.name()}; }}
-QMenu[glassDark="true"]::item:selected {{ background: rgba(255, 255, 255, 0.16); }}
-QMenu[glassDark="true"]::item:disabled {{ color: {ON_DARK_DIM.name()}; }}
-QMenu[glassDark="true"]::separator {{ background: rgba(255, 255, 255, 0.25); }}
-QSlider[glassDark="true"]::groove:horizontal {{ background: rgba(255, 255, 255, 0.25); }}
-QSlider[glassDark="true"]::sub-page:horizontal {{ background: {ON_DARK.name()}; }}
-QLineEdit[onDark="true"] {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.38); }}
 
 /* Breadcrumb */
 QPushButton#crumb {{
@@ -184,7 +133,7 @@ QPushButton#crumb {{
     font-size: 11pt; color: {TEXT_DIM.name()};
 }}
 QPushButton#crumb:hover {{ background: {accent_rgba(0.12)}; color: {TEXT.name()}; }}
-QPushButton#crumb[current="true"] {{ color: {ACCENT.name()}; font-weight: 600; }}
+QPushButton#crumb[current="true"] {{ color: {TEXT.name()}; font-weight: 600; }}
 QPushButton#crumb[dropTarget="true"] {{ background: {accent_rgba(0.3)}; }}
 
 QPushButton {{
@@ -212,14 +161,8 @@ QTreeWidget::branch, QTreeWidget::branch:selected, QTreeWidget::branch:hover {{ 
 QTreeWidget::branch:has-children:closed {{ image: url({ASSETS}/chevron-right.svg); }}
 QTreeWidget::branch:has-children:open {{ image: url({ASSETS}/chevron-down.svg); }}
 
-QMenu {{
-    background: {MENU}; border: 1px solid {accent_rgba(0.16)}; border-radius: 10px; padding: 6px;
-}}
-QMenu[reedMenu="true"] {{ background: transparent; border: none; }}
-QMenu::item {{ padding: 6px 22px 6px 12px; border-radius: 6px; }}
-QMenu::item:selected {{ background: {accent_rgba(0.09)}; }}
-QMenu::item:disabled {{ color: {TEXT_DIM.name()}; }}
-QMenu::separator {{ height: 1px; background: {accent_rgba(0.14)}; margin: 5px 8px; }}
+/* menus and their items are drawn by reed.outline.Style (a background here would make Qt draw them itself) */
+QMenu {{ padding: 6px; }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 4px 2px; }}
 QScrollBar::handle:vertical {{

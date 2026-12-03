@@ -6,7 +6,7 @@ from PySide6.QtCore import QObject, QRectF, QStandardPaths, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
-from reed import convert
+from reed import convert, outline
 from reed.formats import extension, needs_conversion
 
 
@@ -63,8 +63,7 @@ class Thumbnails(QObject):
             font = QFont(QApplication.font().family(), 26)
             font.setWeight(QFont.Bold)
             p.setFont(font)
-            p.setPen(QColor(255, 255, 255, 235))
-            p.drawText(pm.rect(), Qt.AlignCenter, label)
+            outline.text(p, pm.rect(), Qt.AlignCenter, label)
             p.end()
             self._placeholders[label] = pm
         return pm

@@ -11,7 +11,7 @@ from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QMenu, QSplitter, QSplitterHandle, QWidget
+from PySide6.QtWidgets import QFrame, QMenu, QSplitter, QSplitterHandle
 
 from reed import theme
 
@@ -115,7 +115,7 @@ def paint(widget, kind: str):
     elif kind == "group":                   # a group inside a column: just a faint pencil wash
         path = QPainterPath()
         path.addRoundedRect(rect.adjusted(2, 1, -2, -1), 9, 9)
-        p.fillPath(path, theme.ink(widget, 0.06 if theme.on_glass_dark(widget) else 0.035))
+        p.fillPath(path, theme.accent(0.05))
     else:
         raise ValueError(kind)
 
@@ -184,17 +184,6 @@ class Menu(QMenu):
         self.setProperty("reedMenu", True)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        # over a dark part of the background picture its text turns white (it's clear glass then)
-        backdrop = _backdrop_for(self)
-        dark = backdrop is not None and backdrop.has_picture() and backdrop.luminance(backdrop.rect_of(self)) < 0.45
-        for w in [self] + self.findChildren(QWidget):
-            if bool(w.property("glassDark")) != dark:
-                w.setProperty("glassDark", dark)
-                w.style().unpolish(w)
-                w.style().polish(w)
 
     def paintEvent(self, event):
         paint(self, "menu")

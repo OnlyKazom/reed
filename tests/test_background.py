@@ -84,17 +84,37 @@ class BackgroundTest(unittest.TestCase):
             QFileDialog.getOpenFileName = chosen
         settle()
 
-    def test_text_on_the_background_turns_white_over_a_dark_picture(self):
+    def test_text_is_white_with_a_black_outline_on_paper_and_on_any_picture(self):
         lib = self.win.library
-        self.assertFalse(lib.dark_behind(lib.title))
-        self.use_picture(QColor(15, 18, 30))                     # night: even under the paper wash it's dark
-        self.assertTrue(lib.dark_behind(lib.title))
-        self.assertIn(theme.ON_DARK.name(), lib.title.styleSheet())
-        self.assertTrue(lib.search.property("onDark"))
-        self.use_picture(QColor(235, 230, 215))                  # a light picture: back to ink
-        self.assertFalse(lib.dark_behind(lib.title))
-        self.assertEqual(lib.title.styleSheet(), "")
-        self.assertFalse(lib.search.property("onDark"))
+        lib.search.setText("anatomy")
+        settle()
+
+        def outlined(widget):
+            """Pure white (the text) and black (its outline) both show: paper and pictures are neither."""
+            img = widget.grab().toImage()
+            light = dark = False
+            for y in range(img.height()):
+                for x in range(img.width()):
+                    c = img.pixelColor(x, y)
+                    light = light or (c.alpha() > 200 and c.lightness() > 250)
+                    dark = dark or (c.alpha() > 200 and c.lightness() < 25)
+            return light and dark
+
+        def check(where):
+            menu = lib._settings_menu()
+            menu.popup(lib.mapToGlobal(lib.rect().center()))
+            settle()
+            for name, w in (("heading", lib.title), ("search field", lib.search), ("menu", menu)):
+                self.assertTrue(outlined(w), f"{name} {where}")
+            menu.close()
+            self.assertEqual(lib.title.styleSheet(), "", "nothing switches colour with what's behind it")
+
+        check("on plain paper")
+        self.use_picture(QColor(15, 18, 30))                     # a dark picture
+        check("over a dark picture")
+        self.use_picture(QColor(235, 230, 215))                  # a light one
+        check("over a light picture")
+        lib.search.clear()
         self.win.library._remove_picture()
         settle()
 

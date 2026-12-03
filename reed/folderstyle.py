@@ -4,7 +4,7 @@ from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import (QColorDialog, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget)
 
-from reed import theme
+from reed import outline, theme
 from reed.store import FOLDER_COLORS
 
 EMOJIS = ["", "📚", "📖", "📝", "🧠", "🫀", "🫁", "🦴", "🧬", "🩺", "💊", "🔬",
@@ -102,9 +102,9 @@ class Swatch(QToolButton):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(3, 3, -3, -3)
         if self.isChecked():
-            p.setPen(QPen(theme.TEXT, 2))
-            p.setBrush(Qt.NoBrush)
-            p.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+            ring = QPainterPath()
+            ring.addEllipse(QRectF(self.rect()).adjusted(2, 2, -2, -2))
+            outline.line(p, ring, 2)
             r = r.adjusted(2, 2, -2, -2)
         p.setPen(Qt.NoPen)
         p.setBrush(wash(self.color))            # as the folder will show it

@@ -8,7 +8,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QDrag, QFont, QFontMetrics,
 from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
-from reed import anim, frames, theme
+from reed import anim, frames, outline, theme
 from reed.formats import display_name, is_supported
 from reed.frames import Menu
 from reed.thumbs import paint_thumb
@@ -200,33 +200,33 @@ class _Draggable(QWidget):
 CHECK_W = 34          # the check-mark spot at the right end of a file row
 
 
-def _tick(p, c, fraction=1.0, scale=1.0, alpha=1.0, color=None):
+def _tick(p, c, fraction=1.0, scale=1.0, alpha=1.0):
     pts = [(c.x() - 5.5, c.y() + 0.5), (c.x() - 1.5, c.y() + 4.5), (c.x() + 6, c.y() - 4.5)]
     part = anim.polyline_part(pts, fraction)
     if len(part) < 2:
         return
-    color = QColor(color or theme.ACCENT)
-    color.setAlphaF(alpha)
     p.save()
     p.translate(c)
     p.scale(scale, scale)
     p.translate(-c)
-    p.setPen(QPen(color, 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    p.setBrush(Qt.NoBrush)
+    p.setOpacity(p.opacity() * alpha)
     path = QPainterPath(QPointF(*part[0]))
     for pt in part[1:]:
         path.lineTo(*pt)
-    p.drawPath(path)
+    outline.line(p, path, 2.2)
     p.restore()
 
 
-def _alpha(color, alpha):
-    c = QColor(color or theme.ACCENT)
-    c.setAlphaF(alpha)
-    return c
+def _ring(p, c, radius, width, alpha):
+    path = QPainterPath()
+    path.addEllipse(c, radius, radius)
+    p.save()
+    p.setOpacity(p.opacity() * alpha)
+    outline.line(p, path, width)
+    p.restore()
 
 
-def paint_check(p: QPainter, r: QRectF, done: bool, hover: bool, path: str = None, color: QColor = None) -> bool:
+def paint_check(p: QPainter, r: QRectF, done: bool, hover: bool, path: str = None) -> bool:
     """A small check mark for files marked done; on hover an empty ring shows where to click to mark one.
     Just ticked, it draws itself in with a little pop and a ring bursting outward; unticked, it fades.
     Returns True while it's animating (the caller repaints)."""
@@ -235,25 +235,21 @@ def paint_check(p: QPainter, r: QRectF, done: bool, hover: bool, path: str = Non
     if prog and prog[1] and done:
         t = prog[0]
         ring = anim.out_cubic(t)
-        p.setPen(QPen(_alpha(color, 0.6 * (1 - ring)), 0.5 + 2.0 * (1 - ring)))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(c, 6 + 11 * ring, 6 + 11 * ring)
+        _ring(p, c, 6 + 11 * ring, 0.5 + 2.0 * (1 - ring), 0.6 * (1 - ring))
         pop = anim.out_back(min(1.0, t / 0.5))
         p.setPen(Qt.NoPen)
-        p.setBrush(_alpha(color, 0.24 * (1 - max(0.0, (t - 0.55) / 0.45))))
+        p.setBrush(theme.accent(0.24 * (1 - max(0.0, (t - 0.55) / 0.45))))
         p.drawEllipse(c, 10 * pop, 10 * pop)
-        _tick(p, c, anim.out_cubic((t - 0.06) / 0.5), 1 + 0.22 * (1 - anim.out_cubic(t / 0.7)), color=color)
+        _tick(p, c, anim.out_cubic((t - 0.06) / 0.5), 1 + 0.22 * (1 - anim.out_cubic(t / 0.7)))
         return True
     if prog and not prog[1] and not done:
         t = prog[0]
-        _tick(p, c, 1.0, 1 - 0.35 * anim.out_cubic(t), 1 - anim.out_cubic(t), color=color)
+        _tick(p, c, 1.0, 1 - 0.35 * anim.out_cubic(t), 1 - anim.out_cubic(t))
         return True
     if done:
-        _tick(p, c, color=color)
+        _tick(p, c)
     elif hover:
-        p.setPen(QPen(_alpha(color, 0.7), 1.3))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(c, 7, 7)
+        _ring(p, c, 7, 1.3, 0.8)
     return False
 
 
@@ -289,24 +285,23 @@ class FileRow(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.ink(self, 0.09))
+            p.setBrush(theme.accent(0.09))
             p.drawRoundedRect(r.adjusted(0, 1, 0, -1), 8, 8)
         fm = QFontMetrics(self.font())
-        p.setPen(theme.dim(self))
         num_w = 26
-        p.drawText(QRectF(0, 0, num_w, r.height()), Qt.AlignRight | Qt.AlignVCenter, f"{self.number}")
+        outline.text(p, QRectF(0, 0, num_w, r.height()), Qt.AlignRight | Qt.AlignVCenter, f"{self.number}", theme.TEXT_DIM)
         paint_thumb(p, QRectF(num_w + 10, 4, 28, r.height() - 8), self.board.thumbs.get(self.path))
         right = r.width() - CHECK_W - 6
-        if paint_check(p, QRectF(right, 0, CHECK_W, r.height()), self.done, self.underMouse(), self.path, theme.ink(self)):
+        if paint_check(p, QRectF(right, 0, CHECK_W, r.height()), self.done, self.underMouse(), self.path):
             QTimer.singleShot(16, self.update)
         right -= 4
         x = num_w + 10 + 28 + 12
         font = QFont(self.font())
         font.setStrikeOut(self.missing)
         p.setFont(font)
-        p.setPen(theme.dim(self) if self.missing else theme.text(self))
         name = fm.elidedText(display_name(self.path), Qt.ElideRight, int(right - x))
-        p.drawText(QRectF(x, 0, right - x, r.height()), Qt.AlignLeft | Qt.AlignVCenter, name)
+        outline.text(p, QRectF(x, 0, right - x, r.height()), Qt.AlignLeft | Qt.AlignVCenter, name,
+                     theme.TEXT_DIM if self.missing else theme.TEXT)
 
 
 class GroupHeader(_Draggable):
@@ -367,35 +362,34 @@ class GroupHeader(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.ink(self, 0.07))
+            p.setBrush(theme.accent(0.07))
             p.drawRoundedRect(r, 8, 8)
         font = QFont(self.font())
         font.setBold(True)
         font.setPointSizeF(font.pointSizeF() * 1.08)
         p.setFont(font)
-        p.setPen(theme.ink(self))
         fm = QFontMetrics(font)
         top = QRectF(0, 0, r.width(), HEADER_H)          # the name and the count; the bar goes below
         title = fm.elidedText(self.title, Qt.ElideRight, int(r.width() - 70))
-        p.drawText(top.adjusted(10, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, title)
+        outline.text(p, top.adjusted(10, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, title)
         if self._vis > 0.01:
             p.setOpacity(min(1.0, self._vis))
             track = QRectF(10, HEADER_H, r.width() - 20, self.BAR_H)
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.ink(self, 0.14))
+            p.setBrush(QColor(0, 0, 0, 56))                  # the track: a faint dark groove
             p.drawRoundedRect(track, 4, 4)
-            if self._fill > 0.001:
+            if self._fill > 0.001:                           # what's done: white, edged in black like the text
                 fill = QRectF(track.left(), track.top(), max(float(self.BAR_H), track.width() * min(1.0, self._fill)), track.height())
                 grad = QLinearGradient(fill.topLeft(), fill.topRight())
-                grad.setColorAt(0, theme.ink(self, 0.55))
-                grad.setColorAt(1, theme.ink(self, 0.9 if self._fill >= 0.999 else 0.7))   # darker ink once all done
+                grad.setColorAt(0, QColor(255, 255, 255, 190))
+                grad.setColorAt(1, QColor(255, 255, 255, 255 if self._fill >= 0.999 else 225))   # brighter once all done
+                p.setPen(QPen(theme.OUTLINE, 1))
                 p.setBrush(grad)
-                p.drawRoundedRect(fill, 4, 4)
+                p.drawRoundedRect(fill.adjusted(0.5, 0.5, -0.5, -0.5), 3.5, 3.5)
             p.setOpacity(1.0)
         p.setFont(self.font())
-        p.setPen(theme.dim(self))
-        p.drawText(top.adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter,
-                   f"{self.done}/{self.count}" if self.done else str(self.count))
+        outline.text(p, top.adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter,
+                     f"{self.done}/{self.count}" if self.done else str(self.count), theme.TEXT_DIM)
 
 
 class ColumnHeader(_Draggable):
@@ -422,10 +416,11 @@ class ColumnHeader(_Draggable):
         font.setPointSizeF(font.pointSizeF() * 1.2)
         font.setWeight(QFont.DemiBold)
         p.setFont(font)
-        p.setPen(theme.ink(self) if self.title else theme.ink(self, 0.7))
-        p.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, self.title or f"Column {self.ci + 1}")
-        p.setPen(theme.ink(self, 0.6))
-        p.drawLine(int(r.left()), self.height() - 1, int(r.right()), self.height() - 1)
+        outline.text(p, r, Qt.AlignLeft | Qt.AlignVCenter, self.title or f"Column {self.ci + 1}",
+                     theme.TEXT if self.title else theme.TEXT_DIM)
+        under = QPainterPath(QPointF(r.left(), self.height() - 2))
+        under.lineTo(r.right(), self.height() - 2)
+        outline.line(p, under, 1.0)
 
 
 class EmptyHint(QWidget):
@@ -438,13 +433,12 @@ class EmptyHint(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(4, 4, -4, -4)
-        pen = p.pen()
-        pen.setColor(theme.ink(self, 0.45))
-        pen.setStyle(Qt.DashLine)
-        p.setPen(pen)
-        p.drawRoundedRect(r, 8, 8)
-        p.setPen(theme.dim(self))
-        p.drawText(r, Qt.AlignCenter, self.text)
+        box = QPainterPath()
+        box.addRoundedRect(r, 8, 8)
+        p.setOpacity(0.7)
+        outline.line(p, box, 1.0, dash=[4, 3])
+        p.setOpacity(1.0)
+        outline.text(p, r, Qt.AlignCenter, self.text, theme.TEXT_DIM)
 
 
 def anim_enabled(widget) -> bool:
@@ -578,7 +572,7 @@ class ColumnGrip(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        p.setBrush(theme.ink(self, 0.9 if self._start is not None else 0.6))
+        p.setBrush(theme.accent(0.9 if self._start is not None else 0.6))
         h = min(56.0, self.height())
         p.drawRoundedRect(QRectF(self.width() / 2 - 2, (self.height() - h) / 2, 4, h), 2, 2)
 

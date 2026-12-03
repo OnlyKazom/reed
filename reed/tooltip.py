@@ -7,13 +7,13 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QWidget
 
-from reed import theme
+from reed import outline
 
 SHOW_MS = 6000          # a label goes away by itself after this long
 
 
 class Tip(QWidget):
-    """The label: ink-dark, rounded, a faint light rim, paper-coloured text."""
+    """The label: ink-dark, rounded, a faint light rim, white text with a black outline (like all of reed's text)."""
 
     def __init__(self):
         super().__init__(None, Qt.ToolTip | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
@@ -48,11 +48,10 @@ class Tip(QWidget):
         path.addRoundedRect(r, 8, 8)
         p.fillPath(path, QColor(47, 44, 41, 238))
         p.strokePath(path, QPen(QColor(255, 255, 255, 46), 1))
-        p.setPen(theme.PAPER)
         fm = QFontMetrics(self.font())
         y = 7
         for line in self.lines:
-            p.drawText(QRectF(12, y, self.width() - 24, fm.height()), Qt.AlignLeft | Qt.AlignVCenter, line)
+            outline.text(p, QRectF(12, y, self.width() - 24, fm.height()), Qt.AlignLeft | Qt.AlignVCenter, line)
             y += fm.height()
 
 
