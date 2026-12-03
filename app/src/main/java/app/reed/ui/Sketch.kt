@@ -4,21 +4,15 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PathMeasure
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import app.reed.data.AppData
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.composed
@@ -32,7 +26,6 @@ import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.RoundRect
@@ -151,29 +144,7 @@ class ReaderGlass(private val view: app.reed.reader.PageView, private val densit
         return small.asImageBitmap()
     }
 
-    /** Is the page dark behind [r] (root coordinates)? Then text and icons there are drawn white. */
-    fun darkBehind(r: Rect): Boolean {
-        if (r.width < 2 || r.height < 2) return false
-        val b = view.snapshot(r.left, r.top, r.width, r.height, 0.1f)
-        val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
-        val luma = px.sumOf { c -> (0.2126 * ((c shr 16) and 255) + 0.7152 * ((c shr 8) and 255) + 0.0722 * (c and 255)) / 255 } / px.size
-        return luma < 0.45
-    }
-
     private companion object { const val SCALE = 0.5f; const val BLUR_DP = 6f }
-}
-
-/** Measures where [content] sits on a reader bar; inside it, [onInk] / [onInkDim] are white over a dark part of the page. */
-@Composable
-fun ReaderInk(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val glass = LocalReaderGlass.current
-    if (glass == null) { Box(modifier) { content() }; return }
-    var bounds by remember { mutableStateOf(Rect.Zero) }
-    val dark = remember(glass.tick, bounds) { glass.darkBehind(bounds) }
-    val known = bounds != Rect.Zero                  // not drawn until measured, so it never shows the wrong ink for a frame
-    Box(modifier.onGloballyPositioned { bounds = it.boundsInRoot() }.drawWithContent { if (known) drawContent() }) {
-        CompositionLocalProvider(LocalOnDark provides dark) { content() }
-    }
 }
 
 /** Set inside the reader: its panels are glass over the page (menus and dialogs set it back to none). */
@@ -212,38 +183,6 @@ fun tone(density: Float, alpha: Float = 1f): ShaderBrush {
 
 private fun Color.toArgbInt(): Int = android.graphics.Color.argb((alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt())
 
-
-/** Inside [OnPicture]: is the background picture dark here? Then text and icons are drawn white. */
-val LocalOnDark = compositionLocalOf { false }
-
-/** Ink for text and icons drawn straight on the background: white where the picture behind is dark. */
-@Composable fun onInk() = if (LocalOnDark.current) Reed.onDark else Reed.text
-@Composable fun onInkDim() = if (LocalOnDark.current) Reed.onDarkDim else Reed.dim
-/** Ink for lines and marks (white inside dark glass), at alpha. */
-@Composable fun onLine(alpha: Float = 1f) = (if (LocalOnDark.current) Color.White else Reed.ink).copy(alpha = alpha)
-
-/** A glass panel's content: is the picture dark behind the panel? Then what's inside is drawn white. */
-@Composable
-fun GlassContent(dark: Boolean, content: @Composable () -> Unit) = CompositionLocalProvider(LocalOnDark provides dark, content = content)
-
-/** Whether the background picture is dark behind an element: give it the returned modifier. */
-@Composable
-fun rememberOnDark(data: AppData): Pair<Modifier, Boolean> {
-    var bounds by remember { mutableStateOf(Rect.Zero) }
-    val dark = data.darkBehind(bounds)
-    // not drawn until it knows where it is: otherwise it shows ink for a frame and then turns white (a flicker on start
-    // and on coming back from a book)
-    val known = data.background == null || (bounds != Rect.Zero && data.windowSize.first > 0)
-    return Modifier.onGloballyPositioned { bounds = Rect(it.positionOnScreen() - Glass.origin, it.size.toSize()) }
-        .drawWithContent { if (known) drawContent() } to dark
-}
-
-/** Measures where [content] sits; inside it, [onInk] / [onInkDim] (and [IconBtn]'s tint) follow the picture behind. */
-@Composable
-fun OnPicture(data: AppData, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val (measure, dark) = rememberOnDark(data)
-    Box(modifier.then(measure)) { CompositionLocalProvider(LocalOnDark provides dark) { content() } }
-}
 
 /** The background picture behind glassy panels, with a smooth blur (frosted glass), worked out once per picture and window. */
 object Glass {

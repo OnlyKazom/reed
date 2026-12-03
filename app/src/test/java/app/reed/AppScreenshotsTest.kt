@@ -235,19 +235,37 @@ class AppScreenshotsTest {
         return file
     }
 
-    /** Over a dark background picture, the header and folder names turn white; over a light one they stay ink. */
+    /** Text is white with a black outline on plain paper and on any picture (nothing switches colour with what's behind it). */
     @Test @org.robolectric.annotation.Config(qualifiers = "w1280dp-h800dp-land-xhdpi") fun darkPicture() {
         val data = AppData.get(ApplicationProvider.getApplicationContext())
-        val header = androidx.compose.ui.geometry.Rect(20f, 10f, 300f, 100f)
-        compose.runOnUiThread { assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(16, 18, 34))))) }
+        fun outlined(): Boolean {          // pure white (the text) and pure black (its outline): neither paper nor the pictures have them
+            val at = compose.onAllNodesWithText("Library")[0].fetchSemanticsNode().boundsInRoot
+            var img = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+            compose.runOnUiThread {
+                val root = compose.activity.window.decorView
+                val all = android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
+                root.draw(android.graphics.Canvas(all))
+                img = android.graphics.Bitmap.createBitmap(all, at.left.toInt(), at.top.toInt(), at.width.toInt(), at.height.toInt())
+            }
+            var white = false; var black = false
+            for (y in 0 until img.height) for (x in 0 until img.width) {
+                val c = img.getPixel(x, y)
+                val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
+                if (r > 248 && g > 248 && b > 248) white = true
+                if (r < 8 && g < 8 && b < 8) black = true
+            }
+            return white && black
+        }
         compose.waitForIdle()
-        assertTrue("dark behind the header", data.darkBehind(header))
+        assertTrue("outlined on paper", outlined())
+        compose.runOnUiThread { assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(16, 18, 34))))) }
         waitFor { compose.waitForIdle(); app.reed.ui.Glass.image != null }     // the blur behind glassy panels is worked out in the background
         compose.waitForIdle()
+        assertTrue("outlined over a dark picture", outlined())
         shot("08-library-dark-picture")
         compose.runOnUiThread { assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(235, 230, 215))))) }
         compose.waitForIdle()
-        assertFalse("light behind the header", data.darkBehind(header))
+        assertTrue("outlined over a light picture", outlined())
         shot("09-library-light-picture")
         compose.runOnUiThread { data.setBackground(null); app.reed.ui.Reed.panelOpacity = 0.88f }
         compose.waitForIdle()

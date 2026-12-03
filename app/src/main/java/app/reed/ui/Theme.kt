@@ -20,8 +20,8 @@ object Reed {
     fun ink(alpha: Float) = ink.copy(alpha = alpha)
     val accent get() = ink
 
-    val text = Color(0xFF33312E)
-    val dim = Color(0xFF8A847A)
+    val text = Color.White                   // all text: white with a thin black outline (Outline.kt), readable on anything
+    val dim = Color(0xFFD9D4CA)              // quieter text (counts, hints): a light grey, outlined the same way
     val paper = Color(0xFFF3EFE6)            // the window (or a picture you choose, washed over with it)
     val sheet = Color(0xFFFBF9F4)            // bars, panels, menus
     val backdrop = paper
@@ -37,15 +37,12 @@ object Reed {
     val border = Color(0x383A3733)
     val hover = Color(0x123A3733)
     val wash = Color(0x0F3A3733)            // input fields and soft fills
-    val danger = Color(0xFFB9473F)           // red ink: late deadlines, deleting
-    val onDark = Color.White                 // text and icons over a dark part of a background picture
-    val onDarkDim = Color(0xFFE4DFD6)
+    val danger = Color(0xFFB9473F)           // red ink: deleting, a sync error
 
-    // (white inside a glass panel over a dark part of the background picture: see LocalOnDark)
-    val title @Composable get() = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = onInk())
-    val heading @Composable get() = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = onInk())
-    val body @Composable get() = TextStyle(fontSize = 15.sp, color = onInk())
-    val small @Composable get() = TextStyle(fontSize = 13.sp, color = onInkDim())
+    val title = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = text)
+    val heading = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = text)
+    val body = TextStyle(fontSize = 15.sp, color = text)
+    val small = TextStyle(fontSize = 13.sp, color = dim)
 
     val folderColors = listOf("#8ab4ff", "#7ad7c4", "#9ee493", "#f6d365", "#ffb37a", "#ff8fa3",
         "#d29bff", "#a3a8b8", "#5fb3ff", "#ff7a7a", "#c7a27a", "#6be0ff")

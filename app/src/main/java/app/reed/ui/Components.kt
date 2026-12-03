@@ -36,13 +36,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -77,8 +76,6 @@ import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
@@ -97,21 +94,15 @@ fun IconBtn(
 ) {
     val density = LocalDensity.current.density
     val dots = remember(density) { tone(density, 0.85f) }
-    // on a reader bar the page shows through: the icon is white where the page behind it is dark
-    val glass = LocalReaderGlass.current
-    var bounds by remember { mutableStateOf(Rect.Zero) }
-    val dark = if (glass != null && tint == null) remember(glass.tick, bounds) { glass.darkBehind(bounds) } else LocalOnDark.current
-    val ink = tint ?: if (dark) Reed.onDark else Reed.text
+    val ink = tint ?: Reed.text                     // white with a black outline, like the text
     Box(
         modifier.size(size).clip(RoundedCornerShape(12.dp))
-            .then(if (glass != null) Modifier.onGloballyPositioned { bounds = it.boundsInRoot() } else Modifier)
-            .then(if (!selected) Modifier else if (dark) Modifier.background(Color.White.copy(alpha = 0.18f))
-                  else Modifier.background(Reed.ink(0.05f)).background(dots))     // selected: screentone (a light wash on dark)
+            .then(if (!selected) Modifier else Modifier.background(Reed.ink(0.05f)).background(dots))     // selected: screentone
             .then(if (onLongClick != null) Modifier.combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
                   else Modifier.clickable(enabled = enabled, onClick = onClick)),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(ReedIcons.get(icon), contentDescription, Modifier.size(size * 0.5f), tint = if (enabled) ink else ink.copy(alpha = 0.35f))
+        Icon(ReedIcons.get(icon), contentDescription, Modifier.size(size * 0.5f).outline(), tint = if (enabled) ink else ink.copy(alpha = 0.35f))
     }
 }
 
@@ -123,15 +114,13 @@ fun Modifier.panel(radius: Dp = 16.dp) = this.readerPanel(radius)
 @Composable
 fun ReedMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
     if (LocalReaderGlass.current == null && Glass.image != null) {
-        // over the library's background picture: glass, its text white where the picture behind it is dark
-        val data = AppData.get(LocalContext.current)
-        val (at, dark) = rememberOnDark(data)
+        // over the library's background picture: glass
         DropdownMenu(expanded, onDismissRequest, shape = RoundedCornerShape(12.dp), containerColor = Color.Transparent,
-            shadowElevation = 0.dp, tonalElevation = 0.dp, modifier = Modifier.sketch(Reed.menu, 12.dp, glass = true).then(at)) {
-            GlassContent(dark) { content() }
+            shadowElevation = 0.dp, tonalElevation = 0.dp, modifier = Modifier.sketch(Reed.menu, 12.dp, glass = true)) {
+            content()
         }
     } else DropdownMenu(expanded, onDismissRequest, shape = RoundedCornerShape(12.dp), containerColor = Reed.menu,
-        border = BorderStroke(1.3.dp, Reed.ink(0.85f))) { CompositionLocalProvider(LocalReaderGlass provides null) { GlassContent(false) { content() } } }      // paper: ink inside
+        border = BorderStroke(1.3.dp, Reed.ink(0.85f))) { CompositionLocalProvider(LocalReaderGlass provides null) { content() } }      // paper
 
 /**
  * The folder artwork, like desktop reed: inked like the rest of the sketchbook, a pale wash of the folder's
@@ -179,8 +168,8 @@ fun FolderArt(color: Color, emoji: String, modifier: Modifier = Modifier, lifted
  */
 @Composable
 fun CheckMark(progress: Float, appearing: Boolean, modifier: Modifier = Modifier) {
-    val ink = onLine()                      // white inside dark glass
-    Canvas(modifier.size(34.dp)) {
+    val ink = Reed.text                      // white with a black outline, like the text
+    Canvas(modifier.size(34.dp).outline()) {
         val c = center
         val u = size.minDimension / 34f
         val tick = Path().apply { moveTo(c.x - 5.5f * u, c.y + 0.5f * u); lineTo(c.x - 1.5f * u, c.y + 4.5f * u); lineTo(c.x + 6f * u, c.y - 4.5f * u) }
@@ -232,15 +221,14 @@ fun TextPrompt(title: String, initial: String, confirm: String, onDone_: (String
         containerColor = Reed.panelSolid,
         title = { Text(title, style = Reed.heading) },
         text = {
-            OutlinedTextField(
-                value, { value = it }, singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            ReedField(
+                value, { value = it }, Modifier.focusRequester(focus),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { if (value.text.isNotBlank()) onDone(value.text.trim()) }),
-                colors = fieldColors(),
             )
             LaunchedEffect(Unit) { focus.requestFocus() }
         },
-        confirmButton = { TextButton({ if (value.text.isNotBlank()) onDone(value.text.trim()) }) { Text(confirm, color = Reed.accent) } },
+        confirmButton = { TextButton({ if (value.text.isNotBlank()) onDone(value.text.trim()) }) { Text(confirm) } },
         dismissButton = { TextButton({ onDone(null) }) { Text("Cancel", color = Reed.dim) } },
     )
 }
@@ -253,16 +241,25 @@ fun Confirm(title: String, message: String, confirm: String, danger: Boolean = t
         containerColor = Reed.panelSolid,
         title = { Text(title, style = Reed.heading) },
         text = { Text(message, style = Reed.body.copy(color = Reed.dim)) },
-        confirmButton = { TextButton({ onDone(true) }) { Text(confirm, color = if (danger) Reed.danger else Reed.accent) } },
+        confirmButton = { TextButton({ onDone(true) }) { Text(confirm, color = if (danger) Reed.danger else Reed.text) } },
         dismissButton = { TextButton({ onDone(false) }) { Text("Cancel", color = Reed.dim) } },
     )
 }
 
+/** reed's text field: a rounded box; what's typed is white with a black outline, like all text. */
 @Composable
-fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = Reed.accent, unfocusedBorderColor = Reed.border, cursorColor = Reed.accent,
-    focusedTextColor = Reed.text, unfocusedTextColor = Reed.text,
-)
+fun ReedField(
+    value: TextFieldValue, onChange: (TextFieldValue) -> Unit, modifier: Modifier = Modifier, placeholder: String = "",
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default, keyboardActions: KeyboardActions = KeyboardActions.Default,
+) = BasicTextField(value, onChange, modifier.fillMaxWidth(), singleLine = true, textStyle = Reed.body, cursorBrush = SolidColor(Reed.text),
+    keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
+    decorationBox = { inner ->
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Reed.wash)
+            .border(1.dp, Reed.ink(0.5f), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 12.dp)) {
+            if (value.text.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, style = Reed.body.copy(color = Reed.dim))
+            Box(Modifier.fillMaxWidth().outline()) { inner() }
+        }
+    })
 
 /** Create or customize a folder: name, colour, emoji — with a live preview. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -280,7 +277,7 @@ fun FolderDialog(title: String, name: String, color: String, emoji: String, onDo
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 FolderArt(hexColor(c), e, Modifier.size(120.dp, 104.dp))
                 Column(Modifier.width(330.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(n, { n = it }, singleLine = true, placeholder = { Text("Folder name") }, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
+                    ReedField(n, { n = it }, placeholder = "Folder name")
                     Text("Colour", style = Reed.small)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Reed.folderColors.forEach { hex ->
@@ -302,7 +299,7 @@ fun FolderDialog(title: String, name: String, color: String, emoji: String, onDo
                 }
             }
         },
-        confirmButton = { TextButton({ if (n.text.isNotBlank()) onDone(Triple(n.text.trim(), c, e)) }) { Text(if (name.isEmpty()) "Create" else "Save", color = Reed.accent) } },
+        confirmButton = { TextButton({ if (n.text.isNotBlank()) onDone(Triple(n.text.trim(), c, e)) }) { Text(if (name.isEmpty()) "Create" else "Save") } },
         dismissButton = { TextButton({ onDone(null) }) { Text("Cancel", color = Reed.dim) } },
     )
 }
@@ -317,7 +314,7 @@ fun ReedAlert(
     onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: (@Composable () -> Unit)? = null,
     title: @Composable () -> Unit, text: @Composable () -> Unit, containerColor: Color = Reed.menu,
 ) {
-    Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { CompositionLocalProvider(LocalReaderGlass provides null) { GlassContent(false) {
+    Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { CompositionLocalProvider(LocalReaderGlass provides null) {
         val view = LocalView.current
         SideEffect { (view.parent as? DialogWindowProvider)?.window?.let(::plainWindow) }
         val shown = remember { Animatable(0f) }
@@ -335,7 +332,7 @@ fun ReedAlert(
                 Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(4.dp)) { dismissButton?.invoke(); confirmButton() }
             }
         }
-    } } }
+     } }
 }
 
 private fun plainWindow(w: android.view.Window) {

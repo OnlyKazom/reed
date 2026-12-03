@@ -47,7 +47,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -131,7 +130,6 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
     var search by rememberSaveable { mutableStateOf("") }
     var dialog by remember { mutableStateOf<LibDialog?>(null) }
     var showRecents by remember { mutableStateOf(false) }
-    var showPlanner by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -177,7 +175,7 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
                     onNewColumn = { folder?.let { store.addColumn(it.id) } },
                     onCustomize = { folder?.let { dialog = LibDialog.Customize(it.id) } },
                     onHelp = { dialog = LibDialog.Help },
-                    onRecents = { showRecents = true }, onPlanner = { showPlanner = true }, data = data)
+                    onRecents = { showRecents = true }, data = data)
                 Gap(10.dp)
                 if (folder == null && search.isBlank()) SafeHomeCard(data)
                 when {
@@ -188,17 +186,8 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
             }
             if (wide) {
                 Spacer(Modifier.width(12.dp))
-                // the right side: deadlines / this folder's to-dos above, recently opened below
-                Column(Modifier.width(310.dp).fillMaxHeight()) {
-                    PlannerPanel(data, folder?.id, Modifier.weight(1f).fillMaxWidth())
-                    Spacer(Modifier.height(12.dp))
-                    RecentPanel(data, recents, drag, onOpen, { pickOne.launch(Formats.MIME_TYPES) }, Modifier.weight(1f).fillMaxWidth())
-                }
-            }
-        }
-        if (!wide && showPlanner) {
-            ModalBottomSheet(onDismissRequest = { showPlanner = false }, containerColor = Reed.menu) {
-                PlannerPanel(data, folder?.id, Modifier.fillMaxWidth().height(560.dp).padding(horizontal = 12.dp))
+                // the right side: recently opened
+                RecentPanel(data, recents, drag, onOpen, { pickOne.launch(Formats.MIME_TYPES) }, Modifier.width(310.dp).fillMaxHeight())
             }
         }
         if (!wide && showRecents) {
@@ -212,10 +201,8 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
     // changes made here go to the home server a few seconds later
     val firstRev = remember { rev }
     val firstProgress = remember { progressRev }
-    val planRev = data.planner.revision
-    val firstPlan = remember { planRev }
-    LaunchedEffect(rev, progressRev, planRev) {
-        if (rev != firstRev || progressRev != firstProgress || planRev != firstPlan) data.sync.libraryChanged()   // (deadlines and to-dos too)
+    LaunchedEffect(rev, progressRev) {
+        if (rev != firstRev || progressRev != firstProgress) data.sync.libraryChanged()
     }
     data.sync.question?.let { SyncQuestion(it) }
 
@@ -245,7 +232,7 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
         is LibDialog.DeleteFolder -> store.folder(d.id)?.let { f ->
             val n = store.files(f).size
             Confirm("Delete folder", "Delete “${f.name}”" + (if (n > 0) " and its $n file${if (n == 1) "" else "s"}?" else "?") +
-                "\n\nThis can't be undone.", "Delete") { ok -> dialog = null; if (ok) { store.deleteFolder(f.id); data.planner.forgetFolder(f.id); if (folderId == f.id) openFolder(null) } }
+                "\n\nThis can't be undone.", "Delete") { ok -> dialog = null; if (ok) { store.deleteFolder(f.id); if (folderId == f.id) openFolder(null) } }
         }
         is LibDialog.Rename -> TextPrompt("Rename file", Formats.displayName(d.path), "Rename") { name ->
             dialog = null
@@ -281,7 +268,7 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
 private fun Header(
     folder: LibraryStore.Folder?, search: String, onSearch: (String) -> Unit, wide: Boolean,
     onBack: () -> Unit, onNewFolder: () -> Unit, onImportFolder: () -> Unit, onAddFiles: () -> Unit,
-    onNewGroup: () -> Unit, onNewColumn: () -> Unit, onCustomize: () -> Unit, onHelp: () -> Unit, onRecents: () -> Unit, onPlanner: () -> Unit,
+    onNewGroup: () -> Unit, onNewColumn: () -> Unit, onCustomize: () -> Unit, onHelp: () -> Unit, onRecents: () -> Unit,
     data: AppData,
 ) {
     var settings by remember { mutableStateOf(false) }
@@ -293,58 +280,55 @@ private fun Header(
     if (syncDialog) SyncDialog(data) { syncDialog = false }
     Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
         if (folder != null) {
-            OnPicture(data) { IconBtn("back", "All folders", onBack) }
+            IconBtn("back", "All folders", onBack)
             if (folder.emoji.isNotEmpty()) Text(folder.emoji, fontSize = 26.sp, modifier = Modifier.padding(start = 4.dp, end = 6.dp))
-            val (measure, dark) = rememberOnDark(data)            // white over a dark background picture
-            Text(folder.name, style = Reed.title.copy(color = if (dark) Reed.onDark else Reed.text), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).then(measure).clickable(onClick = onCustomize).padding(start = if (folder.emoji.isEmpty()) 6.dp else 0.dp))
+            Text(folder.name, style = Reed.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).clickable(onClick = onCustomize).padding(start = if (folder.emoji.isEmpty()) 6.dp else 0.dp))
             Spacer(Modifier.weight(1f))
             if (wide) {
-                OnPicture(data) { IconBtn("file", "Add files", onAddFiles) }
-                OnPicture(data) { IconBtn("group-plus", "New group", onNewGroup) }
-                OnPicture(data) { IconBtn("columns", "New column", onNewColumn) }
-                OnPicture(data) { IconBtn("edit", "Customize folder", onCustomize) }
+                IconBtn("file", "Add files", onAddFiles)
+                IconBtn("group-plus", "New group", onNewGroup)
+                IconBtn("columns", "New column", onNewColumn)
+                IconBtn("edit", "Customize folder", onCustomize)
             } else {
                 // phones: keep the folder name readable, folder actions go in one menu
                 var more by remember { mutableStateOf(false) }
                 Box {
-                    OnPicture(data) { IconBtn("more", "Folder actions", { more = true }) }
+                    IconBtn("more", "Folder actions", { more = true })
                     ReedMenu(more, { more = false }) {
-                        DropdownMenuItem({ Text("Add files…", color = onInk()) }, { more = false; onAddFiles() })
-                        DropdownMenuItem({ Text("New group…", color = onInk()) }, { more = false; onNewGroup() })
-                        DropdownMenuItem({ Text("New column", color = onInk()) }, { more = false; onNewColumn() })
-                        DropdownMenuItem({ Text("Customize folder…", color = onInk()) }, { more = false; onCustomize() })
+                        DropdownMenuItem({ Text("Add files…", color = Reed.text) }, { more = false; onAddFiles() })
+                        DropdownMenuItem({ Text("New group…", color = Reed.text) }, { more = false; onNewGroup() })
+                        DropdownMenuItem({ Text("New column", color = Reed.text) }, { more = false; onNewColumn() })
+                        DropdownMenuItem({ Text("Customize folder…", color = Reed.text) }, { more = false; onCustomize() })
                     }
                 }
             }
         } else {
-            val (measure, dark) = rememberOnDark(data)            // white over a dark background picture
-            Text("Library", style = Reed.title.copy(color = if (dark) Reed.onDark else Reed.text), modifier = Modifier.padding(start = 16.dp).then(measure))
+            Text("Library", style = Reed.title, modifier = Modifier.padding(start = 16.dp))
             Spacer(Modifier.weight(1f))
-            OnPicture(data) { SearchField(search, onSearch, Modifier.width(if (wide) 280.dp else 180.dp)) }
+            SearchField(search, onSearch, Modifier.width(if (wide) 280.dp else 180.dp))
             Spacer(Modifier.width(6.dp))
-            OnPicture(data) { IconBtn("folder-plus", "New folder", onNewFolder) }
-            OnPicture(data) { IconBtn("import", "Import a folder", onImportFolder) }
+            IconBtn("folder-plus", "New folder", onNewFolder)
+            IconBtn("import", "Import a folder", onImportFolder)
         }
-        if (data.sync.loggedIn) OnPicture(data) { SyncButton(data) { syncDialog = true } }      // tap: sync now · hold: the sync window
-        if (!wide) OnPicture(data) { IconBtn("checklist", if (folder == null) "Deadlines" else "To-do", onPlanner) }
-        if (!wide) OnPicture(data) { IconBtn("clock", "Recently opened", onRecents) }
+        if (data.sync.loggedIn) SyncButton(data) { syncDialog = true }      // tap: sync now · hold: the sync window
+        if (!wide) IconBtn("clock", "Recently opened", onRecents)
         Box {
-            OnPicture(data) { IconBtn("sliders", "Settings", { settings = true }) }
+            IconBtn("sliders", "Settings", { settings = true })
             ReedMenu(settings, { settings = false }) {
                 SettingSwitch("Animate opening files", data, "animations", true)
-                HorizontalDivider(color = onLine(0.2f))
-                DropdownMenuItem({ Text("Background picture…", color = onInk()) }, { settings = false; pickPicture.launch("image/*") })
+                HorizontalDivider(color = Reed.text, modifier = Modifier.padding(horizontal = 8.dp).outline())
+                DropdownMenuItem({ Text("Background picture…", color = Reed.text) }, { settings = false; pickPicture.launch("image/*") })
                 if (data.background != null)
-                    DropdownMenuItem({ Text("No picture (plain paper)", color = onInk()) }, { settings = false; data.setBackground(null) })
+                    DropdownMenuItem({ Text("No picture (plain paper)", color = Reed.text) }, { settings = false; data.setBackground(null) })
                 // how see-through bars, panels, columns and menus are
                 Text("Panel transparency", style = Reed.small, modifier = Modifier.padding(start = 16.dp, top = 6.dp))
                 Slider(1f - Reed.panelOpacity, { Reed.panelOpacity = 1f - it; data.setFloat("panel_transparency", it) }, valueRange = 0f..0.7f,
-                    modifier = Modifier.width(240.dp).padding(horizontal = 12.dp),
-                    colors = SliderDefaults.colors(thumbColor = onLine(), activeTrackColor = onLine(), inactiveTrackColor = onLine(0.25f)))
-                HorizontalDivider(color = onLine(0.2f), modifier = Modifier.padding(top = 4.dp))
-                DropdownMenuItem({ Text("Sync…", color = onInk()) }, { settings = false; syncDialog = true })
-                DropdownMenuItem({ Text("Gestures & pen", color = onInk()) }, { settings = false; onHelp() })
+                    modifier = Modifier.width(240.dp).padding(horizontal = 12.dp).outline(),
+                    colors = SliderDefaults.colors(thumbColor = Reed.text, activeTrackColor = Reed.text, inactiveTrackColor = Reed.text.copy(alpha = 0.35f)))
+                HorizontalDivider(color = Reed.text, modifier = Modifier.padding(top = 4.dp).padding(horizontal = 8.dp).outline())
+                DropdownMenuItem({ Text("Sync…", color = Reed.text) }, { settings = false; syncDialog = true })
+                DropdownMenuItem({ Text("Gestures & pen", color = Reed.text) }, { settings = false; onHelp() })
             }
         }
     }
@@ -367,9 +351,9 @@ private fun SyncButton(data: AppData, onLongClick: () -> Unit) {
     val spin by androidx.compose.animation.core.rememberInfiniteTransition(label = "sync").animateFloat(0f, 360f,
         androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.LinearEasing)), label = "spin")
     val tint = when (s.state) {
-        app.reed.sync.SyncManager.State.SYNCING -> Reed.ink
+        app.reed.sync.SyncManager.State.SYNCING -> Reed.text
         app.reed.sync.SyncManager.State.ERROR -> Reed.danger
-        else -> onInkDim()
+        else -> Reed.dim
     }
     IconBtn("sync", s.message.ifEmpty { "Sync" }, {
         if (s.state != app.reed.sync.SyncManager.State.SYNCING) { tapped = true; s.syncNow() }
@@ -426,7 +410,7 @@ private fun SyncDialog(data: AppData, onClose: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.widthIn(max = 460.dp)) {
                 if (s.loggedIn) {
                     Text("Logged in to ${s.serverName ?: "your home server"} as ${s.user ?: "you"}. Books, folders and groups, reading positions, " +
-                         "check marks and the planner sync through it by themselves — your computer gets them even when this tablet is off. " +
+                         "and check marks sync through it by themselves — your computer gets them even when this tablet is off. " +
                          "Pen notes and highlights stay on this tablet.", style = Reed.body)
                     Text(when (s.state) {
                         app.reed.sync.SyncManager.State.SYNCING -> "Syncing…"
@@ -440,7 +424,7 @@ private fun SyncDialog(data: AppData, onClose: () -> Unit) {
                         found == null && !manual -> Text("Looking for your home server on this Wi-Fi…", style = Reed.small)
                         !manual -> Text("No server found. Is it on, and is this tablet on the home Wi-Fi?", style = Reed.small)
                     }
-                    if (p == null && !manual) Text("Type its address instead", style = Reed.small.copy(color = Reed.ink),
+                    if (p == null && !manual) Text("Type its address instead", style = Reed.small.copy(color = Reed.text, textDecoration = TextDecoration.Underline),
                         modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { manual = true }.padding(4.dp))
                     if (p == null && manual) LabeledField("Server's address (e.g. 192.168.10.69)", address, { address = it }, KeyboardType.Uri)
                     if (p != null) {
@@ -461,11 +445,11 @@ private fun SyncDialog(data: AppData, onClose: () -> Unit) {
 private fun LabeledField(label: String, value: String, onChange: (String) -> Unit, type: KeyboardType, secret: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = Reed.small)
-        BasicTextField(value, onChange, singleLine = true, textStyle = Reed.heading, cursorBrush = SolidColor(Reed.ink),
+        BasicTextField(value, onChange, singleLine = true, textStyle = Reed.heading, cursorBrush = SolidColor(Reed.text),
             keyboardOptions = KeyboardOptions(keyboardType = type),
             visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Reed.wash)
-                .border(1.dp, Reed.ink(0.5f), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp))
+                .border(1.dp, Reed.ink(0.5f), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp).outline())
     }
 }
 
@@ -503,7 +487,7 @@ private fun SafeHomeCard(data: AppData) {
     val locked = data.home == AppData.Home.LOCKED
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 10.dp).panel(14.dp)
         .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(ReedIcons.get("shield"), null, Modifier.size(24.dp), tint = Reed.ink)
+        Icon(ReedIcons.get("shield"), null, Modifier.size(24.dp).outline(), tint = Reed.text)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(if (locked) "reed can't reach your library" else "Keep your library safe", style = Reed.body.copy(fontWeight = FontWeight.SemiBold))
@@ -527,8 +511,8 @@ private fun SettingSwitch(label: String, data: AppData, key: String, def: Boolea
     var on by remember { mutableStateOf(data.bool(key, def)) }
     DropdownMenuItem(
         { Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, color = onInk(), modifier = Modifier.width(210.dp))
-            Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = onLine()))
+            Text(label, color = Reed.text, modifier = Modifier.width(210.dp))
+            Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = Reed.ink))
         } },
         { on = !on; data.setBool(key, on) },
     )
@@ -536,13 +520,13 @@ private fun SettingSwitch(label: String, data: AppData, key: String, def: Boolea
 
 @Composable
 fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "Search your library…") {
-    Row(modifier.height(42.dp).clip(RoundedCornerShape(12.dp)).background(if (LocalOnDark.current) Color(0x24FFFFFF) else Reed.wash).border(1.dp, if (LocalOnDark.current) Color(0x61FFFFFF) else Reed.border, RoundedCornerShape(12.dp))
+    Row(modifier.height(42.dp).clip(RoundedCornerShape(12.dp)).background(Reed.wash).border(1.dp, Reed.ink(0.5f), RoundedCornerShape(12.dp))
         .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(ReedIcons.get("search"), null, Modifier.size(18.dp), tint = onInkDim())
+        Icon(ReedIcons.get("search"), null, Modifier.size(18.dp).outline(), tint = Reed.dim)
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text(placeholder, style = Reed.body.copy(color = onInkDim()), maxLines = 1)
-            BasicTextField(value, onChange, singleLine = true, textStyle = Reed.body.copy(color = onInk()), cursorBrush = SolidColor(onInk()), modifier = Modifier.fillMaxWidth())
+            if (value.isEmpty()) Text(placeholder, style = Reed.body.copy(color = Reed.dim), maxLines = 1)
+            BasicTextField(value, onChange, singleLine = true, textStyle = Reed.body, cursorBrush = SolidColor(Reed.text), modifier = Modifier.fillMaxWidth().outline())
         }
         if (value.isNotEmpty()) IconBtn("close", "Clear", { onChange("") }, size = 30.dp, tint = Reed.dim)
     }
@@ -597,18 +581,17 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
                 Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     FolderArt(hexColor(f.color), f.emoji, Modifier.fillMaxWidth().height(130.dp), open = open)
                     Gap(8.dp)
-                    val (measure, dark) = rememberOnDark(data)        // white over a dark background picture
-                    Text(f.name, style = Reed.body.copy(color = if (dark) Reed.onDark else Reed.text), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 26.dp).then(measure))
+                    Text(f.name, style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 26.dp))
                     val n = store.files(f).size
-                    Text(if (target) "Drop to add" else "$n file${if (n == 1) "" else "s"}", style = Reed.small.copy(color = if (dark) Reed.onDarkDim else Reed.dim))
+                    Text(if (target) "Drop to add" else "$n file${if (n == 1) "" else "s"}", style = Reed.small)
                 }
                 // options sit beside the name, not floating over the folder art
                 Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 18.dp)) {
-                    OnPicture(data) { IconBtn("more", "Folder options", { menu = true }, size = 36.dp, tint = onInkDim()) }
+                    IconBtn("more", "Folder options", { menu = true }, size = 36.dp, tint = Reed.dim)
                     ReedMenu(menu, { menu = false }) {
-                        DropdownMenuItem({ Text("Open", color = onInk()) }, { menu = false; onOpenFolder(f.id) })
-                        DropdownMenuItem({ Text("Customize…", color = onInk()) }, { menu = false; onDialog(LibDialog.Customize(f.id)) })
+                        DropdownMenuItem({ Text("Open", color = Reed.text) }, { menu = false; onOpenFolder(f.id) })
+                        DropdownMenuItem({ Text("Customize…", color = Reed.text) }, { menu = false; onDialog(LibDialog.Customize(f.id)) })
                         DropdownMenuItem({ Text("Delete folder…", color = Reed.danger) }, { menu = false; onDialog(LibDialog.DeleteFolder(f.id)) })
                     }
                 }
@@ -616,14 +599,13 @@ private fun Home(data: AppData, drag: DragController, onOpenFolder: (String) -> 
         }
         item {
             Box(Modifier.height(206.dp).clip(RoundedCornerShape(18.dp)).clickable { onDialog(LibDialog.NewFolder) }, contentAlignment = Alignment.Center) {
-                val (measure, dark) = rememberOnDark(data)            // white over a dark background picture: the box…
-                val (labelAt, labelDark) = rememberOnDark(data)      // …and its label, each from what's right behind it
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(120.dp, 110.dp).then(measure).border(1.5.dp, if (dark) Reed.onDarkDim else Reed.border, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
-                        Text("+", fontSize = 34.sp, color = if (dark) Reed.onDarkDim else Reed.dim)
+                    Box(Modifier.size(120.dp, 110.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.matchParentSize().outline().border(1.5.dp, Reed.dim, RoundedCornerShape(16.dp)))
+                        Text("+", fontSize = 34.sp, color = Reed.dim)
                     }
                     Gap(10.dp)
-                    Text("New folder", style = Reed.small.copy(color = if (labelDark) Reed.onDarkDim else Reed.dim), modifier = labelAt)
+                    Text("New folder", style = Reed.small)
                 }
             }
         }
@@ -785,10 +767,9 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
                 // a column that wasn't there a moment ago fades and glides in (moving pixels only: smooth)
                 val appear = remember { Animatable(if (col.id in knownColumns) 1f else 0f) }
                 LaunchedEffect(Unit) { knownColumns += col.id; appear.animateTo(1f, tween(340, easing = FastOutSlowInEasing)) }
-                val (glassAt, glassDark) = rememberOnDark(data)      // white inside, over a dark picture
                 Column(Modifier.width(colWidth).fillMaxHeight()
                     .graphicsLayer { alpha = appear.value; translationX = (1 - appear.value) * 40.dp.toPx() }
-                    .sketch(Reed.card, 16.dp, seed = ci, glass = true).then(glassAt).trackBounds(geo.columns, ci).padding(8.dp)) { GlassContent(glassDark) {
+                    .sketch(Reed.card, 16.dp, seed = ci, glass = true).trackBounds(geo.columns, ci).padding(8.dp)) {
                     if (multi || col.title.isNotEmpty()) ColumnHeader(store, folder, ci, col, drag, onDialog)
                     LazyColumn(Modifier.weight(1f), state = list) {
                         col.groups.forEachIndexed { gi, g ->
@@ -816,7 +797,7 @@ private fun Board(data: AppData, folder: LibraryStore.Folder, drag: DragControll
                                 .clickable { onDialog(LibDialog.NewGroup(ci)) }.padding(horizontal = 10.dp, vertical = 10.dp))
                         }
                     }
-                }}
+                }
             } }
         }
     }
@@ -833,21 +814,20 @@ private fun Modifier.groupCard(top: Boolean, bottom: Boolean): Modifier {
 @Composable
 private fun ColumnHeader(store: LibraryStore, folder: LibraryStore.Folder, ci: Int, col: LibraryStore.Column, drag: DragController, onDialog: (LibDialog) -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    val (rowAt, rowDark) = rememberOnDark(AppData.get(androidx.compose.ui.platform.LocalContext.current))      // white or ink, from the picture right behind it
-    Row(Modifier.fillMaxWidth().height(44.dp).then(rowAt).dragSource(drag) { DragItem.Column(ci, col.title.ifEmpty { "Column ${ci + 1}" }) }
-        .clickable { onDialog(LibDialog.RenameColumn(ci, col.title)) }.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
-        Text(col.title.ifEmpty { "Column ${ci + 1}" }, style = Reed.heading.copy(color = if (col.title.isEmpty()) onLine(0.7f) else onLine()), modifier = Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth().height(44.dp).dragSource(drag) { DragItem.Column(ci, col.title.ifEmpty { "Column ${ci + 1}" }) }
+        .clickable { onDialog(LibDialog.RenameColumn(ci, col.title)) }.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(col.title.ifEmpty { "Column ${ci + 1}" }, style = Reed.heading.copy(color = if (col.title.isEmpty()) Reed.dim else Reed.text), modifier = Modifier.weight(1f))
         Box {
-            IconBtn("more", "Column options", { menu = true }, size = 36.dp, tint = onInkDim())
+            IconBtn("more", "Column options", { menu = true }, size = 36.dp, tint = Reed.dim)
             ReedMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("Rename…", color = onInk()) }, { menu = false; onDialog(LibDialog.RenameColumn(ci, col.title)) })
-                DropdownMenuItem({ Text("New group…", color = onInk()) }, { menu = false; onDialog(LibDialog.NewGroup(ci)) })
-                DropdownMenuItem({ Text("Remove column (keep its files)", color = onInk()) }, { menu = false; store.deleteColumn(folder.id, ci, keepFiles = true) })
+                DropdownMenuItem({ Text("Rename…", color = Reed.text) }, { menu = false; onDialog(LibDialog.RenameColumn(ci, col.title)) })
+                DropdownMenuItem({ Text("New group…", color = Reed.text) }, { menu = false; onDialog(LibDialog.NewGroup(ci)) })
+                DropdownMenuItem({ Text("Remove column (keep its files)", color = Reed.text) }, { menu = false; store.deleteColumn(folder.id, ci, keepFiles = true) })
                 DropdownMenuItem({ Text("Delete column and its files…", color = Reed.danger) }, { menu = false; onDialog(LibDialog.DeleteColumn(ci)) })
             }
         }
-    }}
-    HorizontalDivider(color = onLine(0.6f), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+    }
+    HorizontalDivider(color = Reed.text, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).outline())
 }
 
 @Composable
@@ -855,24 +835,23 @@ private fun GroupHeader(data: AppData, store: LibraryStore, folder: LibraryStore
     var menu by remember { mutableStateOf(false) }
     val done = g.items.count { data.isDone(it) }
     // the name takes the room; the count and ⋮ sit at the right edge, in line with the files' ⋮
-    val (rowAt, rowDark) = rememberOnDark(data)      // white or ink, from the picture right behind it
-    Row(Modifier.fillMaxWidth().height(42.dp).then(rowAt).dragSource(drag) { DragItem.Group(ci, gi, g.title) }
-        .clickable { onDialog(LibDialog.RenameGroup(ci, gi, g.title)) }.padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
-        Text(g.title, style = Reed.body.copy(fontWeight = FontWeight.Bold, color = onInk()), maxLines = 1,
+    Row(Modifier.fillMaxWidth().height(42.dp).dragSource(drag) { DragItem.Group(ci, gi, g.title) }
+        .clickable { onDialog(LibDialog.RenameGroup(ci, gi, g.title)) }.padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(g.title, style = Reed.body.copy(fontWeight = FontWeight.Bold, color = Reed.text), maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Text(if (done > 0) "$done/${g.items.size}" else "${g.items.size}", style = Reed.small, modifier = Modifier.padding(start = 8.dp))
         Box {
-            IconBtn("more", "Group options", { menu = true }, size = 34.dp, tint = onInkDim())
+            IconBtn("more", "Group options", { menu = true }, size = 34.dp, tint = Reed.dim)
             ReedMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("Rename…", color = onInk()) }, { menu = false; onDialog(LibDialog.RenameGroup(ci, gi, g.title)) })
-                DropdownMenuItem({ Text("Sort A → Z", color = onInk()) }, {
+                DropdownMenuItem({ Text("Rename…", color = Reed.text) }, { menu = false; onDialog(LibDialog.RenameGroup(ci, gi, g.title)) })
+                DropdownMenuItem({ Text("Sort A → Z", color = Reed.text) }, {
                     menu = false; g.items.sortBy { Formats.naturalKey(Formats.displayName(it)) }; store.save()
                 })
-                DropdownMenuItem({ Text("Ungroup (keep its files)", color = onInk()) }, { menu = false; store.deleteGroup(folder.id, ci, gi, keepFiles = true) })
+                DropdownMenuItem({ Text("Ungroup (keep its files)", color = Reed.text) }, { menu = false; store.deleteGroup(folder.id, ci, gi, keepFiles = true) })
                 DropdownMenuItem({ Text("Delete group and its files…", color = Reed.danger) }, { menu = false; onDialog(LibDialog.DeleteGroup(ci, gi)) })
             }
         }
-    }}
+    }
     GroupProgress(done, g.items.size)
 }
 
@@ -884,32 +863,31 @@ private fun FileRow(
     val missing = !File(path).exists()
     val done = data.isDone(path)
     var menu by remember { mutableStateOf(false) }
-    val (rowAt, rowDark) = rememberOnDark(data)      // white or ink, from the picture right behind this row
-    Row(modifier.fillMaxWidth().height(60.dp).then(rowAt).clip(RoundedCornerShape(10.dp))
+    Row(modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(10.dp))
         .dragSource(drag) { DragItem.File(path, folder.id, Formats.displayName(path)) }
         .clickable { if (missing) onDialog(LibDialog.Missing(folder.id, path)) else onOpen(path) }
-        .padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
+        .padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("${k + 1}", style = Reed.small, modifier = Modifier.width(30.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
         Spacer(Modifier.width(10.dp))
         Thumb(path, Modifier.size(34.dp, 46.dp))
         Spacer(Modifier.width(12.dp))
-        Text(Formats.displayName(path), style = Reed.body.copy(color = if (missing) onInkDim() else onInk(),
+        Text(Formats.displayName(path), style = Reed.body.copy(color = if (missing) Reed.dim else Reed.text,
             textDecoration = if (missing) TextDecoration.LineThrough else null), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         DoneMark(done) { data.setDone(path, false) }
         Box {
-            IconBtn("more", "File options", { menu = true }, size = 34.dp, tint = onInkDim())
+            IconBtn("more", "File options", { menu = true }, size = 34.dp, tint = Reed.dim)
             ReedMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("Open", color = onInk()) }, { menu = false; onOpen(path) })
-                DropdownMenuItem({ Text(if (done) "Remove check mark" else "Mark as done", color = onInk()) }, { menu = false; data.setDone(path, !done) })
-                DropdownMenuItem({ Text("Rename…", color = onInk()) }, { menu = false; onDialog(LibDialog.Rename(path)) })
+                DropdownMenuItem({ Text("Open", color = Reed.text) }, { menu = false; onOpen(path) })
+                DropdownMenuItem({ Text(if (done) "Remove check mark" else "Mark as done", color = Reed.text) }, { menu = false; data.setDone(path, !done) })
+                DropdownMenuItem({ Text("Rename…", color = Reed.text) }, { menu = false; onDialog(LibDialog.Rename(path)) })
                 folder.columns.forEachIndexed { c, col -> col.groups.forEachIndexed { g, grp ->
-                    if ((c to g) != (ci to gi)) DropdownMenuItem({ Text("Move to " + (if (folder.columns.size > 1) "${col.title.ifEmpty { "Column ${c + 1}" }} › " else "") + grp.title.ifEmpty { "(untitled)" }, color = onInk()) },
+                    if ((c to g) != (ci to gi)) DropdownMenuItem({ Text("Move to " + (if (folder.columns.size > 1) "${col.title.ifEmpty { "Column ${c + 1}" }} › " else "") + grp.title.ifEmpty { "(untitled)" }, color = Reed.text) },
                         { menu = false; data.store.placeFiles(folder.id, listOf(path), c, g) })
                 } }
                 DropdownMenuItem({ Text("Delete file…", color = Reed.danger) }, { menu = false; onDialog(LibDialog.DeleteFile(folder.id, path)) })
             }
         }
-    }}
+    }
 }
 
 // ====================================================================== search
@@ -930,28 +908,26 @@ private fun SearchResults(data: AppData, query: String, onOpen: (String) -> Unit
     }
     data.recents().filter { it !in seen && match(Formats.displayName(it)) }.forEach { files += it to "Recently opened" }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
-        if (folders.isEmpty() && files.isEmpty()) item { OnPicture(data) { Text("Nothing in your library matches “$query”.", style = Reed.small.copy(color = onInkDim()), modifier = Modifier.padding(30.dp)) } }
-        if (folders.isNotEmpty()) item { OnPicture(data) { Text("Folders", style = Reed.small.copy(color = onInkDim()), modifier = Modifier.padding(10.dp)) } }
+        if (folders.isEmpty() && files.isEmpty()) item { Text("Nothing in your library matches “$query”.", style = Reed.small, modifier = Modifier.padding(30.dp)) }
+        if (folders.isNotEmpty()) item { Text("Folders", style = Reed.small, modifier = Modifier.padding(10.dp)) }
         items(folders, key = { "f" + it.id }) { f ->
-            val (measure, dark) = rememberOnDark(data)
-            Row(Modifier.fillMaxWidth().height(62.dp).then(measure).clip(RoundedCornerShape(10.dp)).clickable { onOpenFolder(f.id) }, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(62.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpenFolder(f.id) }, verticalAlignment = Alignment.CenterVertically) {
                 FolderArt(hexColor(f.color), "", Modifier.size(52.dp, 46.dp))
                 Spacer(Modifier.width(12.dp))
                 Column {
-                    Text(f.name, style = Reed.body.copy(color = if (dark) Reed.onDark else Reed.text))
-                    Text("${store.files(f).size} files", style = Reed.small.copy(color = if (dark) Reed.onDarkDim else Reed.dim))
+                    Text(f.name, style = Reed.body)
+                    Text("${store.files(f).size} files", style = Reed.small)
                 }
             }
         }
-        if (files.isNotEmpty()) item { OnPicture(data) { Text("Files", style = Reed.small.copy(color = onInkDim()), modifier = Modifier.padding(10.dp)) } }
+        if (files.isNotEmpty()) item { Text("Files", style = Reed.small, modifier = Modifier.padding(10.dp)) }
         items(files.take(200), key = { "p" + it.first }) { (p, where) ->
-            val (measure, dark) = rememberOnDark(data)
-            Row(Modifier.fillMaxWidth().height(62.dp).then(measure).clip(RoundedCornerShape(10.dp)).clickable { onOpen(p) }, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(62.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpen(p) }, verticalAlignment = Alignment.CenterVertically) {
                 Thumb(p, Modifier.padding(start = 10.dp).size(34.dp, 46.dp))
                 Spacer(Modifier.width(14.dp))
                 Column {
-                    Text(Formats.displayName(p), style = Reed.body.copy(color = if (dark) Reed.onDark else Reed.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(where, style = Reed.small.copy(color = if (dark) Reed.onDarkDim else Reed.dim), maxLines = 1)
+                    Text(Formats.displayName(p), style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(where, style = Reed.small, maxLines = 1)
                 }
             }
         }
@@ -968,14 +944,12 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
     for (f in store.folders) for (p in store.files(f)) where.getOrPut(p) { mutableListOf() } += f.name
     var renaming by remember { mutableStateOf<String?>(null) }
     var clearing by remember { mutableStateOf(false) }
-    val (glassAt, glassDark) = rememberOnDark(data)      // white inside, over a dark picture
-    Column(modifier.sketch(Reed.card, 18.dp, seed = 7, glass = true).then(glassAt).padding(12.dp)) { GlassContent(glassDark) {
-        val (rowAt, rowDark) = rememberOnDark(data)      // white or ink, from the picture right behind it
-        Row(Modifier.then(rowAt), verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
-            Text("Recently opened", style = Reed.heading.copy(color = onLine()), modifier = Modifier.weight(1f))
+    Column(modifier.sketch(Reed.card, 18.dp, seed = 7, glass = true).padding(12.dp)) {
+        Row(Modifier, verticalAlignment = Alignment.CenterVertically) {
+            Text("Recently opened", style = Reed.heading, modifier = Modifier.weight(1f))
             if (list.isNotEmpty()) Text("Clear", style = Reed.small, modifier = Modifier.clip(RoundedCornerShape(8.dp))
                 .clickable { clearing = true }.padding(horizontal = 10.dp, vertical = 6.dp))
-        }}
+        }
         Text("Long-press and drag a file onto a folder", style = Reed.small)
         Gap(8.dp)
         if (list.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Text("Files you open will show up here.", style = Reed.small) }
@@ -983,10 +957,9 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
             items(list, key = { it }) { p ->
                 var menu by remember { mutableStateOf(false) }
                 val done = data.isDone(p)
-                val (rowAt, rowDark) = rememberOnDark(data)      // white or ink, from the picture right behind this row
-                Row(Modifier.fillMaxWidth().height(64.dp).then(rowAt).clip(RoundedCornerShape(10.dp))
+                Row(Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(10.dp))
                     .dragSource(drag) { DragItem.File(p, null, Formats.displayName(p)) }
-                    .clickable { onOpen(p) }, verticalAlignment = Alignment.CenterVertically) { GlassContent(rowDark) {
+                    .clickable { onOpen(p) }, verticalAlignment = Alignment.CenterVertically) {
                     Thumb(p, Modifier.padding(start = 6.dp).size(36.dp, 48.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
@@ -995,27 +968,27 @@ private fun RecentPanel(data: AppData, recents: List<String>, drag: DragControll
                     }
                     DoneMark(done) { data.setDone(p, false) }
                     Box {
-                        IconBtn("more", "Options", { menu = true }, size = 34.dp, tint = onInkDim())
+                        IconBtn("more", "Options", { menu = true }, size = 34.dp, tint = Reed.dim)
                         ReedMenu(menu, { menu = false }) {
-                            DropdownMenuItem({ Text("Open", color = onInk()) }, { menu = false; onOpen(p) })
-                            DropdownMenuItem({ Text(if (done) "Remove check mark" else "Mark as done", color = onInk()) }, { menu = false; data.setDone(p, !done) })
+                            DropdownMenuItem({ Text("Open", color = Reed.text) }, { menu = false; onOpen(p) })
+                            DropdownMenuItem({ Text(if (done) "Remove check mark" else "Mark as done", color = Reed.text) }, { menu = false; data.setDone(p, !done) })
                             store.folders.forEach { f ->
-                                DropdownMenuItem({ Text("Add to ${f.emoji} ${f.name}".replace("  ", " "), color = onInk()) }, { menu = false; store.placeFiles(f.id, listOf(p)) })
+                                DropdownMenuItem({ Text("Add to ${f.emoji} ${f.name}".replace("  ", " "), color = Reed.text) }, { menu = false; store.placeFiles(f.id, listOf(p)) })
                             }
-                            DropdownMenuItem({ Text("Rename…", color = onInk()) }, { menu = false; renaming = p })
-                            DropdownMenuItem({ Text("Remove from recent", color = onInk()) }, { menu = false; data.forgetRecent(p) })
+                            DropdownMenuItem({ Text("Rename…", color = Reed.text) }, { menu = false; renaming = p })
+                            DropdownMenuItem({ Text("Remove from recent", color = Reed.text) }, { menu = false; data.forgetRecent(p) })
                         }
                     }
-                }}
+                }
             }
         }
         Gap(8.dp)
         Row(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(Reed.wash).clickable(onClick = onOpenFile),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Icon(ReedIcons.get("file"), null, Modifier.size(18.dp), tint = onInk())
+            Icon(ReedIcons.get("file"), null, Modifier.size(18.dp).outline(), tint = Reed.text)
             Spacer(Modifier.width(8.dp)); Text("Open a file…", style = Reed.body)
         }
-    }}
+    }
     if (clearing) Confirm("Clear recently opened", "Clear the list of recently opened files?\n\nThe files themselves aren't deleted.", "Clear", danger = false) { ok ->
         clearing = false; if (ok) data.clearRecents()
     }
@@ -1047,7 +1020,7 @@ private fun HelpDialog(onClose: () -> Unit) {
                 rows.forEach { (a, b) -> Row { Text(a, style = Reed.body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.width(210.dp)); Text(b, style = Reed.small) } }
             }
         },
-        confirmButton = { androidx.compose.material3.TextButton(onClose) { Text("Got it", color = Reed.accent) } },
+        confirmButton = { androidx.compose.material3.TextButton(onClose) { Text("Got it") } },
     )
 }
 
@@ -1061,11 +1034,11 @@ private fun GroupProgress(done: Int, total: Int) {
     val fill by animateFloatAsState(if (total == 0) 0f else done / total.toFloat(), tween(700, easing = FastOutSlowInEasing), label = "fill")
     if (shown <= 0.01f) return
     val shape = RoundedCornerShape(4.dp)
-    val end = Reed.ink(if (fill >= 0.999f) 0.9f else 0.7f)                 // darker ink once all done
+    val end = Color.White.copy(alpha = if (fill >= 0.999f) 1f else 0.88f)          // brighter once all done
     Box(Modifier.fillMaxWidth().height(18.dp * shown).padding(start = 10.dp, end = 12.dp, bottom = 10.dp)
-        .graphicsLayer { alpha = shown }.clip(shape).background(Reed.ink(0.14f))) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(fill.coerceIn(0f, 1f)).clip(shape)
-            .background(Brush.horizontalGradient(listOf(Reed.ink(0.55f), end))))
+        .graphicsLayer { alpha = shown }.clip(shape).background(Color.Black.copy(alpha = 0.22f))) {      // the track: a faint dark groove
+        Box(Modifier.fillMaxHeight().fillMaxWidth(fill.coerceIn(0f, 1f)).clip(shape)                       // what's done: white, edged in black
+            .background(Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.75f), end))).border(1.dp, Color.Black, shape))
     }
 }
 

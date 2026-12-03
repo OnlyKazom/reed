@@ -42,7 +42,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -346,10 +345,10 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         }
 
         if (opening) Box(Modifier.align(Alignment.Center).panel().padding(horizontal = 22.dp, vertical = 16.dp)) {
-            ReaderInk { Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(20.dp), color = onInk(), strokeWidth = 2.dp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(20.dp).outline(), color = Reed.text, strokeWidth = 2.dp)
                 Spacer(Modifier.width(12.dp)); Text("Opening…", style = Reed.body)
-            } }
+            }
         }
         error?.let { msg ->
             Confirm("Can't open file", msg, "Back", danger = false) { onBack() }
@@ -379,17 +378,15 @@ private fun Toolbar(
     var pageText by remember(page) { mutableStateOf("${page + 1}") }
     Row(Modifier.fillMaxWidth().height(56.dp).panel().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn("back", "Back to library", onBack)
-        Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {      // white or ink from what's behind the name itself, not the empty space after it
-            ReaderInk { Text(title, style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        }
-        ReaderInk { Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).padding(horizontal = 8.dp)) { Text(title, style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
             BasicTextField(pageText, { pageText = it.filter(Char::isDigit).take(5) }, singleLine = true,
-                textStyle = TextStyle(color = onInk(), textAlign = TextAlign.Center), cursorBrush = SolidColor(onInk()),
+                textStyle = TextStyle(color = Reed.text, textAlign = TextAlign.Center), cursorBrush = SolidColor(Reed.text),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { pageText.toIntOrNull()?.let { onPage(it - 1) } }),
-                modifier = Modifier.width(56.dp).clip(RoundedCornerShape(8.dp)).background(onLine(0.07f)).padding(vertical = 8.dp))
+                modifier = Modifier.width(56.dp).clip(RoundedCornerShape(8.dp)).background(Reed.ink(0.07f)).padding(vertical = 8.dp).outline())
             Text(" / $pages", style = Reed.small, modifier = Modifier.padding(end = 8.dp))
-        } }
+        }
         IconBtn("zoom-out", "Zoom out", onZoomOut)
         IconBtn("zoom-in", "Zoom in", onZoomIn)
         Spacer(Modifier.width(6.dp))
@@ -428,7 +425,7 @@ private fun InkPalette(
             widths.forEachIndexed { i, wv ->
                 Box(Modifier.size(30.dp).clip(CircleShape).background(if (wv == w) Reed.accent.copy(alpha = 0.24f) else Color.Transparent)
                     .clickable { if (pen) onPenWidth(wv) else onMarkerWidth(wv) }, contentAlignment = Alignment.Center) {
-                    ReaderInk { Box(Modifier.size((3 + i * 3).dp).clip(CircleShape).background(if (wv == w) onInk() else onInkDim())) }
+                    Box(Modifier.outline()) { Box(Modifier.size((3 + i * 3).dp).clip(CircleShape).background(if (wv == w) Reed.text else Reed.dim)) }
                 }
             }
         }
@@ -459,7 +456,7 @@ private fun FontMenu(expanded: Boolean, onDismiss: () -> Unit, current: String, 
                     }
                 },
                 onClick = { onPick(f.id) },
-                trailingIcon = if (f.id == current) ({ Icon(ReedIcons.get("check"), "Chosen", Modifier.size(20.dp), tint = Reed.accent) }) else null,
+                trailingIcon = if (f.id == current) ({ Icon(ReedIcons.get("check"), "Chosen", Modifier.size(20.dp).outline(), tint = Reed.text) }) else null,
             )
         }
     }
@@ -497,13 +494,11 @@ internal fun Contents(toc: List<TocEntry>, page: Int, modifier: Modifier, width:
     val d = LocalDensity.current
     Box(modifier.width(width).fillMaxHeight().panel()) {
         Column(Modifier.fillMaxSize().padding(vertical = 12.dp)) {
-            ReaderInk(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Text("Contents", style = Reed.small) }
+            Text("Contents", style = Reed.small, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             LazyColumn(state = list, modifier = Modifier.padding(end = 10.dp)) {
                 items(visible, key = { it }) { i ->
                     val e = toc[i]
                     val marked = i in path
-                    ReaderInk(Modifier.fillMaxWidth()) {
-                    val color = if (marked) onLine() else onInk()
                     val weight = if (marked) FontWeight.Bold else FontWeight.Normal
                     // tap (anywhere on the row, the arrow too): go there · long-press: open / fold its sub-chapters
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -512,13 +507,12 @@ internal fun Contents(toc: List<TocEntry>, page: Int, modifier: Modifier, width:
                         verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                             if (hasKids[i]) Icon(ReedIcons.get(if (i in open) "down" else "right"), if (i in open) "Fold" else "Unfold",
-                                Modifier.size(20.dp), tint = if (marked) onLine() else onInkDim())
+                                Modifier.size(20.dp).outline(), tint = if (marked) Reed.text else Reed.dim)
                         }
-                        Text(e.title.ifBlank { "—" }, style = Reed.body.copy(color = color, fontWeight = weight), maxLines = 2,
+                        Text(e.title.ifBlank { "—" }, style = Reed.body.copy(fontWeight = weight), maxLines = 2,
                             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
-                        if (e.page >= 0) Text("${e.page + 1}", style = Reed.small.copy(color = if (marked) onLine() else onInkDim(), fontWeight = weight),
+                        if (e.page >= 0) Text("${e.page + 1}", style = Reed.small.copy(color = if (marked) Reed.text else Reed.dim, fontWeight = weight),
                             modifier = Modifier.padding(start = 8.dp))
-                    }
                     }
                 }
             }
@@ -554,13 +548,13 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, status: String, 
     val focus = remember { FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     Row(modifier.height(56.dp).panel().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        ReaderInk { Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicTextField(query, onQuery, singleLine = true, textStyle = Reed.body, cursorBrush = SolidColor(onInk()),
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(query, onQuery, singleLine = true, textStyle = Reed.body, cursorBrush = SolidColor(Reed.text),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onFind(true); keyboard?.hide() }),   // the keyboard would cover the result
-                decorationBox = { inner -> Box(Modifier.width(240.dp).padding(horizontal = 8.dp)) { if (query.isEmpty()) Text("Find in document", style = Reed.body.copy(color = onInkDim())); inner() } },
+                decorationBox = { inner -> Box(Modifier.width(240.dp).padding(horizontal = 8.dp)) { if (query.isEmpty()) Text("Find in document", style = Reed.body.copy(color = Reed.dim)); Box(Modifier.outline()) { inner() } } },
                 modifier = Modifier.focusRequester(focus))
             if (status.isNotEmpty()) Text(status, style = Reed.small, modifier = Modifier.padding(horizontal = 6.dp))
-        } }
+        }
         IconBtn("up", "Previous", { onFind(false) })
         IconBtn("down", "Next", { onFind(true) })
         IconBtn("close", "Close", onClose)
