@@ -170,7 +170,7 @@ class SyncManager(private val data: AppData, private val context: Context) {
     // ---------------------------------------------------------------- when to sync
 
     private val soon = Runnable { syncNow() }
-    private val every = object : Runnable { override fun run() { syncNow(); main.postDelayed(this, 60_000) } }
+    private val every = object : Runnable { override fun run() { syncNow(); main.postDelayed(this, 15_000) } }   // what changed elsewhere
 
     /** Sync a moment from now (calls close together make one sync). */
     fun syncSoon(delayMs: Long = 1500) {
@@ -178,11 +178,11 @@ class SyncManager(private val data: AppData, private val context: Context) {
         main.removeCallbacks(soon); main.postDelayed(soon, delayMs)
     }
 
-    fun onForeground() { syncSoon(800); main.removeCallbacks(every); main.postDelayed(every, 60_000) }
+    fun onForeground() { syncSoon(800); main.removeCallbacks(every); main.postDelayed(every, 15_000) }
     fun onBackground() { main.removeCallbacks(every); main.removeCallbacks(soon) }
 
     /** The library changed here (not by a sync): share it soon. */
-    fun libraryChanged() { if (!applying) syncSoon(4000) }
+    fun libraryChanged() { if (!applying) syncSoon(1000) }
 
     // ---------------------------------------------------------------- finding the server
 
@@ -340,7 +340,9 @@ class SyncManager(private val data: AppData, private val context: Context) {
                     c.recvFileInto(head.getLong("size"), dst)
                     staged[head.getString("fp")] = dst
                 }
-                val ok = onMain { apply(merged, idmap, paths, staged) }
+                // nothing new: the library isn't touched (no redraw)
+                val ok = if (staged.isEmpty() && idmap.isEmpty() && !differs(snap, merged)) merged.getJSONObject("books").keys().asSequence().all { it in paths }
+                    else onMain { apply(merged, idmap, paths, staged) }
                 c.send(JSONObject().put("op", "applied").put("ok", ok))
                 runCatching { c.recv() }
                 fps.save()
@@ -519,6 +521,41 @@ class SyncManager(private val data: AppData, private val context: Context) {
         } finally {
             main.postDelayed({ applying = false }, 500)
         }
+    }
+
+    /** Would applying [merged] change anything here? Folders, books and their names, the planner, and reading positions or check marks newer than this tablet's. */
+    private fun differs(snap: JSONObject, merged: JSONObject): Boolean {
+        if (canon(snap.opt("folders")) != canon(merged.opt("folders")) || canon(snap.opt("books")) != canon(merged.opt("books"))) return true
+        merged.optJSONObject("planner")?.let { if (plannerKey(it) != plannerKey(snap.optJSONObject("planner"))) return true }
+        val mine = snap.optJSONObject("state") ?: JSONObject()
+        merged.optJSONObject("state")?.let { st ->
+            for (fp in st.keys()) for (field in listOf("pos", "done")) {
+                val t = st.getJSONObject(fp).optJSONObject(field)?.optLong("t") ?: 0L
+                if (t > (mine.optJSONObject(fp)?.optJSONObject(field)?.optLong("t") ?: 0L)) return true
+            }
+        }
+        return false
+    }
+
+    /** The same JSON always gives the same text (keys sorted). */
+    private fun canon(x: Any?): String = when (x) {
+        is JSONObject -> x.keys().asSequence().sorted().joinToString(",", "{", "}") { JSONObject.quote(it) + ":" + canon(x.opt(it)) }
+        is JSONArray -> (0 until x.length()).joinToString(",", "[", "]") { canon(x.opt(it)) }
+        is String -> JSONObject.quote(x)
+        null, JSONObject.NULL -> "null"
+        else -> x.toString()
+    }
+
+    /** Deadlines and to-dos as the merge sees them (like reed.syncengine._planner_records). */
+    private fun plannerKey(p: JSONObject?): String {
+        if (p == null) return ""
+        val d = p.optJSONArray("deadlines")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }
+            .map { listOf(it.optString("id"), it.optString("title"), it.optString("date"), it.optBoolean("done"), it.optLong("done_at")) }
+            .sortedBy { it[0] as String } }.orEmpty()
+        val t = p.optJSONObject("todos")?.let { o -> o.keys().asSequence().sorted().map { fid -> fid to o.getJSONArray(fid).let { a ->
+            (0 until a.length()).map { a.getJSONObject(it) }.map { listOf(it.optString("id"), it.optString("text"), it.optBoolean("done"), it.optLong("done_at")) } } }
+            .filter { it.second.isNotEmpty() }.toList() }.orEmpty()
+        return "$d|$t"
     }
 
     private fun free(f: File): File {

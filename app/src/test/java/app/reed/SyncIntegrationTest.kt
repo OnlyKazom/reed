@@ -222,10 +222,13 @@ class SyncIntegrationTest {
         assertEquals("Revise ECG", pcPlan.getJSONObject("todos").getJSONArray(after.id).getJSONObject(0).getString("text"))
         assertEquals(setOf("OSCE", "Cardiology exam"), data.planner.deadlines(false).map { it.title }.toSet())
 
-        // nothing changed: a sync changes nothing
+        // nothing changed: a sync changes nothing, and doesn't even touch the library (no redraw)
+        syncAndWait(data)
         val before = data.store.files(after).toList()
+        val rev = data.store.revision.value
         syncAndWait(data)
         assertEquals(before, data.store.files(data.store.folders.single()).toList())
         assertEquals("Up to date", data.sync.message)
+        assertEquals(rev, data.store.revision.value)
     }
 }
