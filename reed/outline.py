@@ -6,15 +6,19 @@ background picture — nothing changes colour with what's behind it.
 - Field: line edits draw their text without asking the style, so the whole field is outlined as a picture
 - line(): lines and marks (check marks, the column underline) in the same white-with-a-black-edge look
 """
+import math
+
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import (QColor, QFontMetrics, QIcon, QPainter, QPainterPath, QPainterPathStroker, QPalette, QPen, QPixmap,
+from PySide6.QtGui import (QColor, QFontMetrics, QFontMetricsF, QIcon, QPainter, QPainterPath, QPainterPathStroker, QPalette, QPen, QPixmap,
                            QRegion)
 from PySide6.QtWidgets import (QAbstractSpinBox, QLineEdit, QProxyStyle, QStyle, QStyleOptionMenuItem, QStyledItemDelegate,
                                QStyleOptionViewItem, QWidget)
 
 from reed import theme
 
-AROUND = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]     # the outline: 1 px all round
+EDGE = 1.1                       # how far (px) the black outline reaches outside the letters
+# 16 steps round a circle, for outlining a picture's shape (emoji, a field's text): the copies add up to a round edge
+AROUND = [(math.cos(k * math.pi / 8), math.sin(k * math.pi / 8)) for k in range(16)]
 
 
 def _has_emoji(s: str) -> bool:
@@ -31,40 +35,66 @@ def _silhouette(pm: QPixmap) -> QPixmap:
     return out
 
 
+def _around(p: QPainter, at: QPointF, sil: QPixmap):
+    """Black copies of a shape round a circle EDGE px wide (smoothly placed between pixels): its outline."""
+    p.save()
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    for dx, dy in AROUND:
+        p.drawPixmap(at + QPointF(dx * EDGE, dy * EDGE), sil)
+    p.restore()
+
+
+def _right_to_left(s: str) -> bool:
+    """Arabic or Hebrew in it: Qt orders mixed text in its own way, so its outline is taken from a picture of it."""
+    return any(0x0590 <= ord(c) <= 0x08FF or 0xFB1D <= ord(c) <= 0xFEFF for c in s)
+
+
+def _plain(s: str, flags) -> str:
+    """s as it shows: '&' marks a shortcut letter in buttons and menus ('&&' is a real '&')."""
+    if int(flags) & (int(Qt.TextShowMnemonic) | int(Qt.TextHideMnemonic)):
+        return s.replace("&&", "\0").replace("&", "").replace("\0", "&")
+    return s
+
+
 def text(p: QPainter, rect, flags, s: str, color=None):
-    """Draw s like p.drawText(rect, flags, s), white (or color) with a thin black outline."""
+    """Draw s like p.drawText(rect, flags, s), white (or color) with a thin black outline traced round each letter
+    (a rounded stroke under the text, so it's smooth at any size)."""
     if not s:
         return
     color = QColor(color if color is not None else theme.TEXT)
     edge = QColor(theme.OUTLINE)
     edge.setAlphaF(color.alphaF())
     p.save()
-    if _has_emoji(s):
-        # colour emoji ignore the pen: draw it once into a picture and outline the picture's shape
-        r = QRectF(rect)
+    r = QRectF(rect)
+    if not _has_emoji(s) and not _right_to_left(s) and "\n" not in s and not int(flags) & int(Qt.TextWordWrap):
+        # one line: the letters' own outline, where Qt puts the text (baseline on a whole pixel, as Qt draws it)
+        shown = _plain(s, flags)
+        box = p.boundingRect(r, int(flags), s)
+        fm = QFontMetricsF(p.font())
+        path = QPainterPath()
+        path.addText(QPointF(round(box.left()), round(box.top() + fm.ascent())), p.font(), shown)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.strokePath(path, QPen(edge, 2 * EDGE, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(color)
+        p.drawText(rect, flags, s)
+    else:
+        # several lines, Arabic, or colour emoji (they ignore the pen): draw it once into a picture and outline its shape
         dev = p.device()
         dpr = dev.devicePixelRatioF() if dev is not None else 1.0
-        pm = QPixmap(max(1, round((r.width() + 2) * dpr)), max(1, round((r.height() + 2) * dpr)))
+        pad = 2
+        pm = QPixmap(max(1, round((r.width() + 2 * pad) * dpr)), max(1, round((r.height() + 2 * pad) * dpr)))
         pm.setDevicePixelRatio(dpr)
         pm.fill(Qt.transparent)
         q = QPainter(pm)
         q.setRenderHints(p.renderHints())
         q.setFont(p.font())
         q.setPen(color)
-        q.drawText(QRectF(1, 1, r.width(), r.height()), flags, s)
+        q.drawText(QRectF(pad, pad, r.width(), r.height()), flags, s)
         q.end()
-        sil = _silhouette(pm)
-        at = r.topLeft() - QPointF(1, 1)
+        at = r.topLeft() - QPointF(pad, pad)
         p.setOpacity(p.opacity() * edge.alphaF())
-        for dx, dy in AROUND:
-            p.drawPixmap(at + QPointF(dx, dy), sil)
+        _around(p, at, _silhouette(pm))
         p.drawPixmap(at, pm)
-    else:
-        p.setPen(edge)
-        for dx, dy in AROUND:
-            p.drawText(rect.translated(dx, dy), flags, s)
-        p.setPen(color)
-        p.drawText(rect, flags, s)
     p.restore()
 
 
@@ -183,7 +213,7 @@ class Style(QProxyStyle):
 class Field(QObject):
     """Line edits draw their text without asking the style, so their paint events come here: the field is drawn
     into a picture (just its text — the stylesheet leaves out its box), then painted on its box with a black copy
-    of the picture's shape 1 px all round. (Not a QGraphicsEffect: those don't paint inside the reader's fading
+    of the picture's shape all round. (Not a QGraphicsEffect: those don't paint inside the reader's fading
     bars, which have one already.)"""
 
     def __init__(self):
@@ -210,9 +240,7 @@ class Field(QObject):
             focus = e.hasFocus()
             p.fillPath(box, theme.accent(0.09 if focus else 0.06))
             p.strokePath(box, QPen(theme.accent(0.7 if focus else 0.22), 1))
-        sil = _silhouette(pm)
-        for dx, dy in AROUND:
-            p.drawPixmap(QPoint(dx, dy), sil)
+        _around(p, QPointF(), _silhouette(pm))
         p.drawPixmap(QPoint(), pm)
         p.end()
         return True

@@ -78,17 +78,16 @@ class ReaderTest(unittest.TestCase):
             at = widget.mapTo(self.win, widget.rect().topLeft()) * k
             img = win.copy(at.x(), at.y(), widget.width() * k, widget.height() * k)
             px = [img.pixelColor(x, y) for y in range(img.height()) for x in range(img.width())]
-            return sum(c.lightness() > 250 for c in px), sum(c.lightness() < 25 for c in px)
+            return sum(c.lightness() > 250 for c in px), sum(c.lightness() < 60 for c in px)
 
         for field in (self.reader.find_field, self.reader.page_field):
-            field.setText("")
-            settle(100)
-            empty = counts(field)
+            field.blockSignals(True)               # (no search starting: the find panel would change size)
             field.setText("42")
             settle(100)
-            shown = counts(field)
-            self.assertGreater(shown[1], empty[1] + 20, "the text shows, with a black outline round it")
-            self.assertGreaterEqual(shown[0], 5, "…and the text itself is white")
+            field.blockSignals(False)
+            white, dark = counts(field)            # (the page behind both bars is white paper: dark is the outline)
+            self.assertGreaterEqual(white, 5, "the text shows, white")
+            self.assertGreaterEqual(dark, 20, "…with a dark outline round it")
 
     # ------------------------------------------------------------------ contents
 
