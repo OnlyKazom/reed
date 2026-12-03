@@ -69,6 +69,7 @@ def text(p: QPainter, rect, flags, s: str, color=None):
     if not _has_emoji(s) and not _right_to_left(s) and "\n" not in s and not int(flags) & int(Qt.TextWordWrap):
         # one line: the letters' own outline, where Qt puts the text (baseline on a whole pixel, as Qt draws it)
         shown = _plain(s, flags)
+        p.setPen(color)                    # (with no pen, as after painting a hover highlight, Qt says the text goes nowhere)
         box = p.boundingRect(r, int(flags), s)
         fm = QFontMetricsF(p.font())
         path = QPainterPath()
