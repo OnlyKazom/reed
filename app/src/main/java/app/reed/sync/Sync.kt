@@ -147,6 +147,11 @@ class SyncManager(private val data: AppData, private val context: Context) {
 
     private val prefs = data.prefs
     private val main = Handler(Looper.getMainLooper())
+    init {
+        // paired with the computer itself (before the home server): that pairing is no use any more — log in instead
+        if (prefs.getString("sync_token", null) != null && prefs.getString("sync_user", null) == null)
+            prefs.edit().remove("sync_token").remove("sync_server").remove("sync_server_name").remove("sync_host").remove("sync_port").apply()
+    }
     val deviceId: String = prefs.getString("sync_device", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("sync_device", it).apply() }
     var state by mutableStateOf(if (prefs.getString("sync_token", null) == null) State.OFF else State.IDLE); private set
     var message by mutableStateOf(""); private set
