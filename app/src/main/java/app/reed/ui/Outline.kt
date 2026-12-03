@@ -1,5 +1,6 @@
 package app.reed.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -9,6 +10,11 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.takeOrElse
@@ -30,9 +36,11 @@ import androidx.compose.ui.unit.dp
 /** How thick the black outline is. */
 val OUTLINE = 0.75.dp
 
-private val AROUND = listOf(-1 to -1, 0 to -1, 1 to -1, -1 to 0, 1 to 0, -1 to 1, 0 to 1, 1 to 1)
+// 16 steps round a circle: the copies add up to a round, even edge (8 steps on a square made blocky corners)
+private val AROUND = (0 until 16).map { k -> val a = k * Math.PI / 8; Math.cos(a).toFloat() to Math.sin(a).toFloat() }
 
-/** Draws what's inside with a thin black outline round its shape (a black copy of it all round, under it). */
+/** Draws what's inside (icons, lines, a field's text) with a thin black outline round its shape: black copies of it
+ *  all round, under it. Text itself uses [Text], which traces the letters' own outline instead. */
 fun Modifier.outline(width: Dp = OUTLINE): Modifier = this.drawWithCache {
     val w = width.toPx()
     val black = Paint().apply { colorFilter = ColorFilter.tint(Color.Black, BlendMode.SrcIn) }
@@ -46,13 +54,21 @@ fun Modifier.outline(width: Dp = OUTLINE): Modifier = this.drawWithCache {
     }
 }
 
-/** reed's Text: Material's, white (or [color]) with the black outline. Used everywhere instead of Material's own. */
+/** reed's Text: Material's, white (or [color]), with a smooth black outline traced round each letter (drawn first, the
+ *  white text over it, so the outline shows [OUTLINE] wide outside the letters). Used everywhere instead of Material's own. */
 @Composable
 fun Text(
     text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified, fontSize: TextUnit = TextUnit.Unspecified,
     fontWeight: FontWeight? = null, fontFamily: FontFamily? = null, textAlign: TextAlign? = null,
     overflow: TextOverflow = TextOverflow.Clip, maxLines: Int = Int.MAX_VALUE, style: TextStyle = LocalTextStyle.current,
-) = androidx.compose.material3.Text(
-    text, modifier.outline(), color = color.takeOrElse { style.color.takeOrElse { Reed.text } }, fontSize = fontSize,
-    fontWeight = fontWeight, fontFamily = fontFamily, textAlign = textAlign, overflow = overflow, maxLines = maxLines, style = style,
-)
+) {
+    val fill = color.takeOrElse { style.color.takeOrElse { Reed.text } }
+    val edge = Stroke(with(LocalDensity.current) { (OUTLINE * 2).toPx() }, join = StrokeJoin.Round, cap = StrokeCap.Round)
+    // (both get the same room: a width given to the text, with textAlign, lays them out alike)
+    Box(modifier, propagateMinConstraints = true) {
+        androidx.compose.material3.Text(text, Modifier.clearAndSetSemantics {}, color = Color.Black.copy(alpha = fill.alpha), fontSize = fontSize, fontWeight = fontWeight,
+            fontFamily = fontFamily, textAlign = textAlign, overflow = overflow, maxLines = maxLines, style = style.copy(drawStyle = edge))
+        androidx.compose.material3.Text(text, color = fill, fontSize = fontSize, fontWeight = fontWeight, fontFamily = fontFamily,
+            textAlign = textAlign, overflow = overflow, maxLines = maxLines, style = style)
+    }
+}
