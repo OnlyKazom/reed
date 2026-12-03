@@ -379,7 +379,9 @@ private fun Toolbar(
     var pageText by remember(page) { mutableStateOf("${page + 1}") }
     Row(Modifier.fillMaxWidth().height(56.dp).panel().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn("back", "Back to library", onBack)
-        ReaderInk(Modifier.weight(1f).padding(horizontal = 8.dp)) { Text(title, style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {      // white or ink from what's behind the name itself, not the empty space after it
+            ReaderInk { Text(title, style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
         ReaderInk { Row(verticalAlignment = Alignment.CenterVertically) {
             BasicTextField(pageText, { pageText = it.filter(Char::isDigit).take(5) }, singleLine = true,
                 textStyle = TextStyle(color = onInk(), textAlign = TextAlign.Center), cursorBrush = SolidColor(onInk()),
