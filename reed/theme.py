@@ -16,7 +16,7 @@ SHEET = QColor("#fbf9f4")               # bars, panels, menus
 INK = QColor("#3a3733")                 # lines, icons, what's selected
 TEXT = QColor("#33312e")
 TEXT_DIM = QColor("#8a847a")
-DANGER = QColor("#b9473f")              # red ink: late deadlines, the close button
+DANGER = QColor("#b9473f")              # red ink: the close button, a sync error
 BACKDROP = PAPER
 PANEL_SOLID = SHEET.name()
 MENU = SHEET.name()
@@ -177,17 +177,6 @@ QMenu[glassDark="true"]::separator {{ background: rgba(255, 255, 255, 0.25); }}
 QSlider[glassDark="true"]::groove:horizontal {{ background: rgba(255, 255, 255, 0.25); }}
 QSlider[glassDark="true"]::sub-page:horizontal {{ background: {ON_DARK.name()}; }}
 QLineEdit[onDark="true"] {{ color: {ON_DARK.name()}; background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.38); }}
-QDateEdit {{
-    background: rgba(58, 55, 51, 0.06); border: 1px solid {BORDER}; border-radius: 9px; padding: 5px 8px;
-}}
-QDateEdit:focus {{ border: 1px solid {accent_rgba(0.7)}; }}
-QDateEdit::drop-down {{ width: 0; border: none; }}
-QCalendarWidget QWidget {{ alternate-background-color: {MENU}; }}
-QCalendarWidget QToolButton {{ color: {TEXT.name()}; padding: 4px 8px; }}
-QCalendarWidget QAbstractItemView {{
-    background: {MENU}; selection-background-color: {ACCENT.name()}; selection-color: {SHEET.name()}; outline: none;
-}}
-QCalendarWidget QWidget#qt_calendar_navigationbar {{ background: {MENU}; }}
 
 /* Breadcrumb */
 QPushButton#crumb {{

@@ -734,30 +734,19 @@ class LibraryView(QWidget):
         main.addLayout(header)
         main.addWidget(self.pages, 1)
 
+        # the right side: recently opened (the gap before it can be dragged: how wide it is)
         self.recent_panel = RecentPanel(self)
-        # the right side: the planner (deadlines / this folder's to-dos) above, recently opened below
-        from reed.planner import Planner, PlannerPanel
-        self.planner = Planner()
-        self.planner_panel = PlannerPanel(self, self.planner)
-        # both gaps can be dragged: how wide the right side is, and where the two panels meet
-        self.side_split = Splitter(Qt.Vertical)
-        self.side_split.addWidget(self.planner_panel)
-        self.side_split.addWidget(self.recent_panel)
         self.main_split = Splitter(Qt.Horizontal)
         self.main_split.addWidget(main_box)
-        self.main_split.addWidget(self.side_split)
+        self.main_split.addWidget(self.recent_panel)
         self.main_split.setStretchFactor(0, 1)
         self.main_split.setStretchFactor(1, 0)
         main_box.setMinimumWidth(420)
-        for panel in (self.planner_panel, self.recent_panel):      # (a splitter takes its limits from what's in it)
-            panel.setMinimumSize(240, 150)
-            panel.setMaximumWidth(620)
+        self.recent_panel.setMinimumSize(240, 150)      # (a splitter takes its limits from what's in it)
+        self.recent_panel.setMaximumWidth(620)
         if not self.main_split.restoreState(settings.value("split_main", b"")):
             self.main_split.setSizes([1000, 300])
-        if not self.side_split.restoreState(settings.value("split_side", b"")):
-            self.side_split.setSizes([1, 1])
         self.main_split.splitterMoved.connect(lambda *_: settings.setValue("split_main", self.main_split.saveState()))
-        self.side_split.splitterMoved.connect(lambda *_: settings.setValue("split_side", self.side_split.saveState()))
         outer = QHBoxLayout(self)
         outer.setContentsMargins(4, 16, 14, 14)
         outer.addWidget(self.main_split)
@@ -834,7 +823,6 @@ class LibraryView(QWidget):
         self.pages.setCurrentWidget(self.board_scroll)
         self._update_header()
         self.recent_panel.refresh()
-        self.planner_panel.set_folder(fid)
         self.setFocus()
 
     def go_home(self):
@@ -845,7 +833,6 @@ class LibraryView(QWidget):
         self._run_search()
         self._update_header()
         self.recent_panel.refresh()
-        self.planner_panel.set_folder(None)
         self.setFocus()
 
     def go_up(self) -> bool:
@@ -863,7 +850,6 @@ class LibraryView(QWidget):
         for b in self.folder_actions:
             b.setVisible(folder is not None)
         self.title.setText(folder["name"] if folder else "Library")
-        self.planner_panel.refresh_soon()                 # (the to-do list shows the folder's name)
         self.title_emoji.setText(folder.get("emoji", "") if folder else "")
         self.title_emoji.setVisible(bool(folder and folder.get("emoji")))
         QTimer.singleShot(0, self.retint)              # once the header is laid out again
@@ -908,7 +894,7 @@ class LibraryView(QWidget):
         # glass panels: what's inside them turns white where the picture behind them is dark
         backdrop = getattr(self.window(), "backdrop", None)
         on_picture = backdrop is not None and backdrop.has_picture()
-        for panel in list(self.board.columns) + [self.planner_panel, self.recent_panel]:
+        for panel in list(self.board.columns) + [self.recent_panel]:
             panel.setProperty("glass", on_picture)       # what's painted inside decides its own colour (theme.text)
             # labels, buttons and fields each look at the picture right behind themselves
             for w in panel.findChildren(QWidget):
@@ -1066,8 +1052,6 @@ class LibraryView(QWidget):
         msg += f"\n\nThis moves {self.store.folder_dir(folder)} to the trash."
         if QMessageBox.question(self, "Delete folder", msg) == QMessageBox.Yes:
             self.store.delete_folder(fid)
-            if self.planner.data["todos"].pop(fid, None) is not None:      # its to-do list goes with it
-                self.planner.save()
             self._report_trash_failures()
 
     def add_files(self):

@@ -40,5 +40,5 @@ for t in tests/test_*.py; do .venv/bin/python -m unittest tests.$(basename $t .p
   `./make-server.sh`, then upload `reed-server.zip` to its Homedroid deployment (start command
   `python3 -m reed.syncd --data /root/reed-server`). Names Android can't store (`: ? * " < > | \`) get look-alike
   characters (`syncengine.safe_name`).
-- Your data, not part of this folder: books in `~/Documents/reed/`, the library layout and planner in
+- Your data, not part of this folder: books in `~/Documents/reed/`, the library layout (and `planner.json`, the tablet's deadlines and to-dos, which the PC only passes on when it syncs) in
   `~/.local/share/reed/`, settings in `~/.config/reed/reed.conf`, thumbnails in `~/.cache/reed/`.
