@@ -9,8 +9,8 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, Q
                                QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from reed import anim, icons, outline, theme
-from reed.frames import Menu
-from reed.board import CHECK_W, InAppDrag, _Draggable, paint_box, paint_check
+from reed.frames import Menu, paint_box
+from reed.board import CHECK_W, HOVER, InAppDrag, _Draggable, paint_check
 from reed.formats import dialog_filter, display_name, is_supported
 from reed.folderstyle import paint_folder
 from reed.reader import doc_key, is_done, set_done
@@ -27,16 +27,10 @@ def natural_key(name: str):
 
 
 class DragHost:
-    """Mixin: run a drag and apply the resulting change only once the drag is over."""
+    """Mixin: lists whose rows can be dragged out (onto a star or into a box)."""
 
     def start_drag(self, widget, payload, hotspot, actions=Qt.MoveAction):
         InAppDrag(self, widget, payload, hotspot, actions)
-
-    def run_drop(self, action):
-        if getattr(self, "_dragging", False):
-            self._deferred = action
-        else:
-            QTimer.singleShot(0, action)
 
 
 # ---------------------------------------------------------------------- recently opened
@@ -73,7 +67,7 @@ class RecentRow(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.accent(0.09))
+            p.setBrush(HOVER)
             p.drawRoundedRect(r, 10, 10)
         thumb = QRectF(8, (r.height() - 44) / 2, THUMB_W, 44)
         paint_thumb(p, thumb, self.board.view.thumbs.get(self.path))
@@ -338,7 +332,7 @@ class SearchRow(_Draggable):
         r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.accent(0.09))
+            p.setBrush(HOVER)
             p.drawRoundedRect(r, 10, 10)
         icon = QRectF(10, 6, 42, r.height() - 12)
         if self.kind == "folder":
@@ -439,6 +433,7 @@ class LibraryView(QWidget):
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
+        self.setProperty("night", True)          # (night-look fields, buttons and scrollbars inside: theme, outline)
         self.settings = settings
         self.store = Store()
         self.thumbs = Thumbnails(self)

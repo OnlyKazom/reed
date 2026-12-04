@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QInputDialog, QLabel, QMess
 
 from reed import anim, outline, theme
 from reed.formats import display_name, is_supported
-from reed.frames import Menu
+from reed.frames import Menu, paint_box
 from reed.thumbs import paint_thumb
 
 MIME = "application/x-reed-item"
@@ -243,7 +243,7 @@ def paint_check(p: QPainter, r: QRectF, done: bool, hover: bool, path: str = Non
         _ring(p, c, 6 + 11 * ring, 0.5 + 2.0 * (1 - ring), 0.6 * (1 - ring))
         pop = anim.out_back(min(1.0, t / 0.5))
         p.setPen(Qt.NoPen)
-        p.setBrush(theme.accent(0.24 * (1 - max(0.0, (t - 0.55) / 0.45))))
+        p.setBrush(theme.accent_white(0.24 * (1 - max(0.0, (t - 0.55) / 0.45))))
         p.drawEllipse(c, 10 * pop, 10 * pop)
         _tick(p, c, anim.out_cubic((t - 0.06) / 0.5), 1 + 0.22 * (1 - anim.out_cubic(t / 0.7)))
         return True
@@ -605,15 +605,6 @@ class ColumnWidget(QFrame):
 
     def drop_action(self, payload, pos):
         return self.board.drop_action(self, payload, pos)
-
-
-def paint_box(p: QPainter, r: QRectF):
-    """A box on the night sky: dark glass (a star or two may glimmer through) with a thin smooth white edge."""
-    p.setRenderHint(QPainter.Antialiasing)
-    path = QPainterPath()
-    path.addRoundedRect(r.adjusted(1, 1, -1, -1), 12, 12)
-    p.fillPath(path, QColor(15, 18, 23, 242))
-    p.strokePath(path, QPen(QColor(255, 255, 255, 150), 1.2))
 
 
 class FolderBoxes(QObject):

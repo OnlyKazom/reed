@@ -12,7 +12,7 @@ from functools import lru_cache
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QColor, QFontMetrics, QFontMetricsF, QIcon, QPainter, QPainterPath, QPainterPathStroker, QPalette, QPen, QPixmap,
                            QRegion)
-from PySide6.QtWidgets import (QAbstractSpinBox, QLineEdit, QProxyStyle, QStyle, QStyleOptionMenuItem, QStyledItemDelegate,
+from PySide6.QtWidgets import (QAbstractSpinBox, QDialog, QLineEdit, QProxyStyle, QStyle, QStyleOptionMenuItem, QStyledItemDelegate,
                                QStyleOptionViewItem, QWidget)
 
 from reed import theme
@@ -154,6 +154,15 @@ def line(p: QPainter, path: QPainterPath, width: float, color=None, dash=None):
 
 # ---------------------------------------------------------------------- Qt's own widgets
 
+def is_night(w) -> bool:
+    """Is w in the library's night look (inside something marked "night", or a dialog), not on the reader's paper?"""
+    while w is not None:
+        if w.property("night") or isinstance(w, QDialog):
+            return True
+        w = w.parentWidget()
+    return False
+
+
 class Style(QProxyStyle):
     """Fusion, with outlined text in labels, buttons and menus (menus are drawn here entirely: Qt draws their
     text without going through drawItemText)."""
@@ -199,13 +208,13 @@ class Style(QProxyStyle):
 
     def drawControl(self, el, opt, p, w=None):
         if el == QStyle.CE_MenuItem:
-            self._menu_item(opt, p)
+            self._menu_item(opt, p, is_night(w))
             return
         if el == QStyle.CE_MenuEmptyArea:
             return
         super().drawControl(el, opt, p, w)
 
-    def _menu_item(self, opt, p):
+    def _menu_item(self, opt, p, night=False):
         r = QRectF(opt.rect)
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
@@ -219,7 +228,8 @@ class Style(QProxyStyle):
         if enabled and opt.state & QStyle.State_Selected:
             path = QPainterPath()
             path.addRoundedRect(r, 6, 6)
-            p.fillPath(path, QColor(0, 0, 0, 46))               # hovered: a darker wash behind the white text
+            # hovered: a lighter wash on reed's night menus, a darker one on Qt's own paper ones
+            p.fillPath(path, QColor(255, 255, 255, 26) if night else QColor(0, 0, 0, 46))
         left = r.left() + 12
         if opt.menuHasCheckableItems:
             if opt.checked:
@@ -276,8 +286,12 @@ class Field(QObject):
             box = QPainterPath()
             box.addRoundedRect(QRectF(e.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 9, 9)
             focus = e.hasFocus()
-            p.fillPath(box, theme.accent(0.09 if focus else 0.06))
-            p.strokePath(box, QPen(theme.accent(0.7 if focus else 0.22), 1))
+            if is_night(e):                                        # on the night sky / in a night box
+                p.fillPath(box, QColor(0, 0, 0, 150 if focus else 120))
+                p.strokePath(box, QPen(QColor(255, 255, 255, 170 if focus else 70), 1))
+            else:
+                p.fillPath(box, theme.accent(0.09 if focus else 0.06))
+                p.strokePath(box, QPen(theme.accent(0.7 if focus else 0.22), 1))
         _around(p, QPointF(), _silhouette(pm))
         p.drawPixmap(QPoint(), pm)
         p.end()

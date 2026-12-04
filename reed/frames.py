@@ -1,6 +1,8 @@
-"""Hand-drawn frames: sheets of paper with ink outlines that aren't quite straight.
+"""Frames. In the library (and its menus, dialogs, the F1 sheet): night boxes, dark glass with a thin smooth white
+edge (paint_box, NightFrame, Menu). In the reader: hand-drawn sheets of paper with ink outlines that aren't quite
+straight (Frame).
 
-Each outline is a rounded rectangle whose edge wobbles a little, smoothly, plus a second fainter pencil
+Each paper outline is a rounded rectangle whose edge wobbles a little, smoothly, plus a second fainter pencil
 line that doesn't quite follow the first, as when an outline is drawn over a sketch. The wobble is seeded
 by the frame's kind and size, so a frame looks the same every time it's painted. Colours come from reed.theme.
 """
@@ -11,7 +13,7 @@ from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QMenu, QSplitter, QSplitterHandle
+from PySide6.QtWidgets import QFrame, QMenu
 
 from reed import theme
 
@@ -72,7 +74,16 @@ def glass_rim(p: QPainter, r: QRectF, radius: float):
 
 
 # kind: corner radius. How solid they all are: theme.panel_opacity
-SHEETS = {"panel": 12, "menu": 9, "side": 14}
+SHEETS = {"panel": 12}
+
+
+def paint_box(p: QPainter, r: QRectF, radius: float = 12):
+    """A box on the night sky: dark glass (a star or two may glimmer through) with a thin smooth white edge."""
+    p.setRenderHint(QPainter.Antialiasing)
+    path = QPainterPath()
+    path.addRoundedRect(r.adjusted(1, 1, -1, -1), radius, radius)
+    p.fillPath(path, QColor(15, 18, 23, 242))
+    p.strokePath(path, QPen(QColor(255, 255, 255, 150), 1.2))
 
 
 def blurred(img: QImage, radius: float) -> QImage:
@@ -107,59 +118,28 @@ class Frame(QFrame):
             paint(self, self.frame_kind)
 
 
-class Splitter(QSplitter):
-    """A splitter whose handle is just the gap between two panels: it shows a slim pill in the frame
-    colour while you point at it or drag it."""
+class NightFrame(QFrame):
+    """A QFrame drawn as a night box. Things inside it (fields, buttons, scrollbars) take their night look
+    from the "night" property (theme.stylesheet, outline.Field)."""
 
-    def __init__(self, orientation, parent=None):
-        super().__init__(orientation, parent)
-        self.setHandleWidth(14)
-        self.setChildrenCollapsible(False)
-
-    def createHandle(self):
-        return _SplitterHandle(self.orientation(), self)
-
-
-class _SplitterHandle(QSplitterHandle):
-    def __init__(self, orientation, parent):
-        super().__init__(orientation, parent)
-        self.setAttribute(Qt.WA_Hover)
-        self._down = False
-
-    def mousePressEvent(self, event):
-        self._down = True
-        super().mousePressEvent(event)
-
-    def mouseReleaseEvent(self, event):
-        self._down = False
-        super().mouseReleaseEvent(event)
-        self.update()
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setProperty("night", True)
 
     def paintEvent(self, event):
-        if not (self.underMouse() or self._down):
-            return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(theme.accent(0.85 if self._down else 0.5))
-        r = QRectF(self.rect())
-        if self.orientation() == Qt.Horizontal:
-            h = min(56.0, r.height())
-            p.drawRoundedRect(QRectF(r.center().x() - 2, r.center().y() - h / 2, 4, h), 2, 2)
-        else:
-            w = min(56.0, r.width())
-            p.drawRoundedRect(QRectF(r.center().x() - w / 2, r.center().y() - 2, w, 4), 2, 2)
+        paint_box(QPainter(self), QRectF(self.rect()))
 
 
 class Menu(QMenu):
-    """A popup menu with smooth rounded corners (the window itself is see-through)."""
+    """A popup menu: a night box with smooth rounded corners (the window itself is see-through)."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setProperty("reedMenu", True)
+        self.setProperty("night", True)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
 
     def paintEvent(self, event):
-        paint(self, "menu")
+        paint_box(QPainter(self), QRectF(self.rect()), 10)
         super().paintEvent(event)

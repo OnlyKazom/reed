@@ -1,10 +1,11 @@
 """Colors and the application stylesheet.
 
-Sketchbook: ink on paper, after the quiet hand-drawn look of Tsukumizu's manga. The window is a starry night
-sky (reed.space); bars, panels, columns and menus are sheets of paper with
-slightly uneven ink outlines (reed.frames draws them); what's checked or dropped onto gets grey screentone
-dots, what's hovered a light pencil wash. Folders keep their colours as soft washes inside ink lines
-(folderstyle). The font is the system's (Plasma's font settings), so Arabic and Latin text match the desktop.
+The window is a starry night sky (reed.space). The library, its menus and dialogs and the F1 sheet are "night":
+dark glass boxes with a thin white edge (frames.paint_box); widgets inside anything with the "night" property
+(and in dialogs) get the night rules at the end of the stylesheet. The reader's bars are still sheets of paper
+with slightly uneven ink outlines (frames.Frame), with grey screentone dots for what's checked and a light
+pencil wash for what's hovered. All text is white with a thin black outline (reed.outline). The font is the
+system's (Plasma's font settings), so Arabic and Latin text match the desktop.
 """
 import os
 
@@ -19,8 +20,7 @@ TEXT = QColor("#ffffff")               # all text is white with a thin black out
 TEXT_DIM = QColor("#d9d4ca")            # quieter text (counts, hints): a light grey, outlined the same way
 OUTLINE = QColor("#000000")
 DANGER = QColor("#b9473f")              # red ink: the close button, a sync error
-BACKDROP = PAPER
-PANEL_SOLID = SHEET.name()
+NIGHT = QColor(15, 18, 23)              # night boxes and dialogs (frames.paint_box)
 HOVER = "rgba(58, 55, 51, 0.07)"
 PRESSED = "rgba(58, 55, 51, 0.13)"
 BORDER = "rgba(58, 55, 51, 0.22)"
@@ -110,7 +110,6 @@ QToolButton#winClose:pressed {{ background: rgba(160, 56, 50, 0.95); }}
 
 QLabel#docTitle {{ font-weight: 600; padding: 0 6px; }}
 QLabel#dim {{ color: {TEXT_DIM.name()}; }}
-QLabel#heading {{ font-size: 20pt; font-weight: 600; }}
 QLabel#panelTitle {{ font-weight: 600; font-size: 11pt; }}
 QLabel#emptyHint {{ color: {TEXT_DIM.name()}; font-size: 12pt; }}
 QLabel#helpHeading {{ font-weight: 600; font-size: 12pt; padding-bottom: 4px; }}
@@ -122,15 +121,6 @@ QLineEdit {{
     selection-background-color: {ACCENT.name()}; selection-color: {SHEET.name()};
 }}
 QLineEdit#pageField {{ padding: 4px 4px; }}
-
-/* Breadcrumb */
-QPushButton#crumb {{
-    background: transparent; border: none; border-radius: 8px; padding: 5px 9px;
-    font-size: 11pt; color: {TEXT_DIM.name()};
-}}
-QPushButton#crumb:hover {{ background: {accent_rgba(0.12)}; color: {TEXT.name()}; }}
-QPushButton#crumb[current="true"] {{ color: {TEXT.name()}; font-weight: 600; }}
-QPushButton#crumb[dropTarget="true"] {{ background: {accent_rgba(0.3)}; }}
 
 QPushButton {{
     background: {accent_rgba(0.07)}; border: 1px solid {accent_rgba(0.16)};
@@ -172,11 +162,22 @@ QScrollBar::handle:horizontal {{
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
-QSlider::groove:horizontal {{ height: 4px; background: rgba(58,55,51,0.15); border-radius: 2px; }}
-QSlider::sub-page:horizontal {{ background: {ACCENT.name()}; border-radius: 2px; }}
-QSlider::handle:horizontal {{
-    background: {SHEET.name()}; border: 1.5px solid {INK.name()}; width: 14px; height: 14px; margin: -5px 0; border-radius: 7px;
-}}
+QDialog, QMessageBox, QInputDialog, QFileDialog {{ background: {NIGHT.name()}; }}
 
-QDialog, QMessageBox, QInputDialog, QFileDialog {{ background: {PANEL_SOLID}; }}
+/* night: the library, its menus, dialogs, the F1 sheet (white washes instead of ink ones) */
+*[night="true"] QPushButton, QDialog QPushButton {{
+    background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.22);
+}}
+*[night="true"] QPushButton:hover, QDialog QPushButton:hover {{ background: rgba(255, 255, 255, 0.14); }}
+*[night="true"] QPushButton:default, QDialog QPushButton:default {{
+    background-image: none; background-color: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.6);
+}}
+*[night="true"] QPushButton#ghost {{ background: transparent; border: none; }}
+*[night="true"] QPushButton#ghost:hover {{ background: rgba(255, 255, 255, 0.10); }}
+*[night="true"] QToolButton:hover, QDialog QToolButton:hover {{ background: rgba(255, 255, 255, 0.10); }}
+*[night="true"] QScrollBar::handle:vertical, *[night="true"] QScrollBar::handle:horizontal,
+QDialog QScrollBar::handle:vertical {{ background: rgba(255, 255, 255, 0.18); }}
+*[night="true"] QScrollBar::handle:vertical:hover {{ background: rgba(255, 255, 255, 0.35); }}
+*[night="true"] QProgressBar, QDialog QProgressBar {{ background: rgba(255, 255, 255, 0.14); }}
+*[night="true"] QProgressBar::chunk, QDialog QProgressBar::chunk {{ background: #ffffff; }}
 """

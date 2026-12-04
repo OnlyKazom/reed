@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainW
                                QProgressBar, QStackedWidget, QVBoxLayout, QWidget)
 
 from reed import convert, icons, theme
-from reed.frames import Frame
+from reed.frames import NightFrame
 from reed.formats import display_name, needs_conversion
 from reed.help import HelpOverlay
 from reed.library import LibraryView
@@ -17,7 +17,7 @@ from reed.space import Sky
 from reed.transition import Transition
 
 
-class BusyPill(Frame):
+class BusyPill(NightFrame):
     """A small floating note shown while a slide deck is being prepared."""
 
     def __init__(self, parent):

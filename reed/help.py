@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from reed.frames import Frame
+from reed.frames import NightFrame
 
 
 READER = [
@@ -33,7 +33,7 @@ LIBRARY = [
     ("Move around  ·  zoom", "Drag empty space  ·  mouse wheel (Ctrl+wheel over a box)"),
     ("Reopen last file", "Mouse forward"),
     ("Cancel preparing a slide deck", "Esc  ·  Mouse back"),
-    ("Sync now  ·  sync settings", "Click the sync button  ·  right-click it"),
+    ("Sync now  ·  sync settings", "Click the sync star  ·  hold it (or right-click)"),
     ("Open a file from disk", "Ctrl+O"),
     ("New star (folder)", "Ctrl+Shift+N  ·  right-click empty space"),
     ("Add a column  ·  rename  ·  colour", "Right-click a star"),
@@ -75,7 +75,7 @@ class HelpOverlay(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.hide()
-        panel = Frame("panel")
+        panel = NightFrame()
         cols = QHBoxLayout(panel)
         cols.setContentsMargins(28, 24, 28, 24)
         cols.setSpacing(40)
@@ -106,7 +106,7 @@ class HelpOverlay(QWidget):
         self.setFocus()
 
     def paintEvent(self, event):
-        QPainter(self).fillRect(self.rect(), QColor(58, 55, 51, 70))      # a pencil-grey veil over the window
+        QPainter(self).fillRect(self.rect(), QColor(0, 0, 0, 120))         # a dark veil over the window
 
     def mousePressEvent(self, event):
         self.hide()

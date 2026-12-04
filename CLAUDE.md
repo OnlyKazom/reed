@@ -31,9 +31,9 @@ The tablet app is `../reed-android` (its own git repo, own `CLAUDE.md`). Human s
 | `reed/thumbs.py` | First-page thumbnails (own worker process), cached in `~/.cache/reed/thumbs` | in `data/AppData.kt` |
 | `reed/formats.py` | Which file types open (single source of truth) | `data/Formats.kt` |
 | `reed/convert.py` | PowerPoint/ODP → PDF via headless LibreOffice (desktop only) | — |
-| `reed/theme.py` | Colours (SPACE, PAPER/SHEET/INK, `accent`), global stylesheet (QSS), screentone `tone()`, `panel_opacity` | `ui/Theme.kt` |
-| `reed/frames.py` | Hand-drawn paper sheets / glass panels (`Frame`, `Menu`, `Splitter`) | `ui/Sketch.kt`, `ui/Components.kt` |
-| `reed/outline.py` | White text with black outline everywhere (`text()` — one-line text is cached as ready-made pictures, `Style`, `Field`, `Items`) | `ui/Outline.kt` |
+| `reed/theme.py` | Colours (SPACE, NIGHT, PAPER/SHEET/INK, `accent`), global stylesheet (QSS; the `night` rules at its end), screentone `tone()`, `panel_opacity` (reader paper) | `ui/Theme.kt` |
+| `reed/frames.py` | Night look: `paint_box` (dark glass + thin white edge: boxes, recents list, menus), `NightFrame` (F1 sheet, busy pill), `Menu`. Reader look: hand-drawn paper `Frame`, `glass_rim`, `blurred` | `ui/Sketch.kt`, `ui/Components.kt` |
+| `reed/outline.py` | White text with black outline everywhere (`text()` — one-line text is cached as ready-made pictures, `Style`, `Field`, `Items`); `is_night(w)` picks night or paper looks for fields and menu hovers | `ui/Outline.kt` |
 | `reed/icons.py` | Inline-SVG line icons (with the black edge) | `ui/Icons.kt` |
 | `reed/folderstyle.py` | Drawing a folder icon (search results only now) | in `ui/LibraryScreen.kt` |
 | `reed/anim.py`, `transition.py`, `tooltip.py`, `help.py` | Animation helpers, library↔reader zoom-crossfade, hover labels, F1 shortcut sheet | — |
@@ -47,6 +47,9 @@ Desktop-only: PowerPoint, hover toolbar + window buttons, column drag-widths, in
 ## Rules that bite
 
 - Frame/glass-styled widgets get their look through `objectName` rules in `theme.stylesheet()`, not inline `setStyleSheet`.
+- Two looks: the library and everything it opens (menus, dialogs, F1 sheet) is **night** — mark a container with
+  `setProperty("night", True)` (before its children are made) and its buttons/scrollbars/fields follow; dialogs are night
+  automatically. The reader's bars stay paper — don't restyle the reader unless the user asks.
 - Never put a `background` in a QMenu QSS rule (Qt then bypasses `outline.Style` and the outline disappears).
 - Never rebuild board widgets while a drag from them is running; store changes wait until the drag ends.
 - Box widgets are never hidden while their star is open: they're parked at `starmap.PARK` (hiding one ends a drag from it).
