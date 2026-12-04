@@ -37,6 +37,8 @@ BOX_FROM_STAR = 80            # from a star to its first box (px at zoom 1)
 BOX_GAP = 24                  # between boxes in a row
 BOX_RISE = 30                 # a box's top sits this far above its star
 OPEN_MS, CLOSE_MS = 380, 260
+GAP = 22                      # kept clear between stars (with their names) and boxes (px at zoom 1)
+SETTLE_MS = 220               # something that had to make room glides to its new place
 PARK = QPoint(-40000, -40000)  # where box widgets wait while the map shows pictures of them
 EDGE = 36                     # holding a dragged file this close to the map's edge moves the map…
 EDGE_SPEED = 9                # …this many px per frame right at the edge (much less further in)
@@ -86,7 +88,7 @@ class StarMap(QWidget):
         self._edge_timer = QTimer(self, interval=16)
         self._edge_timer.timeout.connect(self._edge_step)
         self._zoom_anim = None
-        self._pan_anim = None
+        self._settle = None                 # (animation, {thing: (from, to)}) while things glide apart
         self._regrab = QTimer(self, singleShot=True, interval=200)      # pictures again, sharp for this zoom
         self._regrab.timeout.connect(self._regrab_pictures)
         view.thumbs.ready.connect(lambda _: self._regrab.start() if self._showing_pictures() else None)
@@ -124,6 +126,7 @@ class StarMap(QWidget):
                 self.pos_of[f["id"]] = QPointF(x, y)
             except ValueError:
                 self.place(f["id"], self.free_spot())
+        self._apply(self._clear_spot([("star", f["id"]) for f in folders]))     # (none on top of another)
         if self.hover not in ids:
             self.hover = None
         self._refresh_boxes()
@@ -176,8 +179,6 @@ class StarMap(QWidget):
             self.boards[fid] = b
             self._build(fid)
         self._animate(fid, 1.0, animate)
-        if animate:
-            self._glide_into_view(fid)
 
     def close_star(self, fid, animate=True):
         if fid not in self.opened:
@@ -199,7 +200,17 @@ class StarMap(QWidget):
             self.offsets.pop(gone, None)
             self.settings.remove(f"map/boxes/{gone}")
         self._sig[fid] = self._signature(fid)
-        self._place_new_boxes(fid)
+        fresh = self._place_new_boxes(fid)
+        if not before:                                  # just opened: its boxes find room among what's there
+            self._apply(self._clear_spot([("box", c.col_id) for c in b.columns]))
+        else:                                           # changed: new boxes find room, the rest push others aside
+            self._apply(self._clear_spot([("box", c) for c in fresh]))
+            moves = {}
+            for c in b.columns:                         # (one at a time: they push each other too)
+                if c.col_id not in fresh:
+                    for thing, d in self._make_room([("box", c.col_id)]).items():
+                        moves[thing] = moves.get(thing, QPointF()) + d
+            self._settle_moves(moves)
 
     def _signature(self, fid):
         folder = self.store.folder(fid)
@@ -233,19 +244,23 @@ class StarMap(QWidget):
         self._sig.pop(fid, None)
 
     def _place_new_boxes(self, fid):
-        """Boxes without a place yet: in a row going out from the star, away from the centre point."""
+        """Boxes without a place yet: where they were last time, or in a row going out from the star, away from
+        the centre point. Returns their column ids."""
         star = self.pos_of.get(fid, QPointF())
         right = star.x() >= 0
         x = BOX_FROM_STAR if right else -BOX_FROM_STAR
+        fresh = []
         for col in self.boards[fid].columns:
             w = col.width()
             if col.col_id not in self.offsets:
+                fresh.append(col.col_id)
                 try:
                     dx, dy = (float(v) for v in str(self.settings.value(f"map/boxes/{col.col_id}", "")).split(","))
                     self.offsets[col.col_id] = QPointF(dx, dy)
                 except ValueError:
                     self.offsets[col.col_id] = QPointF(x if right else x - w, -BOX_RISE)
             x = x + w + BOX_GAP if right else x - w - BOX_GAP
+        return fresh
 
     def _animate(self, fid, to, animate):
         old = self._anims.pop(fid, None)
@@ -356,49 +371,182 @@ class StarMap(QWidget):
         self.update()
 
     def box_dropped(self, col):
-        off = self.offsets[col.col_id]
-        self.settings.setValue(f"map/boxes/{col.col_id}", f"{off.x():.1f},{off.y():.1f}")
+        self._save_box(col.col_id)
+        self._settle_moves(self._clear_spot([("box", col.col_id)]))
 
-    def _glide_into_view(self, fid):
-        """Slide the map so a star's boxes are on screen (the star itself never leaves it)."""
-        star = self.to_screen(self.pos_of[fid])
-        r = QRectF(star, QSizeF(1, 1))
-        for col in self.boards[fid].columns:
-            r = r.united(QRectF(self.box_topleft(col), QSizeF(col.size()) * self.zoom))
-        m, w, h = 40, self.width() - self.right_inset, self.height()
+    def _save_box(self, col_id):
+        off = self.offsets[col_id]
+        self.settings.setValue(f"map/boxes/{col_id}", f"{off.x():.1f},{off.y():.1f}")
 
-        def shift(lo, hi, size, at):
-            d = size - m - hi if hi > size - m else 0.0
-            if lo + d < m:
-                d = m - lo                                  # too big to fit: show its start
-            return max(m - at, min(size - m - at, d))       # ...but keep the star on screen
+    # ------------------------------------------------------------------ keeping things apart
+    # Stars (with their names), open boxes and the centre point never overlap. Whatever you just put somewhere
+    # finds the nearest free spot (_clear_spot); a box that grew pushes what it now covers aside (_make_room).
+    # Things: ("star", folder id), ("box", column id), ("centre", None); rects in map units.
 
-        d = QPointF(shift(r.left(), r.right(), w, star.x()) if star.x() >= self.origin().x()
-                    else -shift(w - r.right(), w - r.left(), w, w - star.x()),
-                    shift(r.top(), r.bottom(), h, star.y()))
-        if d.manhattanLength() < 2:
+    def star_body(self, fid) -> QRectF:
+        """What a star takes up on the map: its rays and its name under them."""
+        c = self.pos_of[fid]
+        r = STAR * 2.6
+        f = QFont(self.font())
+        f.setPointSizeF(f.pointSizeF() * 1.4)
+        fm = QFontMetricsF(f)
+        w = max(2 * r, fm.horizontalAdvance(self.store.folder(fid)["name"]) + 8)
+        return QRectF(c.x() - w / 2, c.y() - r, w, r + LABEL_GAP + fm.height() + 4)
+
+    def _columns(self) -> dict:
+        """Column id → its box, for the stars that are open (closing ones are on their way out)."""
+        return {c.col_id: c for fid in self.opened if fid in self.boards for c in self.boards[fid].columns
+                if c.col_id in self.offsets}
+
+    def _rect(self, thing, cols) -> QRectF:
+        kind, key = thing
+        if kind == "star":
+            return self.star_body(key)
+        if kind == "box":
+            col = cols[key]
+            return QRectF(self.pos_of[col.board.fid] + self.offsets[key], QSizeF(col.size()))
+        return QRectF(-14, -14, 28, 28)
+
+    def _things(self, cols) -> list:
+        return ([("centre", None)] + [("star", f) for f in self.pos_of if self.store.folder(f) is not None]
+                + [("box", c) for c in cols])
+
+    @staticmethod
+    def _nearest_free(rect: QRectF, others) -> QPointF:
+        """The top left nearest rect's own where it overlaps none of others (GAP clear of each)."""
+        w, h = rect.width(), rect.height()
+        obs = [(o.left() - GAP, o.top() - GAP, o.right() + GAP, o.bottom() + GAP) for o in others]
+
+        def free(x, y):
+            return all(x >= r or x + w <= l or y >= b or y + h <= t for l, t, r, b in obs)
+
+        x0, y0 = rect.left(), rect.top()
+        if free(x0, y0):
+            return QPointF(x0, y0)
+        xs = {x0} | {r for l, t, r, b in obs} | {l - w for l, t, r, b in obs}
+        ys = {y0} | {b for l, t, r, b in obs} | {t - h for l, t, r, b in obs}
+        for _, x, y in sorted(((x - x0) ** 2 + (y - y0) ** 2, x, y) for x in xs for y in ys):
+            if free(x, y):
+                return QPointF(x, y)
+        return QPointF(x0, y0)
+
+    def _move(self, thing, d: QPointF, cols):
+        """Move a thing by d (a star alone: its open boxes stay where they are)."""
+        kind, key = thing
+        if kind == "box":
+            self.offsets[key] = self.offsets[key] + d
+        elif kind == "star":
+            self.pos_of[key] = self.pos_of[key] + d
+            for c in cols.values():
+                if c.board.fid == key:
+                    self.offsets[c.col_id] = self.offsets[c.col_id] - d
+
+    def _clear_spot(self, movers) -> dict:
+        """Each of movers (in turn) goes to the nearest spot clear of everything else. Returns {thing: d}."""
+        cols = self._columns()
+        moves = {}
+        for thing in movers:
+            if thing[0] == "box" and thing[1] not in cols:
+                continue
+            rect = self._rect(thing, cols)
+            others = [self._rect(t, cols) for t in self._things(cols) if t != thing]
+            d = self._nearest_free(rect, others) - rect.topLeft()
+            if not d.isNull():
+                self._move(thing, d, cols)
+                moves[thing] = moves.get(thing, QPointF()) + d
+        return moves
+
+    def _make_room(self, fixed) -> dict:
+        """What fixed things now cover moves aside, each to its nearest free spot. Returns {thing: d}."""
+        cols = self._columns()
+        moves = {}
+        for f in fixed:
+            if f[0] == "box" and f[1] not in cols:
+                continue
+            area = self._rect(f, cols).adjusted(-GAP + 1, -GAP + 1, GAP - 1, GAP - 1)
+            for thing in self._things(cols):
+                if thing == f or thing in fixed or thing[0] == "centre" or not area.intersects(self._rect(thing, cols)):
+                    continue
+                for d in self._clear_spot([thing]).values():
+                    moves[thing] = moves.get(thing, QPointF()) + d
+        return moves
+
+    def star_dropped(self, fid):
+        """A star let go: it moves clear of what it landed on, and so do its boxes (they came along)."""
+        cols = self._columns()
+        own = [("box", c) for c, col in cols.items() if col.board.fid == fid]
+        rect = self.star_body(fid)
+        others = [self._rect(t, cols) for t in self._things(cols) if t != ("star", fid) and t not in own]
+        d = self._nearest_free(rect, others) - rect.topLeft()
+        moves = {}
+        if not d.isNull():                                  # (its boxes come along this time)
+            self.pos_of[fid] = self.pos_of[fid] + d
+            moves[("star", fid)] = d
+        for thing, d2 in self._clear_spot(own).items():
+            moves[thing] = d2
+        self._settle_moves(moves, star_carries=fid)
+
+    def box_resized(self, col):
+        """A box got bigger or smaller (files came, a done bar opened, its edge was dragged): make room round it."""
+        if col.col_id in self._columns():
+            self._settle_moves(self._make_room([("box", col.col_id)]))
+
+    def _apply(self, moves):
+        """Moves already made: remember them (no animation)."""
+        for kind, key in moves:
+            if kind == "star":
+                self.place(key, self.pos_of[key])
+            elif kind == "box":
+                self._save_box(key)
+
+    def _settle_moves(self, moves, star_carries=None):
+        """Things already moved (moves: {thing: d}): show them gliding there from where they were."""
+        if not moves:
             return
-        self._stop_pan_glide()
-        a = QVariantAnimation(self, startValue=QPointF(self.pan), endValue=self.pan + d, duration=OPEN_MS)
+        self._finish_settle()
+        self._apply(moves)
+        if not self._anim_on():
+            self._place_live()
+            self.update()
+            return
+        # (a star that moved alone left its boxes where they were: their offsets changed the other way)
+        cols = self._columns()
+        start = {}
+        for thing, d in moves.items():
+            kind, key = thing
+            if kind == "star":
+                start[thing] = (self.pos_of[key] - d, self.pos_of[key])
+                if key != star_carries:
+                    for c in cols.values():
+                        if c.board.fid == key and ("box", c.col_id) not in moves:
+                            start[("box", c.col_id)] = (self.offsets[c.col_id] + d, self.offsets[c.col_id])
+            else:
+                start[thing] = (self.offsets[key] - d, self.offsets[key])
+        a = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=SETTLE_MS)
         a.setEasingCurve(QEasingCurve.OutCubic)
-        a.valueChanged.connect(self._glide_step)
-        a.finished.connect(self._save_view)
-        self._pan_anim = a
+        a.valueChanged.connect(self._settle_step)
+        a.finished.connect(self._finish_settle)
+        self._settle = (a, start)
+        self._settle_step(0.0)
         a.start()
 
-    def _glide_step(self, pan):
-        self.pan = QPointF(pan)
+    def _settle_step(self, t):
+        if self._settle is None:
+            return
+        for (kind, key), (a, b) in self._settle[1].items():
+            (self.pos_of if kind == "star" else self.offsets)[key] = a + (b - a) * t
         self._place_live()
         self.update()
 
-    def _stop_pan_glide(self):
-        if self._pan_anim is not None:
-            self._pan_anim.stop()
-            self._pan_anim = None
+    def _finish_settle(self):
+        if self._settle is not None:
+            a, _ = self._settle
+            self._settle_step(1.0)
+            self._settle = None
+            a.stop()
 
     def center_on(self, fid):
         """Bring a star (and the start of its boxes) into view."""
-        self._stop_pan_glide()
         at = self.pos_of.get(fid)
         if at is not None:
             want = QPointF((self.width() - self.right_inset) * (0.25 if at.x() >= 0 else 0.75), self.height() * 0.3)
@@ -563,7 +711,7 @@ class StarMap(QWidget):
     def mousePressEvent(self, event):
         if event.button() != Qt.LeftButton:
             return super().mousePressEvent(event)
-        self._stop_pan_glide()
+        self._finish_settle()
         pt = event.position()
         box = self.box_at(pt)
         fid = None if box is not None else self.star_at(pt)    # (a box over a star: the box)
@@ -598,6 +746,7 @@ class StarMap(QWidget):
         if self._moved:
             if fid:
                 self.place(fid, self.pos_of[fid])
+                self.star_dropped(fid)
             else:
                 self._save_view()
             self.setCursor(Qt.ArrowCursor)
@@ -612,7 +761,6 @@ class StarMap(QWidget):
             self._set_hover(None)
 
     def wheelEvent(self, event):
-        self._stop_pan_glide()
         at = event.position()
         if self.box_at(at) is not None and not event.modifiers() & Qt.ControlModifier:
             # over a box the wheel moves the map up and down (boxes can be long); elsewhere it zooms
@@ -702,6 +850,8 @@ class StarMap(QWidget):
         fid = self.store.add_folder(name, color)["id"]
         self.place(fid, spot)
         self.refresh()
+        self._apply(self._clear_spot([("star", fid)]))      # (not on top of something)
+        self.update()
 
     def add_column(self, fid):
         title = self._ask("Add column", "Column name:")

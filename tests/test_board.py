@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QApplication
 
 from reed import theme
 from reed.app import MainWindow
-from reed.starmap import PARK
+from reed.starmap import GAP, PARK
 
 app = QApplication.instance() or QApplication([])
 theme.apply(app)
@@ -261,6 +261,79 @@ class BoxesTest(unittest.TestCase):
         mouse(source, QEvent.MouseButtonRelease, self.at(source, self.map, QPointF(col.x() + 40, y)), Qt.LeftButton,
               Qt.NoButton)
         settle(300)
+
+    def assert_apart(self):
+        """No star (with its name), open box or the centre point overlaps another."""
+        cols = self.map._columns()
+        things = self.map._things(cols)
+        rects = [(t, self.map._rect(t, cols)) for t in things]
+        for i, (t1, a) in enumerate(rects):
+            for t2, b in rects[i + 1:]:
+                self.assertFalse(a.adjusted(-GAP + 1, -GAP + 1, GAP - 1, GAP - 1).intersects(b), f"{t1} and {t2} overlap")
+
+    def drag_header(self, col, d: QPointF):
+        header = col.layout().itemAt(0).widget()
+        grab = QPointF(header.mapToGlobal(QPoint(40, 10)))
+        for k, kind in enumerate((QEvent.MouseButtonPress, QEvent.MouseMove, QEvent.MouseMove, QEvent.MouseButtonRelease)):
+            g = grab + d * min(k, 2) / 2
+            QApplication.sendEvent(header, QMouseEvent(kind, header.mapFromGlobal(g), g,
+                                                       Qt.LeftButton if kind != QEvent.MouseMove else Qt.NoButton,
+                                                       Qt.NoButton if kind == QEvent.MouseButtonRelease else Qt.LeftButton,
+                                                       Qt.NoModifier))
+        settle(400)
+
+    def test_opening_a_star_leaves_the_view_where_it_was(self):
+        self.win.settings.setValue("animations", True)
+        self.map.close_star(self.fid, animate=False)
+        self.map.pan += QPointF(-700, 0)                    # (its boxes would open half off screen)
+        settle(100)
+        view = (QPointF(self.map.pan), self.map.zoom)
+        star = self.map.to_screen(self.map.pos_of[self.fid])
+        mouse(self.map, QEvent.MouseButtonPress, star, Qt.LeftButton)
+        mouse(self.map, QEvent.MouseButtonRelease, star, Qt.LeftButton, Qt.NoButton)
+        settle(800, until=lambda: self.map.live(self.fid))
+        self.assertEqual((self.map.pan, self.map.zoom), view)
+
+    def test_boxes_open_where_nothing_else_is(self):
+        self.map.close_star(self.fid, animate=False)
+        other = self.store.add_folder("Other")["id"]
+        settle(100)
+        first = self.map.pos_of[self.fid] + QPointF(120, 0)     # right where the first box would go
+        self.map.place(other, first)
+        self.map.open_star(self.fid, animate=False)
+        settle(200)
+        self.assertEqual(len(self.map._columns()), 2)
+        self.assert_apart()
+
+    def test_a_box_dropped_onto_another_moves_clear_of_it(self):
+        a, b = self.boxes.columns
+        self.drag_header(b, QPointF(a.pos() - b.pos()) + QPointF(30, 20))
+        self.assert_apart()
+        off = self.map.offsets[b.col_id]
+        self.assertEqual(self.win.settings.value(f"map/boxes/{b.col_id}"), f"{off.x():.1f},{off.y():.1f}")
+
+    def test_a_star_dropped_onto_a_box_moves_clear_of_it(self):
+        other = self.store.add_folder("Other")["id"]
+        settle(100)
+        box = self.boxes.columns[0]
+        drag_from = self.map.to_screen(self.map.pos_of[other])
+        target = QPointF(box.geometry().center())
+        mouse(self.map, QEvent.MouseButtonPress, drag_from, Qt.LeftButton)
+        for k in range(1, 6):
+            mouse(self.map, QEvent.MouseMove, drag_from + (target - drag_from) * k / 5)
+        mouse(self.map, QEvent.MouseButtonRelease, target, Qt.LeftButton, Qt.NoButton)
+        settle(400)
+        self.assert_apart()
+
+    def test_a_box_that_grows_pushes_the_one_below_aside(self):
+        a, b = self.boxes.columns
+        below = self.map.offsets[a.col_id] + QPointF(0, a.height() + GAP + 2)
+        self.map.offsets[b.col_id] = below
+        self.map._place_live()
+        self.assert_apart()
+        self.store.place_files(self.fid, make_pdfs("more", 5), 0, 0)
+        settle(600)
+        self.assert_apart()
 
     def test_a_recent_file_dragged_onto_a_star_lands_in_that_folder(self):
         path = os.path.join(SANDBOX, "recent one.pdf")

@@ -587,7 +587,10 @@ class ColumnWidget(QFrame):
     def event(self, event):
         done = super().event(event)
         if event.type() == QEvent.LayoutRequest:     # what's in it changed (a group's done bar came): fit it
+            before = self.size()
             self.adjustSize()
+            if self.size() != before:
+                self.board.map.box_resized(self)
             self.board.map.update()
         return done
 
@@ -667,11 +670,13 @@ class FolderBoxes(QObject):
         self.map.update()
         if done:
             self.settings.setValue(f"box_width/{col.col_id}", col.width())
+            self.map.box_resized(col)
 
     def reset_column(self, col):
         self.settings.remove(f"box_width/{col.col_id}")
         col.setFixedWidth(BOX_W)
         self.map.update()
+        self.map.box_resized(col)
 
     # ------------------------------------------------------------------ actions
 
