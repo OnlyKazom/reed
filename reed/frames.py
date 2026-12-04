@@ -57,16 +57,6 @@ def _sheet(p: QPainter, rect: QRectF, radius: float, opacity: float, seed: int):
     p.strokePath(outline, QPen(theme.accent(0.88), 1.35, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
 
 
-def _glass(p: QPainter, rect: QRectF, radius: float, widget, backdrop):
-    """Clear glass over the background picture: the picture behind, blurred (how strongly: Panel transparency),
-    no tint; a bright rim, brightest where the light catches it."""
-    r = rect.adjusted(1.5, 1.5, -1.5, -1.5)
-    path = QPainterPath()
-    path.addRoundedRect(r, radius, radius)
-    backdrop.paint_frost(p, widget, path)
-    glass_rim(p, r, radius)
-
-
 def glass_rim(p: QPainter, r: QRectF, radius: float):
     """The edge of a pane of glass: a faint shadow line around it, and a bright rim, brightest top left."""
     path = QPainterPath()
@@ -81,7 +71,7 @@ def glass_rim(p: QPainter, r: QRectF, radius: float):
     p.strokePath(path, QPen(rim, 1.3))
 
 
-# kind: corner radius. How solid they all are is yours to set: Settings → Panel transparency (theme.panel_opacity)
+# kind: corner radius. How solid they all are: theme.panel_opacity
 SHEETS = {"panel": 12, "menu": 9, "column": 12, "side": 14}
 
 
@@ -94,22 +84,11 @@ def blurred(img: QImage, radius: float) -> QImage:
     return QImage(im.tobytes(), img.width(), img.height(), 4 * img.width(), QImage.Format_RGBA8888).copy()
 
 
-def _backdrop_for(widget):
-    """The window background a library panel or menu lies over (a menu is a window of its own: look at its owner)."""
-    owner = widget.parentWidget() if widget.isWindow() else widget
-    return getattr(owner.window(), "backdrop", None) if owner is not None else None
-
-
 def paint(widget, kind: str):
     p = QPainter(widget)
     p.setRenderHint(QPainter.Antialiasing)
     rect = QRectF(widget.rect())
     if kind in SHEETS:
-        # the library's panels over a background picture are clear glass (the reader's float over the pages)
-        backdrop = _backdrop_for(widget) if kind in ("column", "side", "menu") else None
-        if backdrop is not None and backdrop.has_picture():
-            _glass(p, rect, SHEETS[kind], widget, backdrop)
-            return
         # (the reader's bars show the page blurred behind them: their paper is a little thinner)
         _sheet(p, rect, SHEETS[kind], theme.panel_opacity * getattr(widget, "paper_factor", 1.0), seed=zlib.crc32(f"{kind} {widget.width() // 7} {widget.height() // 7}".encode()) & 0xFFFF)
     elif kind == "group":                   # a group inside a column: just a faint pencil wash

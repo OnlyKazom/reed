@@ -1,9 +1,9 @@
-"""Main window: a paper (or picture) backdrop holding the library and the reader."""
+"""Main window: a starry sky (reed.space) holding the library and the reader."""
 import os
 import sys
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, Qt
-from PySide6.QtGui import QAction, QImage, QKeySequence, QPainter, QPixmap, QRegion
+from PySide6.QtGui import QAction, QKeySequence, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QProgressBar, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -11,95 +11,10 @@ from reed import convert, icons, theme
 from reed.frames import Frame
 from reed.formats import display_name, needs_conversion
 from reed.help import HelpOverlay
-from reed.library import LibraryView, background_path
+from reed.library import LibraryView
 from reed.reader import ReaderView
+from reed.space import Sky
 from reed.transition import Transition
-
-
-def frost_radius() -> float:
-    """How blurred the picture is behind glass panels (px): Panel transparency 0 % → 40, 70 % → 6."""
-    t = min(max(1 - theme.panel_opacity, 0.0), 0.7)
-    return 40 - t / 0.7 * 34
-
-
-class Backdrop(QWidget):
-    """The window's background: plain paper, or the picture you chose, at full strength, filling the window."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._picture = None
-        self._scaled = None
-        self._frost = None        # a much smaller copy: stretched back up it's the blur behind glassy panels
-        self.reload()
-
-    def reload(self):
-        # (through QImage: QPixmap(path) is cached by file name, and a new picture is saved under the same one)
-        pm = QPixmap.fromImage(QImage(background_path())) if os.path.exists(background_path()) else QPixmap()
-        self._picture = None if pm.isNull() else pm
-        self._scaled = self._frost = None
-        self.update()
-
-    def resizeEvent(self, event):
-        self._scaled = self._frost = None
-        super().resizeEvent(event)
-
-    def has_picture(self) -> bool:
-        return self._picture is not None
-
-    def rect_of(self, widget: QWidget) -> QRect:
-        """Where widget is over this background (a menu is a window of its own: by its place on screen)."""
-        if self.isAncestorOf(widget):
-            return QRect(widget.mapTo(self, QPoint(0, 0)), widget.size())
-        return QRect(self.mapFromGlobal(widget.mapToGlobal(QPoint(0, 0))), widget.size())
-
-    def refrost(self):
-        """The blur's strength changed (Panel transparency): work it out again."""
-        self._frost = None
-        self.update()
-
-    def paint_frost(self, p: QPainter, widget: QWidget, clip):
-        """Paint, into widget (with p, clipped to the path clip), the background picture behind it, blurred:
-        the glass of a see-through panel. Does nothing without a picture (plain paper looks the same blurred)."""
-        if self._picture is None or self.width() <= 0:
-            return
-        if self._frost is None:
-            self._frost = self._make_frost()
-        at = self.rect_of(widget).topLeft()
-        p.save()
-        p.setClipPath(clip)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.drawPixmap(QRect(-at.x(), -at.y(), self.width(), self.height()), self._frost)
-        p.restore()
-
-    def _make_frost(self) -> QPixmap:
-        """The picture as it covers the window, in device pixels, with a real Gaussian blur (frosted glass).
-        A strong blur is worked out on a smaller copy (after it there's no detail left that stretching could
-        lose); a light one at full size, so it never looks blocky."""
-        from PIL import Image, ImageFilter
-        dpr = self.devicePixelRatioF()
-        radius = frost_radius() * dpr
-        down = min(4.0, max(1.0, radius / 10))
-        w, h = max(8, round(self.width() * dpr / down)), max(8, round(self.height() * dpr / down))
-        big = self._picture.toImage().scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-        small = big.copy((big.width() - w) // 2, (big.height() - h) // 2, w, h).convertToFormat(QImage.Format_RGBA8888)
-        im = Image.frombuffer("RGBA", (w, h), bytes(small.constBits()), "raw", "RGBA", small.bytesPerLine(), 1)
-        im = im.filter(ImageFilter.GaussianBlur(radius=radius / down))
-        data = im.tobytes()
-        return QPixmap.fromImage(QImage(data, w, h, 4 * w, QImage.Format_RGBA8888).copy())
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        if self._picture is None:
-            p.fillRect(self.rect(), theme.PAPER)
-            return
-        dpr = self.devicePixelRatioF()
-        size = self.size() * dpr
-        if self._scaled is None or self._scaled.size() != size:       # cover the window, centred (once per size)
-            big = self._picture.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            self._scaled = big.copy((big.width() - size.width()) // 2, (big.height() - size.height()) // 2,
-                                    size.width(), size.height())
-            self._scaled.setDevicePixelRatio(dpr)
-        p.drawPixmap(0, 0, self._scaled)
 
 
 class BusyPill(Frame):
@@ -143,8 +58,7 @@ class MainWindow(QMainWindow):
         if geometry is not None:
             self.restoreGeometry(geometry)
 
-        theme.set_panel_opacity(1 - float(self.settings.value("panel_transparency", 1 - theme.panel_opacity)))
-        self.backdrop = Backdrop()
+        self.backdrop = Sky()
         self.setCentralWidget(self.backdrop)
         layout = QVBoxLayout(self.backdrop)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -159,10 +73,9 @@ class MainWindow(QMainWindow):
         self.transition.finished.connect(self._transition_done)
         self.stack.addWidget(self.transition)
         self._target = self.library
+        self.stack.currentChanged.connect(lambda _: self.backdrop.set_paused(self.stack.currentWidget() is not self.library))
 
         self.library.openRequested.connect(self.open_pdf)
-        self.library.panelTransparencyChanged.connect(self._set_panel_transparency)
-        self.library.pictureChanged.connect(self.backdrop.reload)
         self.reader.backRequested.connect(self.show_library)
         self.busy = BusyPill(self.backdrop)
         self._conversion = None
@@ -219,8 +132,8 @@ class MainWindow(QMainWindow):
         return self._grab_on_backdrop(self.library)
 
     def _grab_on_backdrop(self, w):
-        """A picture of w as it looks in the window: over the background picture, not over the plain window colour
-        grab() would put behind it (it flashed paper for a moment when a book opened or closed)."""
+        """A picture of w as it looks in the window: over the sky, not over the plain window colour grab() would
+        put behind it (it flashed paper for a moment when a book opened or closed)."""
         dpr = self.devicePixelRatioF()
         pm = QPixmap(w.size() * dpr)
         pm.setDevicePixelRatio(dpr)
@@ -319,13 +232,6 @@ class MainWindow(QMainWindow):
             recent = [p for p in (self.settings.value("recent", []) or []) if os.path.exists(p)]
             if recent:
                 self.open_pdf(recent[0])
-
-    def _set_panel_transparency(self, value: float):
-        theme.set_panel_opacity(1 - value)
-        self.settings.setValue("panel_transparency", value)
-        self.backdrop.refrost()
-        for w in QApplication.allWidgets():
-            w.update()
 
     # ------------------------------------------------------------------ syncing with the tablet
 

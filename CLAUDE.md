@@ -19,7 +19,8 @@ The tablet app is `../reed-android` (its own git repo, own `CLAUDE.md`). Human s
 
 | File | What it does | Tablet counterpart |
 |---|---|---|
-| `reed/app.py` | `MainWindow`: switches library ↔ reader, `Backdrop` (paper or background picture + frost blur), `BusyPill` | `MainActivity.kt` |
+| `reed/app.py` | `MainWindow`: switches library ↔ reader, `BusyPill` | `MainActivity.kt` |
+| `reed/space.py` | `Sky`: the window background, dark `theme.SPACE` with slowly drifting stars (repaints only round each star; paused while reading or when reed isn't the active window) | (not yet) |
 | `reed/library.py` | Library screen: home grid of folder cards, recently opened panel, search, header buttons, Settings menu | `ui/LibraryScreen.kt` |
 | `reed/board.py` | Inside a folder: columns → groups → numbered files, check marks, progress bars, all drag & drop (`InAppDrag`) | `ui/LibraryScreen.kt` (Board…), `ui/Drag.kt` |
 | `reed/store.py` | Library data: `library.json`, folders own their files in `~/Documents/reed/<folder>/`, trash, `sync()` adopts hand-added files | `data/LibraryStore.kt` |
@@ -29,9 +30,9 @@ The tablet app is `../reed-android` (its own git repo, own `CLAUDE.md`). Human s
 | `reed/thumbs.py` | First-page thumbnails (own worker process), cached in `~/.cache/reed/thumbs` | in `data/AppData.kt` |
 | `reed/formats.py` | Which file types open (single source of truth) | `data/Formats.kt` |
 | `reed/convert.py` | PowerPoint/ODP → PDF via headless LibreOffice (desktop only) | — |
-| `reed/theme.py` | Colours (PAPER/SHEET/INK, `accent`), global stylesheet (QSS), screentone `tone()`, `panel_opacity` | `ui/Theme.kt` |
+| `reed/theme.py` | Colours (SPACE, PAPER/SHEET/INK, `accent`), global stylesheet (QSS), screentone `tone()`, `panel_opacity` | `ui/Theme.kt` |
 | `reed/frames.py` | Hand-drawn paper sheets / glass panels (`Frame`, `Menu`, `Splitter`) | `ui/Sketch.kt`, `ui/Components.kt` |
-| `reed/outline.py` | White text with black outline everywhere (`text()`, `Style`, `Field`, `Items`) | `ui/Outline.kt` |
+| `reed/outline.py` | White text with black outline everywhere (`text()` — one-line text is cached as ready-made pictures, `Style`, `Field`, `Items`) | `ui/Outline.kt` |
 | `reed/icons.py` | Inline-SVG line icons (with the black edge) | `ui/Icons.kt` |
 | `reed/folderstyle.py` | Folder colour + emoji, drawing a folder, the customize dialog | in `ui/LibraryScreen.kt` |
 | `reed/anim.py`, `transition.py`, `tooltip.py`, `help.py` | Animation helpers, library↔reader zoom-crossfade, hover labels, F1 shortcut sheet | — |
@@ -54,5 +55,4 @@ Desktop-only: PowerPoint, hover toolbar + window buttons, column drag-widths, in
 ## User's data (not in this folder)
 
 Books `~/Documents/reed/`, layout `~/.local/share/reed/library.json` (+ `planner.json`, tablet-only, passed through
-by sync), settings `~/.config/reed/reed.conf`, thumbnails `~/.cache/reed/`, background picture
-`~/.local/share/reed/background`, sync login `~/.local/share/reed/sync/client.json`.
+by sync), settings `~/.config/reed/reed.conf`, thumbnails `~/.cache/reed/`, sync login `~/.local/share/reed/sync/client.json`.

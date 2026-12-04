@@ -30,8 +30,7 @@ One file at a time (each runs a hidden copy of reed in its own throwaway config,
 - Never rebuild board widgets while a drag started from them is running: store changes from internal drags
   wait until the drag is over (`InAppDrag`).
 - The look is "sketchbook": `theme.py` (paper and ink colours, stylesheet), `frames.py` (hand-drawn outlines),
-  `assets/tone*.png` (screentone dots). The window background is plain paper or a picture you choose (Settings),
-  kept as a copy in `~/.local/share/reed/background`.
+  `assets/tone*.png` (screentone dots). The window background is a starry night sky (`space.py`).
 - All text is white with a thin black outline (`outline.py`): `outline.text()` for what reed paints itself,
   `outline.Style` for Qt's labels, buttons and menus, `outline.Field` for line edits, `outline.Items` for the
   contents list. Icons get the same black edge (`icons.icon`). Nothing changes colour with what's behind it.

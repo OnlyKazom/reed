@@ -1,7 +1,7 @@
 """Colors and the application stylesheet.
 
-Sketchbook: ink on paper, after the quiet hand-drawn look of Tsukumizu's manga. The window is plain paper
-(or a picture you choose, washed over with paper); bars, panels, columns and menus are sheets of paper with
+Sketchbook: ink on paper, after the quiet hand-drawn look of Tsukumizu's manga. The window is a starry night
+sky (reed.space); bars, panels, columns and menus are sheets of paper with
 slightly uneven ink outlines (reed.frames draws them); what's checked or dropped onto gets grey screentone
 dots, what's hovered a light pencil wash. Folders keep their colours as soft washes inside ink lines
 (folderstyle). The font is the system's (Plasma's font settings), so Arabic and Latin text match the desktop.
@@ -11,7 +11,8 @@ import os
 from PySide6.QtGui import QBrush, QColor, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
 
-PAPER = QColor("#f3efe6")               # the window
+SPACE = QColor(31, 36, 42)              # the window: the dark blue-black of the night sky (reed.space)
+PAPER = QColor("#f3efe6")               # paper (menus, dialogs)
 SHEET = QColor("#fbf9f4")               # bars, panels, menus
 INK = QColor("#3a3733")                 # lines, icons, what's selected
 TEXT = QColor("#ffffff")               # all text is white with a thin black outline (reed.outline): readable on anything
@@ -24,13 +25,8 @@ HOVER = "rgba(58, 55, 51, 0.07)"
 PRESSED = "rgba(58, 55, 51, 0.13)"
 BORDER = "rgba(58, 55, 51, 0.22)"
 ACCENT = INK                            # marks what's hovered, selected or active
-panel_opacity = 0.88                   # how solid bars, panels, columns and menus are (Settings → Panel transparency)
+panel_opacity = 0.88                   # how solid bars, panels, columns and menus are
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
-
-
-def set_panel_opacity(value: float) -> None:
-    global panel_opacity
-    panel_opacity = max(0.3, min(1.0, value))
 
 
 def accent(alpha: float) -> QColor:
