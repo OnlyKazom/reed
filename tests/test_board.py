@@ -219,6 +219,23 @@ class BoxesTest(unittest.TestCase):
         settle(300)
         self.assertEqual(self.win.library.map.opened, {other})
 
+    def test_opening_draws_the_line_then_the_box_outline_then_whats_in_it(self):
+        from PySide6.QtCore import QRectF
+        from reed.starmap import FILL, GROW, TRACE, _part, _trace
+        at = lambda e: (_part(e, GROW), _part(e, TRACE), _part(e, FILL))
+        grow, trace, fill = at(0.15)
+        self.assertTrue(0 < grow < 1 and trace == 0 and fill == 0, "first the line grows out")
+        grow, trace, fill = at(0.5)
+        self.assertTrue(grow == 1 and 0 < trace < 1 and fill == 0, "then it runs round the box")
+        grow, trace, fill = at(0.85)
+        self.assertTrue(trace == 1 and 0 < fill < 1, "then what's in it fades in")
+        box = QRectF(100, 100, 200, 300)
+        start = QPointF(100, 120)
+        one, other = _trace(box, 12, start, 1.0)
+        self.assertEqual(one[0], start)
+        self.assertLess((one[one.size() - 1] - other[other.size() - 1]).manhattanLength(), 8, "both ways meet on the far side")
+        self.assertGreater(one[one.size() - 1].x(), 290)
+
     def test_zoomed_out_the_boxes_are_pictures_and_clicking_one_glides_back_to_full_size(self):
         empty = QPointF(8, self.map.height() - 8)
         self.assertIsNone(self.map.box_at(empty))

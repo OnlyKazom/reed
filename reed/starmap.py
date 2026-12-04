@@ -14,10 +14,11 @@ hidden, so they stay laid out and ready.
 """
 import json
 import math
+from functools import lru_cache
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, QSize, QSizeF, Qt, QTimer, QUrl, QVariantAnimation
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetricsF, QIcon, QPainter, QPainterPath, QPen, QPixmap, \
-    QRadialGradient
+    QPolygonF, QRadialGradient
 from PySide6.QtWidgets import QApplication, QColorDialog, QInputDialog, QWidget
 
 from reed import outline, theme
@@ -39,12 +40,47 @@ HOVER_MS = 160
 BOX_FROM_STAR = 80            # from a star to its first box (px at zoom 1)
 BOX_GAP = 24                  # between boxes in a row
 BOX_RISE = 30                 # a box's top sits this far above its star
-OPEN_MS, CLOSE_MS = 380, 260
+OPEN_MS, CLOSE_MS = 720, 480
+# opening, as parts of the way (closing runs it backwards): the line grows out to the box, then runs round
+# its outline both ways, then what's in it fades in
+GROW, TRACE, FILL = (0.0, 0.34), (0.28, 0.74), (0.66, 1.0)
 GAP = 22                      # kept clear between stars (with their names) and boxes (px at zoom 1)
 SETTLE_MS = 220               # something that had to make room glides to its new place
 PARK = QPoint(-40000, -40000)  # where box widgets wait while the map shows pictures of them
 EDGE = 36                     # holding a dragged file this close to the map's edge moves the map…
 EDGE_SPEED = 9                # …this many px per frame right at the edge (much less further in)
+
+
+def _part(e: float, span) -> float:
+    """How far along (0…1, eased) a part of the opening is when the whole is e along."""
+    t = min(1.0, max(0.0, (e - span[0]) / (span[1] - span[0])))
+    return 1 - (1 - t) ** 3
+
+
+def _along(path: QPainterPath, f: float) -> QPolygonF:
+    """The first f of path, as a line through points."""
+    length = path.length()
+    n = max(2, int(length * f / 4))
+    return QPolygonF([path.pointAtPercent(path.percentAtLength(length * f * k / n)) for k in range(n + 1)])
+
+
+@lru_cache(maxsize=64)
+def _outline_points(w: float, h: float, radius: float):
+    """Points round a w × h rounded rectangle at 0, 0 (about 3 px apart)."""
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(0, 0, w, h), radius, radius)
+    length = path.length()
+    n = max(24, int(length / 3))
+    return [path.pointAtPercent(path.percentAtLength(length * k / n)) for k in range(n)]
+
+
+def _trace(rect: QRectF, radius: float, start: QPointF, f: float):
+    """The outline of rect drawn f of the way round, from start both ways: (one way, the other way)."""
+    pts = [pt + rect.topLeft() for pt in _outline_points(round(rect.width(), 1), round(rect.height(), 1), round(radius, 1))]
+    i = min(range(len(pts)), key=lambda k: (pts[k] - start).manhattanLength())
+    pts = pts[i:] + pts[:i]
+    m = int(f * len(pts) / 2)
+    return QPolygonF([start] + pts[:m + 1]), QPolygonF([start] + [pts[0]] + pts[::-1][:m])
 
 
 def _swatch_icon(color: str) -> QIcon:
@@ -275,12 +311,13 @@ class StarMap(QWidget):
             self.openness[fid] = to
             self._anim_done(fid)
             return
-        a = QVariantAnimation(self, startValue=start, endValue=to, duration=OPEN_MS if to else CLOSE_MS)
-        a.setEasingCurve(QEasingCurve.OutCubic if to else QEasingCurve.InOutCubic)
+        a = QVariantAnimation(self, startValue=start, endValue=to,
+                              duration=round((OPEN_MS if to else CLOSE_MS) * abs(to - start)))
+        a.setEasingCurve(QEasingCurve.Linear)                 # (each part eases on its own: _part)
         a.valueChanged.connect(lambda v, fid=fid: self._set_openness(fid, v))
         a.finished.connect(lambda fid=fid: self._anim_done(fid))
         self._anims[fid] = a
-        self._sync_widgets()                              # pictures of the boxes fly, not the widgets
+        self._sync_widgets()                              # pictures of the boxes are drawn, not the widgets
         a.start()
 
     def _set_openness(self, fid, v):
@@ -342,17 +379,12 @@ class StarMap(QWidget):
         self.update()
 
     def box_rect(self, col) -> QRectF:
-        """Where a box shows on screen now: flying out of its star (or back in) as its star opens (or closes)."""
-        fid = col.board.fid
-        star = self.to_screen(self.pos_of[fid])
-        final = QRectF(self.box_topleft(col), QSizeF(col.size()) * self.zoom)
-        e = self.openness.get(fid, 0.0)
-        if e >= 1.0:
-            return final
-        s = 0.3 + 0.7 * e
-        c = star + (final.center() - star) * e
-        size = final.size() * s
-        return QRectF(c.x() - size.width() / 2, c.y() - size.height() / 2, size.width(), size.height())
+        """Where a box is on screen."""
+        return QRectF(self.box_topleft(col), QSizeF(col.size()) * self.zoom)
+
+    def _anchor(self, col, r: QRectF, star: QPointF) -> QPointF:
+        """Where a star's line meets its box: the side facing the star, beside the box's name."""
+        return QPointF(r.left() if r.center().x() >= star.x() else r.right(), r.top() + 20 * self.zoom)
 
     def box_at(self, pt: QPointF):
         """The box (live or a picture) at screen point pt, topmost first."""
@@ -604,15 +636,15 @@ class StarMap(QWidget):
         p.setBrush(Qt.NoBrush)
         for fid, at in self.pos_of.items():
             p.drawPath(self._curve(o, self.to_screen(at)))
-        for fid, b in self.boards.items():                  # from an open star to each of its boxes
+        for fid, b in self.boards.items():                  # from an open star to each of its boxes (growing out)
             star = self.to_screen(self.pos_of[fid])
-            p.setOpacity(min(1.0, self.openness.get(fid, 0.0) * 1.5))
+            grow = _part(self.openness.get(fid, 0.0), GROW)
             for col in b.columns:
-                r = self.box_rect(col)
-                k = r.height() / max(1, col.height())
-                end = QPointF(r.left() if r.center().x() >= star.x() else r.right(), r.top() + 20 * k)
-                p.drawPath(self._curve(star, end))
-        p.setOpacity(1.0)
+                curve = self._curve(star, self._anchor(col, self.box_rect(col), star))
+                if grow >= 1.0:
+                    p.drawPath(curve)
+                elif grow > 0.0:
+                    p.drawPolyline(_along(curve, grow))
         self._paint_centre(p, o, z)
         for fid, at in self.pos_of.items():
             folder = self.store.folder(fid)
@@ -627,15 +659,26 @@ class StarMap(QWidget):
                 color = theme.TEXT if lit > 0.5 else QColor(236, 236, 240)
                 outline.text(p, self.label_rect(fid), Qt.AlignHCenter | Qt.AlignTop, folder["name"], color)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
+        edge = QPen(QColor(255, 255, 255, 150), max(0.8, 1.2 * z), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
         for fid, b in self.boards.items():                  # boxes that aren't live widgets right now
             if self.live(fid):
                 continue
-            p.setOpacity(min(1.0, self.openness.get(fid, 0.0) * 1.4))
+            e = self.openness.get(fid, 0.0)
+            trace, fill = _part(e, TRACE), _part(e, FILL)
+            star = self.to_screen(self.pos_of[fid])
             for col in b.columns:
+                r = self.box_rect(col)
+                if 0.0 < trace and fill < 1.0:              # the outline being drawn round it
+                    p.setPen(edge)
+                    p.setBrush(Qt.NoBrush)
+                    one, other = _trace(r.adjusted(z, z, -z, -z), 12 * z, self._anchor(col, r, star), trace)
+                    p.drawPolyline(one)
+                    p.drawPolyline(other)
                 picture = self.pictures.get(col.col_id)
-                if picture is not None:
-                    p.drawPixmap(self.box_rect(col), picture[0], QRectF(picture[0].rect()))
-        p.setOpacity(1.0)
+                if picture is not None and fill > 0.0:      # then what's in it
+                    p.setOpacity(fill)
+                    p.drawPixmap(r, picture[0], QRectF(picture[0].rect()))
+                    p.setOpacity(1.0)
 
     @staticmethod
     def _curve(a: QPointF, b: QPointF) -> QPainterPath:
