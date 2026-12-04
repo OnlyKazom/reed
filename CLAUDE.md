@@ -21,7 +21,8 @@ The tablet app is `../reed-android` (its own git repo, own `CLAUDE.md`). Human s
 |---|---|---|
 | `reed/app.py` | `MainWindow`: switches library ↔ reader, `BusyPill` | `MainActivity.kt` |
 | `reed/space.py` | `Sky`: the window background, dark `theme.SPACE` with stars. Drift (`DRIFT`) is OFF: repainting the widgets over the stars 20×/s made reed lag in a big window — only bring it back where the stars under boxes can be skipped, and measure first | (not yet) |
-| `reed/library.py` | Library screen: home grid of folder cards, recently opened panel, search, header buttons, Settings menu | `ui/LibraryScreen.kt` |
+| `reed/library.py` | Library screen (`LibraryView`): pages = star map / folder board / search results, recently opened panel, header buttons, Settings menu, folder actions (add files, import, delete) | `ui/LibraryScreen.kt` |
+| `reed/starmap.py` | `StarMap`: home screen = centre point + a star per folder (colour glow, name), curved lines; drag stars / pan / wheel zoom, places in QSettings `map/stars/<id>` + `map/view` (this PC only, not synced); right-click menus (Add star, Add column, Rename, Colour…); files dropped on a star land in it. Painted in screen px (no painter scaling) so `outline.text` stays cached | (not yet) |
 | `reed/board.py` | Inside a folder: columns → groups → numbered files, check marks, progress bars, all drag & drop (`InAppDrag`) | `ui/LibraryScreen.kt` (Board…), `ui/Drag.kt` |
 | `reed/store.py` | Library data: `library.json`, folders own their files in `~/Documents/reed/<folder>/`, trash, `sync()` adopts hand-added files | `data/LibraryStore.kt` |
 | `reed/reader.py` | Reader screen: toolbar that drops from the top edge, contents tree, find bar, shortcuts, reading position | `ui/ReaderScreen.kt` |

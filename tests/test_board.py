@@ -189,7 +189,7 @@ class DragTest(unittest.TestCase):
         self.assertFalse(self.board.indicator.isVisible())
         self.assertEqual([g["items"] for g in self.groups()], before)
 
-    def test_a_recent_file_dragged_onto_a_folder_card_lands_in_that_folder(self):
+    def test_a_recent_file_dragged_onto_a_star_lands_in_that_folder(self):
         path = os.path.join(SANDBOX, "recent one.pdf")
         doc = pymupdf.open()
         doc.new_page()
@@ -200,13 +200,14 @@ class DragTest(unittest.TestCase):
         settle(400)
         panel = self.lib.recent_panel
         source = panel.rows.itemAt(0).widget()
-        card = next(c for c in self.lib.home.cards if c.folder["id"] == other)
+        starmap = self.lib.map
+        star = starmap.to_screen(starmap.pos_of[other]).toPoint()
         mouse(source, QEvent.MouseButtonPress, QPoint(80, 20), Qt.LeftButton)
         mouse(source, QEvent.MouseMove, QPoint(60, 40))
         self.assertTrue(panel._dragging)
-        mouse(source, QEvent.MouseMove, self.at(source, card, card.rect().center()))
-        self.assertTrue(card.drop_target)
-        mouse(source, QEvent.MouseButtonRelease, self.at(source, card, card.rect().center()), Qt.LeftButton, Qt.NoButton)
+        mouse(source, QEvent.MouseMove, self.at(source, starmap, star))
+        self.assertEqual(starmap.drop_target, other, "the star lights up")
+        mouse(source, QEvent.MouseButtonRelease, self.at(source, starmap, star), Qt.LeftButton, Qt.NoButton)
         settle(500)
         self.assertFalse(panel._dragging)
         files = self.lib.store.files(self.lib.store.folder(other))

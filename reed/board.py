@@ -63,7 +63,7 @@ class InAppDrag(QObject):
     into a system drag, so things can still be dropped into other apps.
 
     Drop targets are widgets with drag_over(payload, pos) -> bool, drag_off() and drop_action(payload, pos)
-    -> a callable or None (Board, HomeGrid). The host is whoever started it (it has _dragging / _deferred)."""
+    -> a callable or None (Board, StarMap). The host is whoever started it (it has _dragging / _deferred)."""
 
     def __init__(self, host, widget, payload, hotspot, actions):
         super().__init__(host)

@@ -2,84 +2,28 @@
 import os
 import re
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl,
-                            QVariantAnimation, Signal)
-from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QKeySequence, QPainter, QPainterPath
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLayout,
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QDesktopServices, QFontMetrics, QKeySequence, QPainter
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMessageBox,
                                QPushButton, QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from reed import anim, frames, icons, outline, theme
 from reed.frames import Menu, Splitter
-from reed.board import CHECK_W, Board, InAppDrag, _Draggable, paint_check, read_mime
+from reed.board import CHECK_W, Board, InAppDrag, _Draggable, paint_check
 from reed.formats import dialog_filter, display_name, is_supported
 from reed.folderstyle import FolderDialog, emoji_font, paint_folder
 from reed.reader import doc_key, is_done, set_done
+from reed.starmap import StarMap
 from reed.store import FOLDER_COLORS, Store
 from reed.thumbs import Thumbnails, paint_thumb
 
 
-CARD_W, CARD_H = 172, 196
 THUMB_W = 34
 
 
 def natural_key(name: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
-
-
-class FlowLayout(QLayout):
-    """Wrapping left-to-right layout (for the folder cards)."""
-
-    def __init__(self, parent=None, spacing=14):
-        super().__init__(parent)
-        self.items = []
-        self.setSpacing(spacing)
-
-    def addItem(self, item):
-        self.items.append(item)
-
-    def count(self):
-        return len(self.items)
-
-    def itemAt(self, i):
-        return self.items[i] if 0 <= i < len(self.items) else None
-
-    def takeAt(self, i):
-        return self.items.pop(i) if 0 <= i < len(self.items) else None
-
-    def hasHeightForWidth(self):
-        return True
-
-    def heightForWidth(self, width):
-        return self._arrange(QRect(0, 0, width, 0), apply=False)
-
-    def setGeometry(self, rect):
-        super().setGeometry(rect)
-        self._arrange(rect, apply=True)
-
-    def sizeHint(self):
-        return self.minimumSize()
-
-    def minimumSize(self):
-        size = QSize()
-        for item in self.items:
-            size = size.expandedTo(item.minimumSize())
-        m = self.contentsMargins()
-        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
-
-    def _arrange(self, rect, apply):
-        m = self.contentsMargins()
-        r = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
-        x, y, line_h = r.x(), r.y(), 0
-        for item in self.items:
-            hint = item.sizeHint()
-            if x + hint.width() > r.right() + 1 and line_h > 0:
-                x, y, line_h = r.x(), y + line_h + self.spacing(), 0
-            if apply:
-                item.setGeometry(QRect(QPoint(x, y), hint))
-            x += hint.width() + self.spacing()
-            line_h = max(line_h, hint.height())
-        return y + line_h - rect.y() + m.bottom()
 
 
 class DragHost:
@@ -93,231 +37,6 @@ class DragHost:
             self._deferred = action
         else:
             QTimer.singleShot(0, action)
-
-
-# ---------------------------------------------------------------------- home: folder cards
-
-class FolderCard(_Draggable):
-    def __init__(self, home, folder, count):
-        super().__init__(home)
-        self.folder, self.count = folder, count
-        self.drop_target = False
-        self.setFixedSize(CARD_W, CARD_H)
-        self.setCursor(Qt.PointingHandCursor)
-        self._open = 0.0                        # hover: the folder opens a little (see paint_folder)
-        self._anim = QVariantAnimation(self)
-        self._anim.valueChanged.connect(self._set_open)
-
-    def _set_open(self, v):
-        self._open = v
-        self.update()
-
-    def _animate_open(self, to):
-        self._anim.stop()
-        self._anim.setStartValue(self._open)
-        self._anim.setEndValue(float(to))
-        self._anim.setDuration(460 if to else 260)
-        curve = QEasingCurve(QEasingCurve.OutBack if to else QEasingCurve.OutCubic)
-        if to:
-            curve.setOvershoot(2.2)                  # a small bounce as it opens
-        self._anim.setEasingCurve(curve)
-        self._anim.start()
-
-    def enterEvent(self, event):
-        super().enterEvent(event)
-        self._animate_open(1)
-
-    def leaveEvent(self, event):
-        super().leaveEvent(event)
-        self._animate_open(0)
-
-    def payload(self):
-        return {"kind": "folder", "id": self.folder["id"]}
-
-    def clicked(self):
-        self.board.view.open_folder(self.folder["id"])
-
-    def contextMenuEvent(self, event):
-        view, fid = self.board.view, self.folder["id"]
-        menu = Menu(self)
-        menu.addAction("Open", lambda: view.open_folder(fid))
-        menu.addAction("Customize…", lambda: view.customize_folder(fid))
-        menu.addAction("Show in file manager", lambda: QDesktopServices.openUrl(
-            QUrl.fromLocalFile(view.store.folder_dir(self.folder))))
-        menu.addSeparator()
-        menu.addAction("Delete folder", lambda: view.delete_folder(fid))
-        menu.exec(event.globalPos())
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect())
-        hovered = self.underMouse()
-        if hovered or self.drop_target:
-            p.setPen(Qt.NoPen)
-            p.setBrush(theme.tone(0.5) if self.drop_target else theme.accent(0.06))     # dropping: screentone
-            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 16, 16)
-        paint_folder(p, QRectF(14, 12, r.width() - 28, r.height() - 72), self.folder["color"],
-                     self.folder.get("emoji", ""), open_t=1.0 if self.drop_target else self._open)
-        fm = QFontMetrics(self.font())
-        name = fm.elidedText(self.folder["name"], Qt.ElideRight, int(r.width() - 16))
-        outline.text(p, QRectF(8, r.height() - 54, r.width() - 16, 22), Qt.AlignHCenter | Qt.AlignVCenter, name)
-        label = "Drop to add" if self.drop_target else f"{self.count} file{'s' * (self.count != 1)}"
-        outline.text(p, QRectF(8, r.height() - 32, r.width() - 16, 20), Qt.AlignHCenter | Qt.AlignVCenter, label,
-                     theme.TEXT_DIM)
-
-
-class NewFolderCard(QPushButton):
-    def __init__(self, slot):
-        super().__init__()
-        self.setFixedSize(CARD_W, CARD_H)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.NoFocus)
-        self.clicked.connect(slot)
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(10, 10, -10, -42)
-        color = theme.TEXT if self.underMouse() else theme.TEXT_DIM
-        box = QPainterPath()
-        box.addRoundedRect(r, 16, 16)
-        outline.line(p, box, 1.5, color, dash=[4, 3])
-        font = QFont(self.font())
-        font.setPointSizeF(font.pointSizeF() * 2.4)
-        p.setFont(font)
-        outline.text(p, r, Qt.AlignCenter, "+", color)
-        p.setFont(self.font())
-        outline.text(p, QRectF(0, self.height() - 44, self.width(), 22), Qt.AlignCenter, "New folder", color)
-
-
-class HomeGrid(DragHost, QWidget):
-    def __init__(self, view):
-        super().__init__()
-        self.view = view
-        self.cards = []
-        self.setAcceptDrops(True)
-        self.flow = FlowLayout(self)
-        self.flow.setContentsMargins(24, 6, 24, 24)
-        self.indicator = QFrame(self, objectName="dropIndicator")
-        self.indicator.hide()
-        self._hover_card = None
-
-    def rebuild(self):
-        self._hover_card = None
-        while self.flow.count():
-            w = self.flow.takeAt(0).widget()
-            if w:
-                w.hide()
-                w.deleteLater()
-        self.cards = []
-        store = self.view.store
-        for folder in store.folders:
-            card = FolderCard(self, folder, len(store.files(folder)))
-            self.cards.append(card)
-            self.flow.addWidget(card)
-        self.flow.addWidget(NewFolderCard(self.view.new_folder))
-        self.indicator.raise_()
-        self.updateGeometry()
-
-    def contextMenuEvent(self, event):
-        menu = Menu(self)
-        menu.addAction("New folder…", self.view.new_folder)
-        menu.addAction("Import a folder from disk…", self.view.import_folder)
-        menu.exec(event.globalPos())
-
-    def _card_at(self, pos):
-        for card in self.cards:
-            if card.geometry().contains(pos):
-                return card
-        return None
-
-    def _set_hover(self, card):
-        if self._hover_card is not card:
-            if self._hover_card is not None:
-                self._hover_card.drop_target = False
-                self._hover_card.update()
-            self._hover_card = card
-            if card is not None:
-                card.drop_target = True
-                card.update()
-
-    def drag_off(self):
-        self.indicator.hide()
-        self._set_hover(None)
-
-    def _reorder_target(self, pos):
-        if not self.cards:
-            return 0, None
-        best = min(self.cards, key=lambda c: (abs(c.geometry().center().y() - pos.y()) > CARD_H / 2,
-                                              abs(c.geometry().center().x() - pos.x())))
-        g = best.geometry()
-        after = pos.x() > g.center().x()
-        index = self.cards.index(best) + (1 if after else 0)
-        x = g.right() + 6 if after else g.left() - 9
-        return index, QRect(x, g.top() + 8, 3, g.height() - 16)
-
-    def dragEnterEvent(self, event):
-        payload = read_mime(event.mimeData())
-        if payload and payload["kind"] in ("folder", "file", "files"):
-            event.acceptProposedAction()
-        else:
-            event.ignore()
-
-    def drag_over(self, payload, pos) -> bool:
-        """Show where a drop at pos would land (False: it can't land here)."""
-        if payload is None or payload["kind"] not in ("folder", "file", "files"):
-            self.drag_off()
-            return False
-        if payload["kind"] == "folder":
-            _, rect = self._reorder_target(pos)
-            if rect is not None:
-                self.indicator.setGeometry(rect)
-                self.indicator.show()
-                self.indicator.raise_()
-            return True
-        card = self._card_at(pos)
-        self._set_hover(card)
-        return card is not None
-
-    def drop_action(self, payload, pos):
-        """What a drop at pos does, as a callable to run once the drag is over (None: nothing lands)."""
-        store = self.view.store
-        self.drag_off()
-        if payload is None or payload["kind"] not in ("folder", "file", "files"):
-            return None
-        if payload["kind"] == "folder":
-            index, _ = self._reorder_target(pos)
-            return lambda: store.move_folder(payload["id"], index)
-        card = self._card_at(pos)
-        if card is None:
-            return None
-        paths = payload["paths"] if payload["kind"] == "files" else [payload["path"]]
-        fid = card.folder["id"]
-        return lambda: store.place_files(fid, paths)
-
-    # system drags: files from a file manager, or our own items brought back from outside the window
-
-    def dragMoveEvent(self, event):
-        payload = read_mime(event.mimeData())
-        if not self.drag_over(payload, event.position().toPoint()):
-            event.ignore()
-            return
-        event.setDropAction(Qt.MoveAction if payload["kind"] == "folder" else Qt.CopyAction)
-        event.accept()
-
-    def dragLeaveEvent(self, event):
-        self.drag_off()
-
-    def dropEvent(self, event):
-        payload = read_mime(event.mimeData())
-        action = self.drop_action(payload, event.position().toPoint())
-        if action is None:
-            event.ignore()
-            return
-        event.setDropAction(Qt.MoveAction if payload["kind"] == "folder" else Qt.CopyAction)
-        event.accept()
-        self.run_drop(action)
 
 
 # ---------------------------------------------------------------------- recently opened
@@ -674,12 +393,7 @@ class LibraryView(QWidget):
         header.addWidget(tool_button("help", "Keyboard shortcuts  (F1)", self.helpRequested.emit))
 
         # pages
-        self.home = HomeGrid(self)
-        self.home_scroll = QScrollArea()
-        self.home_scroll.setWidget(self.home)
-        self.home_scroll.setWidgetResizable(True)
-        self.home_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.home_scroll.viewport().setAutoFillBackground(False)
+        self.map = StarMap(self)
         self.board_scroll = QScrollArea()
         self.board = Board(self.store, lambda p: is_done(self.settings, p), self.board_scroll, self.thumbs)
         self.board.settings = settings                    # remembers the widths you give columns
@@ -697,7 +411,7 @@ class LibraryView(QWidget):
         self.results_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.results_scroll.viewport().setAutoFillBackground(False)
         self.pages = QStackedWidget()
-        self.pages.addWidget(self.home_scroll)
+        self.pages.addWidget(self.map)
         self.pages.addWidget(self.board_scroll)
         self.pages.addWidget(self.results_scroll)
 
@@ -778,7 +492,7 @@ class LibraryView(QWidget):
             self.results_scroll.verticalScrollBar().setValue(0)
             self.pages.setCurrentWidget(self.results_scroll)
         else:
-            self.pages.setCurrentWidget(self.home_scroll)
+            self.pages.setCurrentWidget(self.map)
 
     # ------------------------------------------------------------------ navigation
 
@@ -803,7 +517,7 @@ class LibraryView(QWidget):
         self.store.sync()
         self.fid = None
         self.settings.setValue("open_folder", "")
-        self.home.rebuild()
+        self.map.refresh()
         self._run_search()
         self._update_header()
         self.recent_panel.refresh()
@@ -832,7 +546,7 @@ class LibraryView(QWidget):
         if self.fid is not None and self.store.folder(self.fid) is None:
             self.fid = None
         if self.fid is None:
-            self.home.rebuild()
+            self.map.refresh()
             self._run_search()
         else:
             self.board.rebuild()
@@ -936,11 +650,7 @@ class LibraryView(QWidget):
     # ------------------------------------------------------------------ folders
 
     def new_folder(self):
-        color = FOLDER_COLORS[len(self.store.folders) % len(FOLDER_COLORS)]
-        dlg = FolderDialog(self, "New folder", "", color, "")
-        if dlg.exec():
-            name, color, emoji = dlg.values()
-            self.store.add_folder(name, color, emoji)
+        self.map.add_star()
 
     def customize_folder(self, fid):
         folder = self.store.folder(fid)
@@ -963,14 +673,15 @@ class LibraryView(QWidget):
             self.store.delete_folder(fid)
             self._report_trash_failures()
 
-    def add_files(self):
-        if self.fid is None:
+    def add_files(self, fid=None):
+        fid = fid or self.fid
+        if fid is None:
             return
         start = self.settings.value("import_dir", os.path.expanduser("~"))
         paths, _ = QFileDialog.getOpenFileNames(self, "Add files to this folder", start, dialog_filter())
         if paths:
             self.settings.setValue("import_dir", os.path.dirname(paths[0]))
-            self.store.place_files(self.fid, sorted(paths, key=lambda p: natural_key(os.path.basename(p))))
+            self.store.place_files(fid, sorted(paths, key=lambda p: natural_key(os.path.basename(p))))
 
     def import_folder(self):
         """Make a reed folder from a folder on disk; its sub-folders become groups."""
