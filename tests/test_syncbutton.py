@@ -130,7 +130,12 @@ class SyncButtonTest(unittest.TestCase):
         self.lib.store.place_files(f["id"], [src])
         QTest.mouseClick(self.btn, Qt.LeftButton)
         self.assertEqual("syncing", self.btn.state)
+        turned = []
+        self.btn._spin.timeout.connect(lambda: turned.append(self.btn.angle))
         self.assertTrue(settle(lambda: self.btn.state != "syncing"))
+        self.assertTrue(settle(lambda: not self.btn._spin.isActive(), 3000), "then it comes to rest")
+        self.assertGreaterEqual(max(turned), 359, "a click turns it once all the way round")
+        self.assertEqual(0, self.btn.angle)
         self.assertEqual("idle", self.btn.state, self.btn.toolTip())
         self.assertIn("Synced at", self.btn.toolTip())
         self.assertEqual(["flush"], self.win.calls, "nothing new came back, so the library isn't reloaded")

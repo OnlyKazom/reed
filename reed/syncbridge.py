@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
                                QToolTip, QVBoxLayout)
 
-from reed import theme
+from reed import anim, theme
 from reed.space import sparkle
 from reed.syncclient import Client, find_servers
 from reed.syncd import PORT
@@ -280,9 +280,11 @@ class SyncDialog(QDialog):
 
 class SyncButton(QAbstractButton):
     """The sync star (top right of the library). A click syncs now (or, when not logged in yet, opens the Sync
-    window); holding it, or a right-click, opens the Sync window. It turns while a sync runs, red when one failed."""
+    window) and turns it once all the way round; holding it, or a right-click, opens the Sync window. It turns
+    while a sync runs and comes to rest on a quarter turn; red when one failed."""
     IDLE_TIP = "Sync now  ·  hold (or right-click) for sync settings"
     HOLD_MS = 550
+    WHIRL_MS = 1000                                # a click turns it once all the way round, this long
     SIZE = 64
     STAR = 8.5
 
@@ -293,6 +295,7 @@ class SyncButton(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
         self.state, self.angle = "idle", 0
+        self._whirl = None                         # (when, from what angle) while a click's full turn runs
         self._spin = QTimer(self, interval=30)
         self._spin.timeout.connect(self._turn)
         self._hold = QTimer(self, singleShot=True, interval=self.HOLD_MS)
@@ -362,6 +365,8 @@ class SyncButton(QAbstractButton):
         if not self.manager.client.logged_in:
             self.open_settings()                   # nowhere to sync with yet: log in to the server
             return
+        self._whirl = (time.monotonic(), self.angle)
+        self._spin.start()
         self.manager.sync_now()
 
     def started(self):
@@ -379,14 +384,24 @@ class SyncButton(QAbstractButton):
         self.state = state
         self.setToolTip(tip)
         if state == "syncing":
-            self._spin.start()
-        else:
-            self._spin.stop()
-            self.angle = 0
+            self._spin.start()                     # (once done, it turns on to the next quarter turn and rests)
         self.update()
 
     def _turn(self):
-        self.angle = (self.angle + 4) % 360
+        if self._whirl is not None:                # a click: one full turn, slowing to the end
+            t0, a0 = self._whirl
+            t = (time.monotonic() - t0) * 1000 / self.WHIRL_MS
+            self.angle = a0 + 360 * anim.out_cubic(min(1.0, t))
+            if t >= 1:
+                self._whirl = None
+            self.update()
+            return
+        rest = self.angle % 90                     # (a quarter turn on, the star looks just the same)
+        if self.state != "syncing" and rest == 0:
+            self.angle = 0
+            self._spin.stop()
+        else:
+            self.angle += 4 if self.state == "syncing" else min(4, 90 - rest)
         self.update()
 
     def paintEvent(self, event):
