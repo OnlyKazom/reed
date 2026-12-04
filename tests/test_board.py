@@ -255,13 +255,11 @@ class BoxesTest(unittest.TestCase):
         self.assertTrue(self.map.live(self.fid))
         self.assertEqual(col.pos(), self.map.box_topleft(col).toPoint())
 
-    def test_the_wheel_over_a_box_moves_the_map_instead_of_zooming(self):
-        col = self.boxes.columns[0]
-        before = col.pos()
+    def test_the_wheel_over_a_box_zooms_too(self):
+        col = self.boxes.columns[0]          # (a real wheel over a file goes up to the map; a test one wouldn't)
+        self.assertIs(self.map.box_at(QPointF(col.geometry().center())), col)
         wheel(self.map, QPointF(col.geometry().center()), -240)
-        self.assertEqual(self.map.zoom, 1.0)
-        self.assertLess(col.pos().y(), before.y())
-        self.assertEqual(col.pos().x(), before.x())
+        self.assertLess(self.map.zoom, 0.9)
 
     def test_holding_a_file_near_the_map_edge_moves_the_map(self):
         source = self.boxes.columns[0].groups[0].rows[0]

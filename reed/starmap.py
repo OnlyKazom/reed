@@ -819,15 +819,7 @@ class StarMap(QWidget):
             self._set_hover(None)
 
     def wheelEvent(self, event):
-        at = event.position()
-        if self.box_at(at) is not None and not event.modifiers() & Qt.ControlModifier:
-            # over a box the wheel moves the map up and down (boxes can be long); elsewhere it zooms
-            d = event.pixelDelta() if not event.pixelDelta().isNull() else event.angleDelta() / 120 * 60
-            self.pan += QPointF(d.x(), d.y())
-            self._place_live()
-            self._save_view_timer.start()
-            self.update()
-            return
+        at = event.position()                           # (over a box too: its widgets pass the wheel up to here)
         steps = event.angleDelta().y() / 120 or event.pixelDelta().y() / 40
         if steps:
             self._zoom_around(self.zoom * 1.15 ** steps, at)
