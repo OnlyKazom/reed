@@ -119,11 +119,12 @@ class StarMapTest(unittest.TestCase):
         self.assertAlmostEqual(still.x(), at.x(), delta=0.5, msg="the point under the pointer stays put")
         self.assertAlmostEqual(still.y(), at.y(), delta=0.5)
 
-    def test_clicking_a_star_opens_its_folder(self):
+    def test_clicking_a_star_opens_it(self):
         c = self.star(self.b)
         mouse(self.map, QEvent.MouseButtonPress, c, Qt.LeftButton)
         mouse(self.map, QEvent.MouseButtonRelease, c, Qt.LeftButton, Qt.NoButton)
-        self.assertEqual(self.lib.fid, self.b)
+        self.assertIn(self.b, self.map.opened)
+        self.assertEqual(self.lib.pages.currentWidget(), self.map, "on the map itself, no other screen")
 
     def test_add_star_where_you_right_clicked_and_star_menu_actions(self):
         at = self.map.to_map(QPointF(150, 650))

@@ -10,9 +10,9 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, Q
 
 from reed import anim, frames, icons, outline, theme
 from reed.frames import Menu, Splitter
-from reed.board import CHECK_W, Board, InAppDrag, _Draggable, paint_check
+from reed.board import CHECK_W, InAppDrag, _Draggable, paint_check
 from reed.formats import dialog_filter, display_name, is_supported
-from reed.folderstyle import FolderDialog, emoji_font, paint_folder
+from reed.folderstyle import paint_folder
 from reed.reader import doc_key, is_done, set_done
 from reed.starmap import StarMap
 from reed.store import FOLDER_COLORS, Store
@@ -341,7 +341,6 @@ class LibraryView(QWidget):
         self.settings = settings
         self.store = Store()
         self.thumbs = Thumbnails(self)
-        self.fid = None
         self.setFocusPolicy(Qt.StrongFocus)
         self._refresh_timer = QTimer(self, singleShot=True, interval=0)
         self._refresh_timer.timeout.connect(self.refresh)
@@ -349,10 +348,7 @@ class LibraryView(QWidget):
         self.store.pathsChanged.connect(self._carry_over)
 
         # header
-        self.back_btn = tool_button("back", "All folders  (Backspace / mouse back)", self.go_home)
-        self.title = QLabel(objectName="heading")
-        self.title_emoji = QLabel()
-        self.title_emoji.setFont(emoji_font(26))
+        self.title = QLabel("Library", objectName="heading")
         from reed.syncbridge import SyncButton
         self.sync_btn = SyncButton()
         settings_btn = tool_button("sliders", "Settings")
@@ -363,18 +359,10 @@ class LibraryView(QWidget):
             tool_button("folder-plus", "New folder  (Ctrl+Shift+N)", self.new_folder),
             tool_button("import", "Import a folder from disk", self.import_folder),
         ]
-        self.folder_actions = [
-            tool_button("file", "Add files to this folder  (Ctrl+Shift+O)", self.add_files),
-            tool_button("group-plus", "New group  (Ctrl+Shift+G)", lambda: self.board.new_group(0)),
-            tool_button("columns", "New column", lambda: self.board.new_column()),
-            tool_button("edit", "Customize folder  (F2)", lambda: self.customize_folder(self.fid)),
-        ]
         header = QHBoxLayout()
         self._header = header
         header.setContentsMargins(24, 0, 0, 0)
         header.setSpacing(6)
-        header.addWidget(self.back_btn)
-        header.addWidget(self.title_emoji)
         header.addWidget(self.title)
         header.addStretch(1)
         self.search = QLineEdit(placeholderText="Search your library…", clearButtonEnabled=True)
@@ -386,7 +374,7 @@ class LibraryView(QWidget):
         self._search_timer.timeout.connect(self._run_search)
         header.addWidget(self.search)
         header.addSpacing(6)
-        for b in self.home_actions + self.folder_actions:
+        for b in self.home_actions:
             header.addWidget(b)
         header.addWidget(self.sync_btn)
         header.addWidget(settings_btn)
@@ -394,16 +382,6 @@ class LibraryView(QWidget):
 
         # pages
         self.map = StarMap(self)
-        self.board_scroll = QScrollArea()
-        self.board = Board(self.store, lambda p: is_done(self.settings, p), self.board_scroll, self.thumbs)
-        self.board.settings = settings                    # remembers the widths you give columns
-        self.board.openRequested.connect(self.openRequested)
-        self.board.renameRequested.connect(self.rename_file)
-        self.board.doneToggled.connect(self.toggle_done)
-        self.board.deleted.connect(self._report_trash_failures)
-        self.board_scroll.setWidget(self.board)
-        self.board_scroll.setWidgetResizable(True)
-        self.board_scroll.viewport().setAutoFillBackground(False)
         self.results = SearchResults(self)
         self.results_scroll = QScrollArea()
         self.results_scroll.setWidget(self.results)
@@ -412,7 +390,6 @@ class LibraryView(QWidget):
         self.results_scroll.viewport().setAutoFillBackground(False)
         self.pages = QStackedWidget()
         self.pages.addWidget(self.map)
-        self.pages.addWidget(self.board_scroll)
         self.pages.addWidget(self.results_scroll)
 
         main_box = QWidget()
@@ -441,11 +418,7 @@ class LibraryView(QWidget):
 
         self._make_shortcuts()
         self.store.sync()            # migrate old link-only folders, pick up files added by hand
-        last = settings.value("open_folder", "")
-        if last and self.store.folder(last):
-            self.open_folder(last)
-        else:
-            self.go_home()
+        self.go_home()
 
     def _make_shortcuts(self):
         def add(keys, slot):
@@ -455,18 +428,12 @@ class LibraryView(QWidget):
             a.triggered.connect(slot)
             self.addAction(a)
 
-        add(["Backspace", "Alt+Up", "Alt+Left"], self.go_up)
         add(["Ctrl+O"], self.open_file_dialog)
         add(["Ctrl+Shift+N"], self.new_folder)
-        add(["Ctrl+Shift+O"], lambda: self.add_files() if self.fid else None)
-        add(["Ctrl+Shift+G"], lambda: self.board.new_group(0) if self.fid else None)
-        add(["F2"], lambda: self.customize_folder(self.fid) if self.fid else None)
         add(["F5"], self.refresh)
         add(["Ctrl+F", "/"], self.focus_search)
 
     def focus_search(self):
-        if self.fid is not None:
-            self.go_home()
         self.search.setFocus()
         self.search.selectAll()
 
@@ -485,8 +452,6 @@ class LibraryView(QWidget):
 
     def _run_search(self):
         query = self.search.text().strip()
-        if self.fid is not None:
-            return
         if query:
             self.results.show_results(query)
             self.results_scroll.verticalScrollBar().setValue(0)
@@ -497,60 +462,26 @@ class LibraryView(QWidget):
     # ------------------------------------------------------------------ navigation
 
     def open_folder(self, fid):
+        """Show a folder: back to the map, its star open and in view."""
         self.store.sync()
         if self.store.folder(fid) is None:
             return
-        self.search.blockSignals(True)
         self.search.clear()
-        self.search.blockSignals(False)
-        self.fid = fid
-        self.settings.setValue("open_folder", fid)
-        self.board.set_folder(fid)
-        self.board_scroll.horizontalScrollBar().setValue(0)
-        self.board_scroll.verticalScrollBar().setValue(0)
-        self.pages.setCurrentWidget(self.board_scroll)
-        self._update_header()
-        self.recent_panel.refresh()
-        self.setFocus()
+        self.go_home()
+        self.map.center_on(fid)
+        self.map.open_star(fid)
 
     def go_home(self):
         self.store.sync()
-        self.fid = None
-        self.settings.setValue("open_folder", "")
         self.map.refresh()
         self._run_search()
-        self._update_header()
         self.recent_panel.refresh()
         self.setFocus()
 
-    def go_up(self) -> bool:
-        if self.fid is None:
-            return False
-        self.go_home()
-        return True
-
-    def _update_header(self):
-        folder = self.store.folder(self.fid) if self.fid else None
-        self.back_btn.setVisible(folder is not None)
-        self.search.setVisible(folder is None)
-        for b in self.home_actions:
-            b.setVisible(folder is None)
-        for b in self.folder_actions:
-            b.setVisible(folder is not None)
-        self.title.setText(folder["name"] if folder else "Library")
-        self.title_emoji.setText(folder.get("emoji", "") if folder else "")
-        self.title_emoji.setVisible(bool(folder and folder.get("emoji")))
-
     def refresh(self):
         self.store.sync()
-        if self.fid is not None and self.store.folder(self.fid) is None:
-            self.fid = None
-        if self.fid is None:
-            self.map.refresh()
-            self._run_search()
-        else:
-            self.board.rebuild()
-        self._update_header()
+        self.map.refresh()
+        self._run_search()
         self.recent_panel.refresh()
 
     def reveal(self, path: str):
@@ -652,15 +583,6 @@ class LibraryView(QWidget):
     def new_folder(self):
         self.map.add_star()
 
-    def customize_folder(self, fid):
-        folder = self.store.folder(fid)
-        if folder is None:
-            return
-        dlg = FolderDialog(self, "Customize folder", folder["name"], folder["color"], folder.get("emoji", ""))
-        if dlg.exec():
-            name, color, emoji = dlg.values()
-            self.store.update_folder(fid, name=name, color=color, emoji=emoji)
-
     def delete_folder(self, fid):
         folder = self.store.folder(fid)
         if folder is None:
@@ -673,10 +595,7 @@ class LibraryView(QWidget):
             self.store.delete_folder(fid)
             self._report_trash_failures()
 
-    def add_files(self, fid=None):
-        fid = fid or self.fid
-        if fid is None:
-            return
+    def add_files(self, fid):
         start = self.settings.value("import_dir", os.path.expanduser("~"))
         paths, _ = QFileDialog.getOpenFileNames(self, "Add files to this folder", start, dialog_filter())
         if paths:

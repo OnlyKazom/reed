@@ -27,22 +27,23 @@ READER = [
 ]
 
 LIBRARY = [
-    ("Open a file / folder", "Click"),
-    ("All folders", "Backspace  ·  Alt+↑  ·  Mouse back"),
+    ("Show / hide a folder's columns", "Click its star"),
+    ("Open a file", "Click it"),
+    ("Move a star  ·  a box", "Drag it  ·  drag the box by its name"),
+    ("Move around  ·  zoom", "Drag empty space  ·  mouse wheel (Ctrl+wheel over a box)"),
     ("Reopen last file", "Mouse forward"),
     ("Cancel preparing a slide deck", "Esc  ·  Mouse back"),
     ("Sync now  ·  sync settings", "Click the sync button  ·  right-click it"),
     ("Open a file from disk", "Ctrl+O"),
-    ("New folder", "Ctrl+Shift+N"),
-    ("In a folder: add files  ·  new group", "Ctrl+Shift+O  ·  Ctrl+Shift+G"),
-    ("Customize folder", "F2  ·  right-click a folder"),
-    ("Rearrange files, groups, columns", "Drag and drop"),
-    ("File a recent file", "Drag it onto a folder or into a group"),
+    ("New star (folder)", "Ctrl+Shift+N  ·  right-click empty space"),
+    ("Add a column  ·  rename  ·  colour", "Right-click a star"),
+    ("New group  ·  rename a column", "Right-click a box's name"),
+    ("Rearrange files, groups", "Drag and drop"),
+    ("File a recent file", "Drag it onto a star or into a group"),
     ("Rename a group / column", "Double-click its title"),
     ("Rename a file", "Right-click it → Rename file…"),
     ("Delete a file / group / column", "Right-click → Delete… (goes to the trash)"),
     ("Search your library", "Ctrl+F  ·  /"),
-    ("Pan around a folder", "Drag on blank space"),
 ]
 
 GENERAL = [

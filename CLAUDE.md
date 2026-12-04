@@ -21,9 +21,9 @@ The tablet app is `../reed-android` (its own git repo, own `CLAUDE.md`). Human s
 |---|---|---|
 | `reed/app.py` | `MainWindow`: switches library ↔ reader, `BusyPill` | `MainActivity.kt` |
 | `reed/space.py` | `Sky`: the window background, dark `theme.SPACE` with stars. Drift (`DRIFT`) is OFF: repainting the widgets over the stars 20×/s made reed lag in a big window — only bring it back where the stars under boxes can be skipped, and measure first | (not yet) |
-| `reed/library.py` | Library screen (`LibraryView`): pages = star map / folder board / search results, recently opened panel, header buttons, Settings menu, folder actions (add files, import, delete) | `ui/LibraryScreen.kt` |
-| `reed/starmap.py` | `StarMap`: home screen = centre point + a star per folder (colour glow, name), curved lines; drag stars / pan / wheel zoom, places in QSettings `map/stars/<id>` + `map/view` (this PC only, not synced); right-click menus (Add star, Add column, Rename, Colour…); files dropped on a star land in it. Painted in screen px (no painter scaling) so `outline.text` stays cached | (not yet) |
-| `reed/board.py` | Inside a folder: columns → groups → numbered files, check marks, progress bars, all drag & drop (`InAppDrag`) | `ui/LibraryScreen.kt` (Board…), `ui/Drag.kt` |
+| `reed/library.py` | Library screen (`LibraryView`): pages = star map / search results, recently opened panel, header buttons, Settings menu, folder actions (add files, import, delete); `open_folder` = open + centre that star | `ui/LibraryScreen.kt` |
+| `reed/starmap.py` | `StarMap`: home screen = centre point + a star per folder (colour glow, name), curved lines; drag stars / pan / wheel zoom, places in QSettings `map/stars/<id>` + `map/view` (this PC only, not synced); right-click menus (Add star, Add column, Rename, Colour…); files dropped on a star land in it. Painted in screen px (no painter scaling) so `outline.text` stays cached. Open stars (`opened`, `map/open`) show their boxes (`board.FolderBoxes`): box places = `offsets` from the star (`map/boxes/<col id>`). Boxes are real widgets only when `live()` (fully open, not animating, zoom exactly 1); otherwise widgets wait at `PARK` and the map paints `pictures` of them. Holding a drag near the edge pans (`edge_pan`) | (not yet) |
+| `reed/board.py` | A star's boxes: `FolderBoxes` (one per open star: menus, renames, deletes, drop targets) → `ColumnWidget` box (name header = drag handle) → groups → numbered files, check marks, progress bars, all drag & drop (`InAppDrag`, `InAppDrag.current`) | `ui/LibraryScreen.kt` (Board…), `ui/Drag.kt` |
 | `reed/store.py` | Library data: `library.json`, folders own their files in `~/Documents/reed/<folder>/`, trash, `sync()` adopts hand-added files | `data/LibraryStore.kt` |
 | `reed/reader.py` | Reader screen: toolbar that drops from the top edge, contents tree, find bar, shortcuts, reading position | `ui/ReaderScreen.kt` |
 | `reed/pdfcanvas.py` | The page view: layout, zoom, ←/→ flip, rendering, text selection + grips, search, mouse/keyboard (sections marked `# ----`) | `reader/PageView.kt`, `reader/TextIndex.kt` |
@@ -35,7 +35,7 @@ The tablet app is `../reed-android` (its own git repo, own `CLAUDE.md`). Human s
 | `reed/frames.py` | Hand-drawn paper sheets / glass panels (`Frame`, `Menu`, `Splitter`) | `ui/Sketch.kt`, `ui/Components.kt` |
 | `reed/outline.py` | White text with black outline everywhere (`text()` — one-line text is cached as ready-made pictures, `Style`, `Field`, `Items`) | `ui/Outline.kt` |
 | `reed/icons.py` | Inline-SVG line icons (with the black edge) | `ui/Icons.kt` |
-| `reed/folderstyle.py` | Folder colour + emoji, drawing a folder, the customize dialog | in `ui/LibraryScreen.kt` |
+| `reed/folderstyle.py` | Drawing a folder icon (search results only now) | in `ui/LibraryScreen.kt` |
 | `reed/anim.py`, `transition.py`, `tooltip.py`, `help.py` | Animation helpers, library↔reader zoom-crossfade, hover labels, F1 shortcut sheet | — |
 | `reed/syncd.py` | Sync **server** (plain Python, runs on the home-server phone). Update: `./make-server.sh`, user uploads `reed-server.zip` in Homedroid | (server for both) |
 | `reed/syncengine.py` | 3-way merge of two libraries, `safe_name` for Android-illegal characters | (runs on the server) |
@@ -49,6 +49,8 @@ Desktop-only: PowerPoint, hover toolbar + window buttons, column drag-widths, in
 - Frame/glass-styled widgets get their look through `objectName` rules in `theme.stylesheet()`, not inline `setStyleSheet`.
 - Never put a `background` in a QMenu QSS rule (Qt then bypasses `outline.Style` and the outline disappears).
 - Never rebuild board widgets while a drag from them is running; store changes wait until the drag ends.
+- Box widgets are never hidden while their star is open: they're parked at `starmap.PARK` (hiding one ends a drag from it).
+- StarMap `refresh()` saves `map/open`: read saved settings before calling it in `__init__`.
 - Never hard-code a font family (system font is IBM Plex Sans Arabic).
 - Synthetic wheel events must go to the scroll area's viewport; double-click tests need `QMouseEvent.setTimestamp`.
 - A harmless "already deleted" RuntimeError prints at the end of every test run.

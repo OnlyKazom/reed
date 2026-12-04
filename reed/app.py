@@ -223,8 +223,6 @@ class MainWindow(QMainWindow):
             return self._cancel_conversion()
         if self.stack.currentWidget() is self.reader:
             self.show_library()
-        else:
-            self.library.go_up()
 
     def go_forward(self):
         """Mouse forward button in the library reopens the last file you read."""

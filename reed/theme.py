@@ -114,7 +114,7 @@ QLabel#heading {{ font-size: 20pt; font-weight: 600; }}
 QLabel#panelTitle {{ font-weight: 600; font-size: 11pt; }}
 QLabel#emptyHint {{ color: {TEXT_DIM.name()}; font-size: 12pt; }}
 QLabel#helpHeading {{ font-weight: 600; font-size: 12pt; padding-bottom: 4px; }}
-QFrame#dropIndicator {{ background: {ACCENT.name()}; border-radius: 2px; }}
+QFrame#boxIndicator {{ background: #ffffff; border: 1px solid #000000; border-radius: 2px; }}
 
 /* (reed.outline.Field paints a field's box, so its outline doesn't go round the box too) */
 QLineEdit {{

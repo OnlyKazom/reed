@@ -72,7 +72,7 @@ def glass_rim(p: QPainter, r: QRectF, radius: float):
 
 
 # kind: corner radius. How solid they all are: theme.panel_opacity
-SHEETS = {"panel": 12, "menu": 9, "column": 12, "side": 14}
+SHEETS = {"panel": 12, "menu": 9, "side": 14}
 
 
 def blurred(img: QImage, radius: float) -> QImage:
@@ -91,10 +91,6 @@ def paint(widget, kind: str):
     if kind in SHEETS:
         # (the reader's bars show the page blurred behind them: their paper is a little thinner)
         _sheet(p, rect, SHEETS[kind], theme.panel_opacity * getattr(widget, "paper_factor", 1.0), seed=zlib.crc32(f"{kind} {widget.width() // 7} {widget.height() // 7}".encode()) & 0xFFFF)
-    elif kind == "group":                   # a group inside a column: just a faint pencil wash
-        path = QPainterPath()
-        path.addRoundedRect(rect.adjusted(2, 1, -2, -1), 9, 9)
-        p.fillPath(path, theme.accent(0.05))
     else:
         raise ValueError(kind)
 
