@@ -3,6 +3,8 @@ package app.reed.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.composed
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
@@ -28,10 +30,13 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 
 /*
- * Every text in reed is white with a thin black outline, so it reads the same on paper, on glass and on any
- * background picture: nothing changes colour with what's behind it (as desktop reed's reed/outline.py).
- * Icons, check marks and lines get the same black edge.
+ * Text in reed is white. In the reader it has a thin black outline, so it reads the same over any page (the user
+ * likes the outlines there on the tablet); icons, check marks and lines get the same black edge. The library, menus
+ * and dialogs are night boxes on the night sky, so their text is plain white: they set [LocalOutlined] to false.
  */
+
+/** Whether text, icons and lines here get the thin black outline (the reader: yes; the night look: no). */
+val LocalOutlined = compositionLocalOf { true }
 
 /** How thick the black outline is. */
 val OUTLINE = 0.75.dp
@@ -41,7 +46,9 @@ private val AROUND = (0 until 16).map { k -> val a = k * Math.PI / 8; Math.cos(a
 
 /** Draws what's inside (icons, lines, a field's text) with a thin black outline round its shape: black copies of it
  *  all round, under it. Text itself uses [Text], which traces the letters' own outline instead. */
-fun Modifier.outline(width: Dp = OUTLINE): Modifier = this.drawWithCache {
+fun Modifier.outline(width: Dp = OUTLINE): Modifier = this.composed { if (LocalOutlined.current) Modifier.outlined(width) else Modifier }
+
+private fun Modifier.outlined(width: Dp): Modifier = this.drawWithCache {
     val w = width.toPx()
     val black = Paint().apply { colorFilter = ColorFilter.tint(Color.Black, BlendMode.SrcIn) }
     onDrawWithContent {
@@ -63,6 +70,11 @@ fun Text(
     overflow: TextOverflow = TextOverflow.Clip, maxLines: Int = Int.MAX_VALUE, style: TextStyle = LocalTextStyle.current,
 ) {
     val fill = color.takeOrElse { style.color.takeOrElse { Reed.text } }
+    if (!LocalOutlined.current) {
+        androidx.compose.material3.Text(text, modifier, color = fill, fontSize = fontSize, fontWeight = fontWeight, fontFamily = fontFamily,
+            textAlign = textAlign, overflow = overflow, maxLines = maxLines, style = style)
+        return
+    }
     val edge = Stroke(with(LocalDensity.current) { (OUTLINE * 2).toPx() }, join = StrokeJoin.Round, cap = StrokeCap.Round)
     // (both get the same room: a width given to the text, with textAlign, lays them out alike)
     Box(modifier, propagateMinConstraints = true) {

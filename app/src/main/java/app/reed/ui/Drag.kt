@@ -25,9 +25,7 @@ import kotlin.math.abs
 /** Something being dragged around the library. */
 sealed class DragItem(val label: String) {
     class File(val path: String, val fromFolder: String?, label: String) : DragItem(label)
-    class Group(val column: Int, val group: Int, label: String) : DragItem(label)
-    class Column(val column: Int, label: String) : DragItem(label)
-    class Folder(val id: String, label: String) : DragItem(label)
+    class Group(val folder: String, val column: Int, val group: Int, label: String) : DragItem(label)
 }
 
 /**
@@ -37,7 +35,14 @@ sealed class DragItem(val label: String) {
  */
 class DragController {
     var item by mutableStateOf<DragItem?>(null); private set
-    var pos by mutableStateOf(Offset.Zero)
+    private var start = Offset.Zero
+    private var hold: (() -> Unit)? = null
+    /** Moved away from where it was picked up (until then it's only being held: no ghost, and letting go opens its menu). */
+    var moved by mutableStateOf(false); private set
+    private var at by mutableStateOf(Offset.Zero)
+    var pos: Offset
+        get() = at
+        set(v) { at = v; if (!moved && (v - start).getDistance() > SLOP_PX) moved = true }
     var indicator by mutableStateOf<Rect?>(null)
     var highlight by mutableStateOf<String?>(null)        // e.g. the folder card a file would go into
     var carried = false                                   // the root follows the finger (it can't in a pop-up sheet)
@@ -47,19 +52,28 @@ class DragController {
     /** …and lets it glide on when such a finger lifts while moving. */
     var onFling: ((at: Offset, velocity: Velocity) -> Unit)? = null
 
-    fun start(item: DragItem, at: Offset) { this.item = item; pos = at; carried = false }
+    /** Picks [item] up at [at]; [onHold]: what letting go without moving it does (its menu: the touch right-click). */
+    fun start(item: DragItem, at: Offset, onHold: (() -> Unit)? = null) {
+        start = at; moved = false; hold = onHold
+        this.item = item; pos = at; carried = false
+    }
 
     fun drop() {
         val i = item
+        val held = !moved
         item = null; indicator = null; highlight = null
-        if (i != null) onDrop?.invoke(i, pos)
+        if (i == null) return
+        if (held) hold?.invoke() else onDrop?.invoke(i, pos)
     }
 
     fun cancel() { item = null; indicator = null; highlight = null }
+
+    private companion object { const val SLOP_PX = 24f }
 }
 
-/** A long press picks the item up (the root's [dragFingers] then carries it; the row itself only where the root can't). */
-fun Modifier.dragSource(drag: DragController, item: () -> DragItem): Modifier = composed {
+/** A long press picks the item up (the root's [dragFingers] then carries it; the row itself only where the root can't).
+ *  Letting go without moving it runs [onHold] instead (its menu). */
+fun Modifier.dragSource(drag: DragController, onHold: (() -> Unit)? = null, item: () -> DragItem): Modifier = composed {
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val haptics = LocalHapticFeedback.current
     this
@@ -68,7 +82,7 @@ fun Modifier.dragSource(drag: DragController, item: () -> DragItem): Modifier = 
             detectDragGesturesAfterLongPress(
                 onDragStart = { off ->
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    drag.start(item(), coords?.localToRoot(off) ?: off)
+                    drag.start(item(), coords?.localToRoot(off) ?: off, onHold)
                 },
                 onDrag = { change, delta -> change.consume(); if (!drag.carried) drag.pos += delta },
                 onDragEnd = { if (!drag.carried) drag.drop() },

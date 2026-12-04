@@ -351,42 +351,6 @@ class AppData private constructor(context: Context) {
     fun float(key: String, def: Float) = prefs.getFloat(key, def)
     fun setFloat(key: String, v: Float) = prefs.edit().putFloat(key, v).apply()
 
-    // ------------------------------------------------------------------ background picture
-
-    /** The background picture you chose: a copy in reed's own storage, so the original can be moved or deleted. */
-    private val backgroundFile get() = File(app.filesDir, "background")
-    /** The picture, decoded about as big as the screen (null: plain paper). Compose state: the window follows it. */
-    var background by mutableStateOf<Bitmap?>(loadBackground()); private set
-
-    private fun loadBackground(): Bitmap? {
-        val f = backgroundFile
-        if (!f.exists()) return null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(f.path, bounds)
-        val screen = maxOf(app.resources.displayMetrics.widthPixels, app.resources.displayMetrics.heightPixels).coerceAtLeast(1)
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= screen) sample *= 2
-        return BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
-    }
-
-    /** Use the picture at [uri] as the background (null: back to plain paper). False if it isn't a picture. */
-    fun setBackground(uri: Uri?): Boolean {
-        if (uri == null) { backgroundFile.delete(); background = null; return true }
-        val tmp = File(app.filesDir, "background.new")
-        runCatching { app.contentResolver.openInputStream(uri)!!.use { input -> FileOutputStream(tmp).use { input.copyTo(it) } } }
-            .onFailure { tmp.delete(); return false }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(tmp.path, bounds)
-        if (bounds.outWidth <= 0) { tmp.delete(); return false }
-        tmp.renameTo(backgroundFile)
-        background = loadBackground()
-        return true
-    }
-
-
-    /** The window's size in px (set where the background is drawn): how big the blurred picture for glass must be. */
-    var windowSize by mutableStateOf(0 to 0)
-
     // ------------------------------------------------------------------ files moving around
 
     /** Files were copied / renamed / deleted: reading positions, ink and recents follow them. */

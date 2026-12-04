@@ -82,24 +82,6 @@ private fun sketchPath(origin: Offset, size: Size, radius: Float, seed: Int, amo
     }
 }
 
-/**
- * A sheet of paper ([fill], usually [Reed.panel] or [Reed.card]) with an ink outline drawn by hand. Replaces
- * `.clip(shape).background(fill).border(…)` for panels, columns and menus; content is clipped to the rounded shape.
- */
-fun Modifier.sketch(fill: Color, radius: Dp = 16.dp, seed: Int = 0, glass: Boolean = false): Modifier =
-    if (glass) this.composed {
-        // over a background picture: clear glass (the picture blurred behind, no tint, a sheen and a bright rim)
-        val frost = Glass.image
-        if (frost == null) this.sketchDraw(fill, radius, seed)
-        else {
-            var at by remember { mutableStateOf(Offset.Zero) }
-            this.onGloballyPositioned { at = it.positionOnScreen() - Glass.origin }.glassDraw(radius) {   // (menus are windows of their own)
-                drawImage(frost, dstOffset = IntOffset(-at.x.roundToInt(), -at.y.roundToInt()), dstSize = Glass.window,
-                    filterQuality = FilterQuality.High)                             // always fully blurred
-            }
-        }
-    } else this.sketchDraw(fill, radius, seed)
-
 /** Clear glass: [behind] (something blurred) inside a rounded shape, a faint shadow line and a bright rim; no tint. */
 private fun Modifier.glassDraw(radius: Dp, behind: DrawScope.() -> Unit): Modifier = this.clip(RoundedCornerShape(radius)).drawWithCache {
     val inset = 1.5.dp.toPx()
@@ -184,47 +166,8 @@ fun tone(density: Float, alpha: Float = 1f): ShaderBrush {
 private fun Color.toArgbInt(): Int = android.graphics.Color.argb((alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt())
 
 
-/** The background picture behind glassy panels, with a smooth blur (frosted glass), worked out once per picture and window. */
+/** Blurring, for the reader's glass. */
 object Glass {
-    var image by mutableStateOf<ImageBitmap?>(null)
-    var window = IntSize.Zero
-    /** Where the window's root is on screen: glass in a menu (a window of its own) finds its place from it. */
-    var origin = Offset.Zero
-    /** The window shows its final look (the blurred picture is in place, or there's no picture): the first frame may be drawn. */
-    var ready = false
-    /** How blurred (dp): Panel transparency 0 % → 40, 70 % → 6 (as desktop reed). */
-    fun radiusDp(panelOpacity: Float): Float = 40f - ((1f - panelOpacity).coerceIn(0f, 0.7f) / 0.7f) * 34f
-
-    fun show(frost: ImageBitmap?, w: Int, h: Int) {
-        window = IntSize(w, h)
-        image = frost
-    }
-
-    private var memo: Pair<List<Any>, ImageBitmap?>? = null
-
-    /** The blurred picture for a [w]×[h] window; the last one is kept, so asking again (or ahead, at start) is free. */
-    @Synchronized
-    fun frosted(picture: Bitmap?, w: Int, h: Int, density: Float, radiusDp: Float): ImageBitmap? {
-        val key = listOf(picture ?: 0, w, h, density, radiusDp)
-        memo?.let { if (it.first == key) return it.second }
-        return frostedNow(picture, w, h, density, radiusDp).also { memo = key to it }
-    }
-
-    private fun frostedNow(picture: Bitmap?, w: Int, h: Int, density: Float, radiusDp: Float): ImageBitmap? =
-        if (picture == null || w <= 0 || h <= 0) null else {
-            // the picture as it covers the window; a strong blur is worked out on a smaller copy (after it there's no
-            // detail left that stretching could lose), a light one at full size, so it never looks blocky
-            val scale = maxOf(w.toFloat() / picture.width, h.toFloat() / picture.height)
-            val sw = (w / scale).toInt().coerceIn(1, picture.width); val sh = (h / scale).toInt().coerceIn(1, picture.height)
-            val part = Bitmap.createBitmap(picture, (picture.width - sw) / 2, (picture.height - sh) / 2, sw, sh)
-            val radius = radiusDp * density
-            val down = (radius / 10f).coerceIn(1f, 4f)
-            val qw = maxOf(8, (w / down).toInt()); val qh = maxOf(8, (h / down).toInt())
-            val small = Bitmap.createScaledBitmap(part, qw, qh, true).copy(Bitmap.Config.ARGB_8888, true)
-            blur(small, maxOf(1, (radius / down / 1.7f).toInt()))
-            small.asImageBitmap()
-        }
-
     fun blurInPlace(b: Bitmap, r: Int) = blur(b, r)
 
     /** Three box blurs, across and down, in place: as smooth as a Gaussian blur, and quick. */

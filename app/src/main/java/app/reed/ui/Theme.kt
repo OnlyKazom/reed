@@ -3,9 +3,6 @@ package app.reed.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
@@ -25,8 +22,8 @@ object Reed {
     val paper = Color(0xFFF3EFE6)            // the window (or a picture you choose, washed over with it)
     val sheet = Color(0xFFFBF9F4)            // bars, panels, menus
     val backdrop = paper
-    /** How solid bars, panels, columns and menus are: Settings → Panel transparency. Compose state, so they follow at once. */
-    var panelOpacity by mutableFloatStateOf(0.88f)
+    /** How solid the reader's paper panels are (where its glass can't show the page). */
+    const val panelOpacity = 0.88f
     /** Floating panels and menus: paper. */
     val panel get() = sheet.copy(alpha = panelOpacity)
     val menu get() = sheet.copy(alpha = panelOpacity)
@@ -36,7 +33,9 @@ object Reed {
     val groupCard = ink(0.035f)             // a group inside a column: a faint pencil wash
     val border = Color(0x383A3733)
     val hover = Color(0x123A3733)
-    val wash = Color(0x0F3A3733)            // input fields and soft fills
+    val wash = Color(0x0F3A3733)            // soft fills (the reader)
+    val field = Color(255, 255, 255, 18)    // input fields on the night boxes…
+    val fieldEdge = Color(255, 255, 255, 90)  // …and their edge
     val danger = Color(0xFFB9473F)           // red ink: deleting, a sync error
 
     val title = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = text)
@@ -46,8 +45,6 @@ object Reed {
 
     val folderColors = listOf("#8ab4ff", "#7ad7c4", "#9ee493", "#f6d365", "#ffb37a", "#ff8fa3",
         "#d29bff", "#a3a8b8", "#5fb3ff", "#ff7a7a", "#c7a27a", "#6be0ff")
-    val emojis = listOf("", "📚", "📖", "📝", "🧠", "🫀", "🫁", "🦴", "🧬", "🩺", "💊", "🔬",
-        "🧪", "🦠", "🩻", "🎓", "📐", "💻", "⚖️", "🌍", "🎨", "🎵", "💡", "⭐")
 
     // ink palettes
     val penColors = listOf(0xFF14182A, 0xFF2F5BEA, 0xFFE0343F, 0xFF1E9E5A, 0xFF8A3FD1, 0xFFE07B1A).map { it.toInt() }
@@ -59,13 +56,6 @@ object Reed {
 fun hexColor(hex: String): Color = Color(android.graphics.Color.parseColor(hex))
 
 fun mix(a: Color, b: Color, t: Float) = Color(a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t)
-
-/** A folder's colour as the sketchbook shows it: a soft watercolour wash of the same hue. */
-fun wash(c: Color): Color {
-    val hsl = FloatArray(3)
-    androidx.core.graphics.ColorUtils.colorToHSL(c.toArgb(), hsl)
-    return Color.hsl(hsl[0], hsl[1] * 0.55f, 0.62f + hsl[2] * 0.18f)
-}
 
 @Composable
 fun ReedTheme(content: @Composable () -> Unit) {
