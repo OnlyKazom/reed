@@ -174,6 +174,20 @@ class StarMapTest(unittest.TestCase):
         c = self.map.mapTo(self.win, self.star(self.a).toPoint())
         self.assertGreater(img.pixelColor(c).lightness(), 200, "a bright star")
 
+    def test_a_line_lands_on_the_side_of_the_box_that_faces_its_star(self):
+        from PySide6.QtCore import QRectF
+        box = QRectF(400, 100, 200, 300)
+        for star, side in ((QPointF(100, 150), "left"), (QPointF(900, 380), "right"),
+                           (QPointF(500, -200), "top"), (QPointF(450, 800), "bottom")):
+            at, facing = self.map._anchor(box, star)
+            edge = {"left": box.left(), "right": box.right(), "top": box.top(), "bottom": box.bottom()}[side]
+            self.assertAlmostEqual(at.x() if side in ("left", "right") else at.y(), edge, msg=side)
+            self.assertTrue(box.adjusted(-1, -1, 1, 1).contains(at), side)
+            self.assertGreater((star - at).x() * facing.x() + (star - at).y() * facing.y(), 0, "faces the star")
+        high, _ = self.map._anchor(box, QPointF(100, 120))
+        low, _ = self.map._anchor(box, QPointF(100, 380))
+        self.assertLess(high.y(), low.y(), "slides along the side toward the star")
+
 
 class ChromeTest(unittest.TestCase):
     """What floats on the map: the sync star, the Recently opened arrow, the search field (only while searching)."""

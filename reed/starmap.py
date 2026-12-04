@@ -396,9 +396,23 @@ class StarMap(QWidget):
         """Where a box is on screen."""
         return QRectF(self.box_topleft(col), QSizeF(col.size()) * (self.zoom / col.board.scale))
 
-    def _anchor(self, col, r: QRectF, star: QPointF) -> QPointF:
-        """Where a star's line meets its box: the side facing the star, beside the box's name."""
-        return QPointF(r.left() if r.center().x() >= star.x() else r.right(), r.top() + 20 * self.zoom)
+    def _anchor(self, r: QRectF, star: QPointF):
+        """Where a star's line meets its box, and which way that side faces: the side facing the star, at a spot
+        between its middle and the point nearest the star (kept off the rounded corners)."""
+        c = r.center()
+        d = star - c
+        inset = 20 * self.zoom
+
+        def spot(lo, hi, at, mid):
+            lo, hi = lo + inset, hi - inset
+            return mid if lo >= hi else mid + (min(max(at, lo), hi) - mid) * 0.6
+        if abs(d.x()) * r.height() >= abs(d.y()) * r.width():      # star off to the left or right
+            side = -1.0 if d.x() < 0 else 1.0
+            return QPointF(r.right() if side > 0 else r.left(), spot(r.top(), r.bottom(), star.y(), c.y())), \
+                QPointF(side, 0.0)
+        side = -1.0 if d.y() < 0 else 1.0                           # above or below
+        return QPointF(spot(r.left(), r.right(), star.x(), c.x()), r.bottom() if side > 0 else r.top()), \
+            QPointF(0.0, side)
 
     def box_at(self, pt: QPointF):
         """The box (live or a picture) at screen point pt, topmost first."""
@@ -654,7 +668,7 @@ class StarMap(QWidget):
             star = self.to_screen(self.pos_of[fid])
             grow = _part(self.openness.get(fid, 0.0), GROW)
             for col in b.columns:
-                curve = self._curve(star, self._anchor(col, self.box_rect(col), star))
+                curve = self._branch(star, *self._anchor(self.box_rect(col), star))
                 if grow >= 1.0:
                     p.drawPath(curve)
                 elif grow > 0.0:
@@ -685,7 +699,7 @@ class StarMap(QWidget):
                 if 0.0 < trace and fill < 1.0:              # the outline being drawn round it
                     p.setPen(edge)
                     p.setBrush(Qt.NoBrush)
-                    one, other = _trace(r.adjusted(z, z, -z, -z), 12 * z, self._anchor(col, r, star), trace)
+                    one, other = _trace(r.adjusted(z, z, -z, -z), 12 * z, self._anchor(r, star)[0], trace)
                     p.drawPolyline(one)
                     p.drawPolyline(other)
                 picture = self.pictures.get(col.col_id)
@@ -702,6 +716,16 @@ class StarMap(QWidget):
         bend = QPointF(-d.y(), d.x()) / length * length * 0.12
         path = QPainterPath(a)
         path.quadTo((a + b) / 2 + bend, b)
+        return path
+
+    @staticmethod
+    def _branch(a: QPointF, b: QPointF, facing: QPointF) -> QPainterPath:
+        """From a star at a to its box's side at b: leaves heading for the box and lands square on that side, so
+        it bends whichever way the box lies (and re-bends as the box moves)."""
+        d = b - a
+        length = math.hypot(d.x(), d.y()) or 1.0
+        path = QPainterPath(a)
+        path.cubicTo(a + d * 0.3, b + facing * length * 0.45, b)
         return path
 
     @staticmethod
