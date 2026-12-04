@@ -1,5 +1,5 @@
-"""Every text in reed is white with a thin black outline, so it reads the same on paper, on glass and on any
-background picture — nothing changes colour with what's behind it.
+"""Every text in reed is white. In the reader (on paper) it has a thin black outline, so it reads on anything;
+in the library and its menus and dialogs ("night", see is_night) it's plain white on the dark boxes and sky.
 
 - text(): for what reed paints itself (file rows, folder cards, headers, tooltips…)
 - Style: Qt's own widgets (labels, buttons, menus, dialogs) draw their text through it
@@ -63,6 +63,13 @@ def text(p: QPainter, rect, flags, s: str, color=None):
     if not s:
         return
     color = QColor(color if color is not None else theme.TEXT)
+    dev = p.device()
+    if isinstance(dev, QWidget) and is_night(dev):        # on the night sky / a night box: plain text, no outline
+        p.save()
+        p.setPen(color)
+        p.drawText(QRectF(rect), flags, s)
+        p.restore()
+        return
     edge = QColor(theme.OUTLINE)
     edge.setAlphaF(color.alphaF())
     p.save()
@@ -292,7 +299,8 @@ class Field(QObject):
             else:
                 p.fillPath(box, theme.accent(0.09 if focus else 0.06))
                 p.strokePath(box, QPen(theme.accent(0.7 if focus else 0.22), 1))
-        _around(p, QPointF(), _silhouette(pm))
+        if not is_night(e):                                        # (night text has no outline)
+            _around(p, QPointF(), _silhouette(pm))
         p.drawPixmap(QPoint(), pm)
         p.end()
         return True

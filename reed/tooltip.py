@@ -20,6 +20,7 @@ class Tip(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setProperty("night", True)             # (dark: its text needs no outline)
         self.lines = []
         self._hide = QTimer(self, singleShot=True, interval=SHOW_MS)
         self._hide.timeout.connect(self.hide)

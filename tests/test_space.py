@@ -86,26 +86,29 @@ class SpaceTest(unittest.TestCase):
         self.assertTrue(mostly_sky(self.win.transition.new), "the library coming back is on the sky, not paper")
         settle(500)
 
-    def test_text_is_white_with_a_black_outline(self):
+    def test_library_text_is_plain_white_without_a_black_outline(self):
         lib = self.win.library
         lib.search.setText("anatomy")
+        lib.search.show()
         settle()
 
-        def outlined(widget):
+        def looks(widget):
             img = widget.grab().toImage()
-            light = dark = False
+            light = black = 0
             for y in range(img.height()):
                 for x in range(img.width()):
                     c = img.pixelColor(x, y)
-                    light = light or (c.alpha() > 200 and c.lightness() > 250)
-                    dark = dark or (c.alpha() > 200 and c.lightness() < 25)
-            return light and dark
+                    light += c.alpha() > 200 and c.lightness() > 250
+                    black += c.alpha() > 200 and c.lightness() < 8         # (the boxes themselves are a little lighter)
+            return light, black
 
         menu = lib._settings_menu()
         menu.popup(lib.mapToGlobal(lib.rect().center()))
         settle()
         for name, w in (("recently opened", lib.recent_panel), ("search field", lib.search), ("menu", menu)):
-            self.assertTrue(outlined(w), name)
+            light, black = looks(w)
+            self.assertGreater(light, 5, f"{name}: white text")
+            self.assertLess(black, 25, f"{name}: no black outline round its text (outlined text has hundreds)")
         menu.close()
 
 
