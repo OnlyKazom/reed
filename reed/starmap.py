@@ -663,7 +663,7 @@ class StarMap(QWidget):
         p.setPen(line)
         p.setBrush(Qt.NoBrush)
         for fid, at in self.pos_of.items():
-            p.drawPath(self._curve(o, self.to_screen(at)))
+            p.drawPath(self._curve(o, self.to_screen(at), self._bend(fid)))
         for fid, b in self.boards.items():                  # from an open star to each of its boxes (growing out)
             star = self.to_screen(self.pos_of[fid])
             grow = _part(self.openness.get(fid, 0.0), GROW)
@@ -708,12 +708,30 @@ class StarMap(QWidget):
                     p.drawPixmap(r, picture, QRectF(picture.rect()))
                     p.setOpacity(1.0)
 
+    def _bend(self, fid) -> float:
+        """How far (and which way) the line from the centre to a star bows: away from the star nearest to it round
+        the centre, the more the closer that one is, so the lines fan apart (and re-bend as stars are dragged)."""
+        me = self.pos_of[fid]
+        if me.isNull():
+            return 0.0
+        mine = math.atan2(me.y(), me.x())
+        nearest = None
+        for other, at in self.pos_of.items():
+            if other != fid and not at.isNull():
+                d = math.remainder(math.atan2(at.y(), at.x()) - mine, math.tau)
+                if nearest is None or abs(d) < abs(nearest[0]):
+                    nearest = (d, str(other))
+        if nearest is None:
+            return 0.08
+        d, other = nearest
+        away = -1.0 if d > 0 or (d == 0 and str(fid) < other) else 1.0
+        return away * (0.04 + 0.14 * max(0.0, 1 - abs(d) / (math.pi / 2)))
+
     @staticmethod
-    def _curve(a: QPointF, b: QPointF) -> QPainterPath:
-        """From a to b, bowed a little to one side (always the same side, so the map turns like a spiral)."""
+    def _curve(a: QPointF, b: QPointF, bow: float) -> QPainterPath:
+        """From a to b, bowed to one side by bow (a part of its length; + bows toward the clockwise side)."""
         d = b - a
-        length = math.hypot(d.x(), d.y()) or 1.0
-        bend = QPointF(-d.y(), d.x()) / length * length * 0.12
+        bend = QPointF(-d.y(), d.x()) * bow
         path = QPainterPath(a)
         path.quadTo((a + b) / 2 + bend, b)
         return path

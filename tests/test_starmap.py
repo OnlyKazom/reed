@@ -188,6 +188,18 @@ class StarMapTest(unittest.TestCase):
         low, _ = self.map._anchor(box, QPointF(100, 380))
         self.assertLess(high.y(), low.y(), "slides along the side toward the star")
 
+    def test_the_lines_from_the_centre_bow_away_from_their_nearest_neighbour(self):
+        stars = list(self.map.pos_of)[:2]
+        self.assertEqual(len(stars), 2)
+        self.map.pos_of[stars[0]] = QPointF(300, 0)
+        self.map.pos_of[stars[1]] = QPointF(300, 60)        # just clockwise of the first
+        for fid in list(self.map.pos_of)[2:]:
+            self.map.pos_of[fid] = QPointF(-300, 0)
+        self.assertLess(self.map._bend(stars[0]), 0, "bows away, anticlockwise")
+        self.assertGreater(self.map._bend(stars[1]), 0, "bows away, clockwise")
+        self.map.pos_of[stars[1]] = QPointF(0, 300)         # neighbour further round: a gentler bow
+        self.assertLess(abs(self.map._bend(stars[0])), 0.12)
+
 
 class ChromeTest(unittest.TestCase):
     """What floats on the map: the sync star, the Recently opened arrow, the search field (only while searching)."""
