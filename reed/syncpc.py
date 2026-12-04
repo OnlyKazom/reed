@@ -100,7 +100,64 @@ class PcLibrary:
             if st:
                 state[fp] = st
         changed = int(os.path.getmtime(self.store.path) * 1000) if os.path.exists(self.store.path) else 0
-        return {"changed": changed, "folders": folders, "books": books, "state": state, "planner": self.planner()}, paths
+        return {"changed": changed, "folders": folders, "books": books, "state": state, "planner": self.planner(),
+                "map": self.map_places(folders)}, paths
+
+    # ------------------------------------------------------------------ the star map's places (reed.starmap)
+
+    def _when(self, key):
+        try:
+            return int(self.settings.value(f"map/when/{key}", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def map_places(self, folders):
+        """Where this computer has each star and box, and each star's icon, with when that last changed."""
+        s = self.settings
+        stars, boxes = {}, {}
+        for f in folders:
+            rec = {}
+            at = _xy(s.value(f"map/stars/{f['id']}"))
+            if at:
+                rec["at"] = {"v": at, "t": self._when(f"star/{f['id']}")}
+            icon, t = str(s.value(f"map/icons/{f['id']}", "") or ""), self._when(f"icon/{f['id']}")
+            if icon or t:
+                rec["icon"] = {"v": icon, "t": t}
+            if rec:
+                stars[f["id"]] = rec
+            for c in f["columns"]:
+                off = _xy(s.value(f"map/boxes/{c['id']}"))
+                if off:
+                    boxes[c["id"]] = {"at": {"v": off, "t": self._when(f"box/{c['id']}")}}
+        return {"stars": stars, "boxes": boxes}
+
+    def _write_map(self, m):
+        """Places and icons the other device changed more recently (or this computer never had)."""
+        s = self.settings
+
+        def take(kind, key, value_key, rec):
+            if not rec or rec.get("t", 0) < self._when(f"{kind}/{key}"):
+                return
+            v = rec.get("v")
+            if kind == "icon":
+                if v == str(s.value(value_key, "") or ""):
+                    return
+                if v:
+                    s.setValue(value_key, v)
+                else:
+                    s.remove(value_key)
+            else:
+                here = _xy(s.value(value_key))
+                if not v or len(v) != 2 or (here and abs(here[0] - v[0]) < 0.06 and abs(here[1] - v[1]) < 0.06):
+                    return
+                s.setValue(value_key, f"{v[0]:.1f},{v[1]:.1f}")
+            s.setValue(f"map/when/{kind}/{key}", int(rec.get("t", 0)))
+
+        for fid, rec in m.get("stars", {}).items():
+            take("star", fid, f"map/stars/{fid}", rec.get("at"))
+            take("icon", fid, f"map/icons/{fid}", rec.get("icon"))
+        for cid, rec in m.get("boxes", {}).items():
+            take("box", cid, f"map/boxes/{cid}", rec.get("at"))
 
     # ------------------------------------------------------------------ the planner (deadlines, to-dos)
 
@@ -208,6 +265,8 @@ class PcLibrary:
         self._write_state(merged, where)
         if "planner" in merged:
             self.write_planner(merged["planner"])
+        if "map" in merged:
+            self._write_map(merged["map"])
         self.settings.sync()
         return {"moved": moved, "trashed": trashed, "where": where}
 
@@ -246,6 +305,15 @@ class PcLibrary:
             if done and done.get("t", 0) > local.get("done", {}).get("t", 0):
                 s.setValue(f"{key}/done", bool(done.get("v")))
                 s.setValue(f"{key}/done_t", done.get("t", 0))
+
+
+def _xy(v):
+    """ "x,y" as [x, y] (None if it isn't one)."""
+    try:
+        x, y = (float(n) for n in str(v or "").split(","))
+        return [x, y]
+    except ValueError:
+        return None
 
 
 def _free(path):

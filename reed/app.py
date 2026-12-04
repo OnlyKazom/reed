@@ -242,6 +242,7 @@ class MainWindow(QMainWindow):
         """A sync changed the library on disk: show it."""
         self.settings.sync()
         self.library.store.reload()
+        self.library.map.reload_places()                   # stars and boxes the tablet moved, icons it changed
         path = self.reader.path
         if path and self.stack.currentWidget() is self.reader:
             if path in trashed:

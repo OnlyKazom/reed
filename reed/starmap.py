@@ -1,8 +1,9 @@
 """The library as a star map: a bright centre point, and every folder a star joined to it by a softly curved line.
 
 Map coordinates have the centre point at (0, 0). Where each star sits (you drag them anywhere), and how the map
-is panned and zoomed, are remembered in this computer's settings ("map/…"), not synced: the tablet lays out its
-own sky. Everything is painted here in screen pixels (positions and sizes times the zoom), so text stays sharp
+is panned and zoomed, are remembered in this computer's settings ("map/…"). Star places, star icons and box places
+are synced with the tablet (each stamped with when it changed, "map/when/…"; the newest wins: reed.syncpc); the
+view (pan, zoom) and which stars are open stay this computer's own. Everything is painted here in screen pixels (positions and sizes times the zoom), so text stays sharp
 and its outline keeps coming from outline.text's ready-made pictures.
 
 Clicking a star opens it: its columns come out of it as boxes (reed.board.ColumnWidget, real widgets) and go back
@@ -14,6 +15,7 @@ use are parked far off the map, not hidden, so they stay laid out and ready.
 """
 import json
 import math
+import time
 from functools import lru_cache
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, QSize, QSizeF, Qt, QTimer, QUrl, QVariantAnimation
@@ -157,8 +159,8 @@ class StarMap(QWidget):
         for fid in list(self.pos_of):
             if fid not in ids:
                 del self.pos_of[fid]
-                self.settings.remove(f"map/stars/{fid}")
-                self.settings.remove(f"map/icons/{fid}")
+                for key in (f"map/stars/{fid}", f"map/icons/{fid}", f"map/when/star/{fid}", f"map/when/icon/{fid}"):
+                    self.settings.remove(key)
         for f in folders:
             if f["id"] in self.pos_of:
                 continue
@@ -176,6 +178,35 @@ class StarMap(QWidget):
     def place(self, fid, at: QPointF):
         self.pos_of[fid] = QPointF(at)
         self.settings.setValue(f"map/stars/{fid}", f"{at.x():.1f},{at.y():.1f}")
+        self._stamp(f"star/{fid}")
+
+    def _stamp(self, key):
+        """When a place or icon changed here (sync keeps the newest: reed.syncpc)."""
+        self.settings.setValue(f"map/when/{key}", int(time.time() * 1000))
+
+    def reload_places(self):
+        """A sync brought places from the other device: stars and boxes go where it says."""
+        changed = False
+        for fid in list(self.pos_of):
+            try:
+                x, y = (float(v) for v in str(self.settings.value(f"map/stars/{fid}", "")).split(","))
+            except ValueError:
+                continue
+            if abs(self.pos_of[fid].x() - x) > 0.06 or abs(self.pos_of[fid].y() - y) > 0.06:
+                self.pos_of[fid] = QPointF(x, y)
+                changed = True
+        for cid in list(self.offsets):
+            try:
+                dx, dy = (float(v) for v in str(self.settings.value(f"map/boxes/{cid}", "")).split(","))
+            except ValueError:
+                continue
+            if abs(self.offsets[cid].x() - dx) > 0.06 or abs(self.offsets[cid].y() - dy) > 0.06:
+                self.offsets[cid] = QPointF(dx, dy)
+                changed = True
+        if changed:
+            self._finish_settle()
+            self._place_live()
+        self.update()                                   # (icons are read when painting)
 
     def free_spot(self) -> QPointF:
         """A place round the centre as far as possible from the other stars (the first ring that has room)."""
@@ -241,6 +272,7 @@ class StarMap(QWidget):
         for gone in before - {c.col_id for c in b.columns}:
             self.offsets.pop(gone, None)
             self.settings.remove(f"map/boxes/{gone}")
+            self.settings.remove(f"map/when/box/{gone}")
         self._sig[fid] = self._signature(fid)
         fresh = self._place_new_boxes(fid)
         if not before:                                  # just opened: its boxes find room among what's there
@@ -441,6 +473,7 @@ class StarMap(QWidget):
     def _save_box(self, col_id):
         off = self.offsets[col_id]
         self.settings.setValue(f"map/boxes/{col_id}", f"{off.x():.1f},{off.y():.1f}")
+        self._stamp(f"box/{col_id}")
 
     # ------------------------------------------------------------------ keeping things apart
     # Stars (with their names), open boxes and the centre point never overlap. Whatever you just put somewhere
@@ -938,6 +971,7 @@ class StarMap(QWidget):
             self.settings.setValue(f"map/icons/{fid}", name)
         else:
             self.settings.remove(f"map/icons/{fid}")
+        self._stamp(f"icon/{fid}")
         self.update()
 
     def _ask(self, title, label, text=""):

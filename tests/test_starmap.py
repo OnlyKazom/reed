@@ -120,6 +120,22 @@ class StarMapTest(unittest.TestCase):
         self.assertAlmostEqual(still.x(), at.x(), delta=0.5, msg="the point under the pointer stays put")
         self.assertAlmostEqual(still.y(), at.y(), delta=0.5)
 
+    def test_a_sync_moves_stars_and_boxes_where_the_tablet_put_them(self):
+        s = self.win.settings
+        drag(self.map, self.star(self.a), self.star(self.a) + QPointF(40, 0))
+        self.assertGreater(int(s.value(f"map/when/star/{self.a}", 0)), 0, "moving it notes when (the newest place wins)")
+        self.map.open_star(self.b, animate=False)
+        settle()
+        cid = self.store.folder(self.b)["columns"][0]["id"]
+        s.setValue(f"map/stars/{self.a}", "-500.0,400.0")         # what a sync wrote
+        s.setValue(f"map/boxes/{cid}", "90.0,250.0")
+        self.win.sync_reload({}, [])
+        settle()
+        self.assertEqual(QPointF(-500, 400), self.map.pos_of[self.a])
+        col = next(c for c in self.map.boards[self.b].columns if c.col_id == cid)
+        self.assertEqual(self.map.box_topleft(col).toPoint(), col.pos(), "the box widget is at its new place")
+        self.assertEqual(QPointF(90, 250), self.map.offsets[cid])
+
     def test_clicking_a_star_opens_it(self):
         c = self.star(self.b)
         mouse(self.map, QEvent.MouseButtonPress, c, Qt.LeftButton)

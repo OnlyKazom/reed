@@ -1,5 +1,6 @@
 """reed's sync server: runs on the home server (the old phone, in Homedroid's Alpine Linux) and keeps the
-library — every book, the folders and their order, reading positions, check marks, the planner. The computer
+library — every book, the folders and their order, reading positions, check marks, the planner, where stars and
+boxes sit on the star map (and star icons). The computer
 and the tablet each sync with it on their own, so they never need to be on at the same time.
 
     python3 -m reed.syncd --data ~/reed-server            (port 47121; plain Python, no Qt)
@@ -240,7 +241,7 @@ class Server:
             self._sync(c, device, msg)
 
     def _sync(self, c, device, msg):
-        from reed.syncengine import adopt_ids, mass_deletion, merge, merge_planner, remap_planner
+        from reed.syncengine import adopt_ids, mass_deletion, merge, merge_map, merge_planner, remap_map, remap_planner
         base_path = os.path.join(self.dir, f"base-{re.sub(r'[^A-Za-z0-9_-]', '_', device)}.json")
         lib = self.lib
         staging = lib.staging
@@ -273,6 +274,8 @@ class Server:
                                                   remap_planner(sb["planner"], idmap))
             elif sa.get("planner") is not None:
                 merged["planner"] = sa["planner"]
+            if sa.get("map") is not None or sb.get("map") is not None:      # where stars and boxes sit, star icons
+                merged["map"] = merge_map(sa.get("map"), remap_map(sb.get("map"), idmap), merged)
             # books the server doesn't have yet come from the device
             need = [fp for fp in merged["books"] if fp not in paths]
             c.send({"op": "need", "fps": need})

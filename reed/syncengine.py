@@ -6,7 +6,9 @@ A *snapshot* is one device's library as plain data:
      "folders": [{"id", "name", "color", "emoji",
                   "columns": [{"id", "title", "groups": [{"id", "title", "items": [fp, ...]}]}]}],
      "books":   {fp: {"name": "file.pdf", "size": n}},
-     "state":   {fp: {"pos": {"page", "frac", "zoom", "fit", "pages", "t"}, "done": {"v", "t"}}}}
+     "state":   {fp: {"pos": {"page", "frac", "zoom", "fit", "pages", "t"}, "done": {"v", "t"}}},
+     "map":     {"stars": {folder id: {"at": {"v": [x, y], "t"}, "icon": {"v": name or "", "t"}}},
+                 "boxes": {column id: {"at": {"v": [dx, dy], "t"}}}}}       # the star map's places (optional)
 
 Books are known by a fingerprint of their contents (fp), so renaming a book never makes it a new one.
 Folders, columns and groups by their ids (shared by both devices after the first sync).
@@ -17,7 +19,8 @@ merge(base, a, b) is a three-way merge against *base*, the result of the last sy
 - deleted on one side and unchanged on the other → deleted on both;
 - deleted on one side but changed on the other → kept (an edit beats a delete);
 - the first sync (no base) only adds — it never deletes.
-Reading positions and check marks carry their own time stamps: the newest wins.
+Reading positions and check marks carry their own time stamps: the newest wins. So do the star map's places
+(each star's place and icon, each box's place): merge_map.
 """
 import hashlib
 import os
@@ -267,6 +270,60 @@ def _merge_state(sa, sb, books):
         if rec:
             out[fp] = rec
     return out
+
+
+# ---------------------------------------------------------------------- the star map's places
+
+def merge_map(a, b, merged):
+    """Where each star and box sits on the map, and each star's icon: per thing and field the newest wins
+    (a tie keeps a's: the server's, so the first device to share its places sets them). Only things still in
+    the merged library are kept."""
+    fids = {f["id"] for f in merged["folders"]}
+    cids = {c["id"] for f in merged["folders"] for c in f["columns"]}
+    out = {"stars": {}, "boxes": {}}
+    for kind, ids, fields in (("stars", fids, ("at", "icon")), ("boxes", cids, ("at",))):
+        ka, kb = (a or {}).get(kind, {}), (b or {}).get(kind, {})
+        for key in ids:
+            rec = {}
+            for field in fields:
+                va, vb = ka.get(key, {}).get(field), kb.get(key, {}).get(field)
+                if va is None or vb is None:
+                    v = va if vb is None else vb
+                else:
+                    v = va if va.get("t", 0) >= vb.get("t", 0) else vb
+                if v is not None:
+                    rec[field] = v
+            if rec:
+                out[kind][key] = rec
+    return out
+
+
+def map_differs(mine, merged):
+    """Would taking *merged*'s places and icons change any of *mine* (a device's own)?"""
+    for kind in ("stars", "boxes"):
+        for key, rec in (merged or {}).get(kind, {}).items():
+            for field, v in rec.items():
+                here = (mine or {}).get(kind, {}).get(key, {}).get(field)
+                if here is None:
+                    if field != "icon" or v.get("v"):
+                        return True
+                elif v.get("t", 0) >= here.get("t", 0) and not _same(v.get("v"), here.get("v")):
+                    return True
+    return False
+
+
+def _same(a, b):
+    """Two icon names, or two places (the same to a tenth: the computer keeps them to one decimal)."""
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(abs(x - y) < 0.06 for x, y in zip(a, b))
+    return a == b
+
+
+def remap_map(m, idmap):
+    """First sync: the device's places follow its folders and columns to the shared ids."""
+    if not m or not idmap:
+        return m
+    return {kind: {idmap.get(k, k): v for k, v in m.get(kind, {}).items()} for kind in ("stars", "boxes")}
 
 
 # ---------------------------------------------------------------------- first sync

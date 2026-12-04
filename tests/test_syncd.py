@@ -154,6 +154,29 @@ class ServerTest(unittest.TestCase):
             self.assertEqual({"Cardiology exam", "OSCE"}, {d["title"] for d in p["deadlines"]})
             self.assertEqual(["Revise ECG"], [t["text"] for t in p["todos"][fid]])
 
+        # where stars and boxes sit, and star icons: per thing, the newest wins
+        self.tab.store.reload()
+        fid = self.pc.store.folders[0]["id"]
+        cid = self.pc.store.folders[0]["columns"][0]["id"]
+        for lib, values in ((self.pc, {f"map/stars/{fid}": "100.0,-50.0", f"map/when/star/{fid}": 1000}),
+                            (self.tab, {f"map/stars/{fid}": "300.0,20.0", f"map/when/star/{fid}": 2000,
+                                        f"map/icons/{fid}": "heart", f"map/when/icon/{fid}": 2000,
+                                        f"map/boxes/{cid}": "80.0,-30.0", f"map/when/box/{cid}": 500})):
+            for k, v in values.items():
+                lib.settings.setValue(k, v)
+        for c, lib in ((self.pc_c, self.pc), (self.tab_c, self.tab), (self.pc_c, self.pc)):
+            self.assertTrue(c.sync_once(lib)["ok"])
+        for lib in (self.pc, self.tab):
+            self.assertEqual("300.0,20.0", lib.settings.value(f"map/stars/{fid}"))
+            self.assertEqual("heart", lib.settings.value(f"map/icons/{fid}"))
+            self.assertEqual("80.0,-30.0", lib.settings.value(f"map/boxes/{cid}"))
+        # the icon taken off on the computer later: off on the tablet too
+        self.pc.settings.remove(f"map/icons/{fid}")
+        self.pc.settings.setValue(f"map/when/icon/{fid}", 3000)
+        for c, lib in ((self.pc_c, self.pc), (self.tab_c, self.tab)):
+            self.assertTrue(c.sync_once(lib)["ok"])
+        self.assertIsNone(self.tab.settings.value(f"map/icons/{fid}"))
+
         # the tablet's books are really gone (e.g. its storage failed): nothing is deleted without asking
         away = os.path.join(self.tmp, "away")
         shutil.move(self.tab.store.root, away)

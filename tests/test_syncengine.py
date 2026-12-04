@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from reed.syncengine import adopt_ids, mass_deletion, merge, merge_planner
+from reed.syncengine import adopt_ids, mass_deletion, merge, merge_map, merge_planner, remap_map
 
 
 def lib(changed, folders, state=None, names=None):
@@ -140,6 +140,31 @@ class MergeTest(unittest.TestCase):
         one = lib(200, IM([("G1", "cardio", [f"b{i}" for i in range(29)])]))
         m, rep = merge(big, copy.deepcopy(big), one)
         self.assertFalse(mass_deletion(rep, big, one, big))
+
+
+class MapMergeTest(unittest.TestCase):
+    """Where stars and boxes sit on the map, and star icons."""
+    def test_newest_wins_per_thing_and_field(self):
+        merged = lib(1, [("F1", "IM", [("C1", "", [])]), ("F2", "surgery", [("C2", "", [])])])
+        a = {"stars": {"F1": {"at": {"v": [1, 1], "t": 50}, "icon": {"v": "heart", "t": 90}}},
+             "boxes": {"C1": {"at": {"v": [5, 5], "t": 10}}}}
+        b = {"stars": {"F1": {"at": {"v": [2, 2], "t": 60}, "icon": {"v": "", "t": 80}}, "F2": {"at": {"v": [3, 3], "t": 0}}},
+             "boxes": {"C1": {"at": {"v": [6, 6], "t": 20}}, "gone": {"at": {"v": [0, 0], "t": 99}}}}
+        m = merge_map(a, b, merged)
+        self.assertEqual([2, 2], m["stars"]["F1"]["at"]["v"])           # b moved it later
+        self.assertEqual("heart", m["stars"]["F1"]["icon"]["v"])        # a picked the icon later
+        self.assertEqual([3, 3], m["stars"]["F2"]["at"]["v"])           # only b had a place for it
+        self.assertEqual([6, 6], m["boxes"]["C1"]["at"]["v"])
+        self.assertNotIn("gone", m["boxes"])                            # its column isn't in the library any more
+
+    def test_a_tie_keeps_the_servers(self):
+        merged = lib(1, [("F1", "IM", [])])
+        m = merge_map({"stars": {"F1": {"at": {"v": [1, 1], "t": 0}}}}, {"stars": {"F1": {"at": {"v": [2, 2], "t": 0}}}}, merged)
+        self.assertEqual([1, 1], m["stars"]["F1"]["at"]["v"])
+
+    def test_first_sync_places_follow_the_shared_ids(self):
+        self.assertEqual({"stars": {"F1": 1}, "boxes": {"C1": 2}},
+                         remap_map({"stars": {"tabF": 1}, "boxes": {"tabC": 2}}, {"tabF": "F1", "tabC": "C1"}))
 
 
 class PlannerMergeTest(unittest.TestCase):

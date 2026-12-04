@@ -72,11 +72,13 @@ def find_servers(port=PORT, timeout=0.8):
 
 def _differs(snap, merged):
     """Would applying *merged* change anything here? (Folders, books and their names, the planner, and reading
-    positions or check marks newer than this computer's.)"""
-    from reed.syncengine import _planner_records
+    positions or check marks newer than this computer's; star map places and icons.)"""
+    from reed.syncengine import _planner_records, map_differs
     if snap["folders"] != merged["folders"] or snap["books"] != merged["books"]:
         return True
     if "planner" in merged and _planner_records(snap.get("planner")) != _planner_records(merged["planner"]):
+        return True
+    if "map" in merged and map_differs(snap.get("map"), merged["map"]):
         return True
     for fp, st in merged.get("state", {}).items():
         mine = snap.get("state", {}).get(fp, {})
