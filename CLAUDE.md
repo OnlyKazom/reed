@@ -26,27 +26,33 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
 
 | File | What it does |
 |---|---|
-| `MainActivity.kt` | Start-up, holding the first frame until glass is ready, `App()` switches library ↔ reader |
-| `data/AppData.kt` | Everything screens share: library, recents, reading positions, settings (prefs), background picture, thumbnails, importing, `state.json` backup |
+| `MainActivity.kt` | Start-up, `App()` switches library ↔ reader; the night sky behind everything, the drag ghost |
+| `data/AppData.kt` | Everything screens share: library, recents, reading positions, settings (prefs), thumbnails, importing, `state.json` backup |
 | `data/LibraryStore.kt` | Library model (folders → columns → groups → files) as Compose snapshot state, `safeFileName`, `importLayout` |
 | `data/Formats.kt`, `data/Planner.kt` | File types; planner data (no UI any more, still synced) |
-| `ui/LibraryScreen.kt` | Library: header, sync button + dialog, home folder cards, board inside a folder, search, recents, help (sections marked `// ====`) |
+| `ui/LibraryScreen.kt` | Library screen: `Lib` (shared state + every hold menu), all its dialogs (colour, icon, sync…), sync star, search, Recently opened edge, help |
+| `ui/StarMap.kt` | The star map (= desktop `starmap.py`): painting stars/lines/open-close animation, pinch, pan, star drag, taps, long-press menus, drops onto stars |
+| `ui/MapState.kt` | Map state + geometry: star/box places (prefs `map_star_<id>`, `map_box_<col>`, `map_view`, `map_open`, `map_icon_<id>`; this tablet only), nothing overlaps (`clearSpot`, `makeRoom`), open/close animation (`GROW/TRACE/FILL`) |
+| `ui/Boxes.kt` | A star's column boxes: name, groups, file rows (tap right end = check mark), drop targets (`boxTarget`) |
+| `ui/Space.kt`, `ui/StarIcons.kt` | Night sky, `sparkle()`, `Modifier.nightBox()` (boxes, menus, dialogs); star icons (generated from desktop `staricons.py`) |
 | `ui/ReaderScreen.kt` | Reader: tap-to-toggle toolbar, ink palette, contents, search bar, selection copy bar, share |
 | `reader/PageView.kt` | The page view (classic Android View): layout, zoom, flip, rendering, touch input, selection, lasso, search (sections marked `// ====`) |
 | `reader/TextIndex.kt` | Hit-testing + selection over a page's characters |
 | `pdf/DocEngine.kt` | All MuPDF work on its own thread, memory recycling for huge books |
 | `ink/Ink.kt`, `ink/Handwriting.kt`, `ink/NoteFonts.kt` | Pen strokes / highlights / typed text notes; experimental handwriting → text (removal steps in its header); fonts |
 | `sync/Sync.kt` | Login, finding the home server (scans the /24 on port 47121), auto sync |
-| `ui/Theme.kt` | Colours (`Reed.ink/paper/sheet/wash`), panel opacity |
-| `ui/Sketch.kt` | Hand-drawn outlines `Modifier.sketch()`, screentone `tone()`, `Glass` blur |
-| `ui/Outline.kt` | White text with black outline: reed's own `Text` (use it, not material3's), `Modifier.outline()` |
-| `ui/Components.kt` | Shared pieces: `ReedAlert` (never Material AlertDialog), `ReedMenu` (never raw DropdownMenu), `ReedField`, `IconBtn`, `FolderArt`, `CheckMark`, `once()` |
+| `ui/Theme.kt` | Colours, text styles, field colours |
+| `ui/Sketch.kt` | Reader panels (`readerPanel`, `Glass` blur of the page) |
+| `ui/Outline.kt` | reed's own `Text` (use it, not material3's): black-outlined in the reader, plain white where `LocalOutlined` is false (library, menus, dialogs) |
+| `ui/Components.kt` | Shared pieces: `ReedAlert` (never Material AlertDialog), `ReedMenu` (never raw DropdownMenu), `ReedField`, `IconBtn`, `CheckMark`, `once()` |
 | `ui/Drag.kt`, `ui/Icons.kt` | Long-press drag in the library; line icons |
 
 ## Rules that bite
 
 - Library model must stay snapshot state (`mutableStateListOf` / `mutableStateOf`), or Compose skips redraws.
 - Files in `app.reed.ui` must not import `androidx.compose.material3.Text`.
+- Library UI tests: put stars where you want them with `Sky.place` and find them on screen with `Sky.screen`
+  (in `LibraryUiTest.kt`); pref `map_open` = boxes already out at start. Long-press = `down`, `advanceEventTime(1200)`, `up`.
 - MuPDF `Rect(Quad)` is broken: compute rects from quad corners.
 - Pinned versions (AGP 8.13.2, Compose BOM 2026.06.01, core-ktx 1.18.0): don't bump without checking aar-metadata.
 - Never `grep reed` the package list (matches other apps); the package is `app.reed`.
