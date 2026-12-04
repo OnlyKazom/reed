@@ -16,7 +16,7 @@ and adds reed to the app launcher. So keep this folder where it is, or run `./in
 One file at a time (each runs a hidden copy of reed in its own throwaway config, library and documents folder):
 
 ```sh
-for t in tests/test_*.py; do .venv/bin/python -m unittest tests.$(basename $t .py); done
+./test.sh                # or: ./test.sh reader board
 ```
 
 ## Things that matter

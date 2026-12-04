@@ -1,0 +1,58 @@
+# reed (Linux desktop app) — map for Claude
+
+Python 3.14 · PySide6 (the system Arch package, through `.venv --system-site-packages`) · PyMuPDF.
+The tablet app is `../reed-android` (its own git repo, own `CLAUDE.md`). Human setup notes: `DEVELOPING.md`.
+
+## Workflow
+
+- Change this app first; port to the tablet only when the user says they like it.
+- Test, then commit each working step on its own (small commits, plain-language messages).
+- Tests: `./test.sh` (all, ~1 min) or `./test.sh reader board` (only those files). Never `unittest discover`
+  or several test files in one process: test books leak into the real `~/Documents/reed`.
+- Run the app: `./run.sh`. Never kill a running `python -m reed`: that's the user's own window. They restart it
+  themselves to see changes.
+- Anything that opens the window off-screen must sandbox `XDG_CONFIG_HOME/DATA/CACHE/RUNTIME_DIR` **and** write a
+  `user-dirs.dirs` with its own `XDG_DOCUMENTS_DIR` (copy the top of `tests/test_reader.py`), plus an
+  `if __name__ == "__main__":` guard (the render worker uses multiprocessing "spawn").
+
+## Where things are
+
+| File | What it does | Tablet counterpart |
+|---|---|---|
+| `reed/app.py` | `MainWindow`: switches library ↔ reader, `Backdrop` (paper or background picture + frost blur), `BusyPill` | `MainActivity.kt` |
+| `reed/library.py` | Library screen: home grid of folder cards, recently opened panel, search, header buttons, Settings menu | `ui/LibraryScreen.kt` |
+| `reed/board.py` | Inside a folder: columns → groups → numbered files, check marks, progress bars, all drag & drop (`InAppDrag`) | `ui/LibraryScreen.kt` (Board…), `ui/Drag.kt` |
+| `reed/store.py` | Library data: `library.json`, folders own their files in `~/Documents/reed/<folder>/`, trash, `sync()` adopts hand-added files | `data/LibraryStore.kt` |
+| `reed/reader.py` | Reader screen: toolbar that drops from the top edge, contents tree, find bar, shortcuts, reading position | `ui/ReaderScreen.kt` |
+| `reed/pdfcanvas.py` | The page view: layout, zoom, ←/→ flip, rendering, text selection + grips, search, mouse/keyboard (sections marked `# ----`) | `reader/PageView.kt`, `reader/TextIndex.kt` |
+| `reed/renderworker.py` / `renderclient.py` | All MuPDF work in a separate process (the window never imports pymupdf) | `pdf/DocEngine.kt` |
+| `reed/thumbs.py` | First-page thumbnails (own worker process), cached in `~/.cache/reed/thumbs` | in `data/AppData.kt` |
+| `reed/formats.py` | Which file types open (single source of truth) | `data/Formats.kt` |
+| `reed/convert.py` | PowerPoint/ODP → PDF via headless LibreOffice (desktop only) | — |
+| `reed/theme.py` | Colours (PAPER/SHEET/INK, `accent`), global stylesheet (QSS), screentone `tone()`, `panel_opacity` | `ui/Theme.kt` |
+| `reed/frames.py` | Hand-drawn paper sheets / glass panels (`Frame`, `Menu`, `Splitter`) | `ui/Sketch.kt`, `ui/Components.kt` |
+| `reed/outline.py` | White text with black outline everywhere (`text()`, `Style`, `Field`, `Items`) | `ui/Outline.kt` |
+| `reed/icons.py` | Inline-SVG line icons (with the black edge) | `ui/Icons.kt` |
+| `reed/folderstyle.py` | Folder colour + emoji, drawing a folder, the customize dialog | in `ui/LibraryScreen.kt` |
+| `reed/anim.py`, `transition.py`, `tooltip.py`, `help.py` | Animation helpers, library↔reader zoom-crossfade, hover labels, F1 shortcut sheet | — |
+| `reed/syncd.py` | Sync **server** (plain Python, runs on the home-server phone). Update: `./make-server.sh`, user uploads `reed-server.zip` in Homedroid | (server for both) |
+| `reed/syncengine.py` | 3-way merge of two libraries, `safe_name` for Android-illegal characters | (runs on the server) |
+| `reed/syncclient.py`, `syncpc.py`, `syncbridge.py` | PC's sync client, reading/applying the library on disk, `SyncManager` + sync button in the running app | `sync/Sync.kt` |
+
+Tablet-only (no desktop version): pen ink + highlights + lasso (`ink/`), handwriting → text (experimental), share button.
+Desktop-only: PowerPoint, hover toolbar + window buttons, column drag-widths, in-app drag.
+
+## Rules that bite
+
+- Frame/glass-styled widgets get their look through `objectName` rules in `theme.stylesheet()`, not inline `setStyleSheet`.
+- Never put a `background` in a QMenu QSS rule (Qt then bypasses `outline.Style` and the outline disappears).
+- Never rebuild board widgets while a drag from them is running; store changes wait until the drag ends.
+- Never hard-code a font family (system font is IBM Plex Sans Arabic).
+- Synthetic wheel events must go to the scroll area's viewport; double-click tests need `QMouseEvent.setTimestamp`.
+- A harmless "already deleted" RuntimeError prints at the end of every test run.
+
+## User's data (not in this folder)
+
+Books `~/Documents/reed/`, layout `~/.local/share/reed/library.json` (+ `planner.json`, tablet-only, passed through
+by sync), settings `~/.config/reed/reed.conf`, thumbnails `~/.cache/reed/`, background picture
+`~/.local/share/reed/background`, sync login `~/.local/share/reed/sync/client.json`.
