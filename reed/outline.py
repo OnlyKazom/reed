@@ -1,5 +1,5 @@
-"""Every text in reed is white. In the reader (on paper) it has a thin black outline, so it reads on anything;
-in the library and its menus and dialogs ("night", see is_night) it's plain white on the dark boxes and sky.
+"""Every text in reed is white. In the "night" look (see is_night: the library, the reader, menus and dialogs —
+all of reed now) it's plain white on dark boxes, glass and sky; anywhere else it gets a thin black outline.
 
 - text(): for what reed paints itself (file rows, folder cards, headers, tooltips…)
 - Style: Qt's own widgets (labels, buttons, menus, dialogs) draw their text through it

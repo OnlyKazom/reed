@@ -47,17 +47,15 @@ _TEMPLATE = (
 
 @lru_cache(maxsize=None)
 def icon(name: str, color: str = "#ffffff", width: float = 1.8) -> QIcon:
-    """The icon in color (white), with a thin black outline like all of reed's text, so it shows on anything."""
-    def svg(c, w):
-        return QSvgRenderer(QByteArray(_TEMPLATE.format(color=c, width=w, body=_PATHS[name].replace("currentColor", c)).encode()))
-    edge, line = svg("#000000", width + 2.0), svg(color, width)
+    """The icon as a plain line drawing in color (white): reed's bars and boxes are dark, so it needs no outline."""
+    line = QSvgRenderer(QByteArray(_TEMPLATE.format(color=color, width=width,
+                                                    body=_PATHS[name].replace("currentColor", color)).encode()))
     result = QIcon()
     for size in (16, 24, 32, 48, 64):
         pm = QPixmap(size, size)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.Antialiasing)
-        edge.render(p)
         line.render(p)
         p.end()
         result.addPixmap(pm)

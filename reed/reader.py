@@ -20,6 +20,7 @@ from reed.renderclient import RenderClient
 PAD = 12          # distance of floating panels from the window edge
 GLASS_SCALE = 0.5   # the page behind a bar is blurred at half its size…
 GLASS_BLUR = 6      # …lightly, by this much (px): clear glass, the page still recognisable
+GLASS_TINT = QColor(15, 18, 23, 190)   # …under a dark wash, like the library's boxes (white text on it, unoutlined)
 BAR_H = 50
 REVEAL_ZONE = 10  # pointing this close to the top edge…
 REVEAL_MS = 140   # …for this long brings the controls (just passing through doesn't)
@@ -126,7 +127,7 @@ class Panel(Frame):
             self.hide()
 
     def paintEvent(self, event):
-        """Over the pages: clear glass, the page behind it lightly blurred, and a bright rim (no paper)."""
+        """Over the pages: dark glass, the page behind it lightly blurred, and a bright rim (no paper)."""
         canvas = getattr(self.parentWidget(), "canvas", None)
         if self.frame_kind != "panel" or canvas is None or self.width() <= 4 or self.height() <= 4:
             return super().paintEvent(event)
@@ -140,6 +141,7 @@ class Panel(Frame):
         p.save()
         p.setClipPath(clip)
         p.drawImage(QRectF(self.rect()), blurred(behind, GLASS_BLUR * GLASS_SCALE))
+        p.fillRect(self.rect(), GLASS_TINT)       # dark enough that white text reads over a white page
         p.restore()
         glass_rim(p, r, 12)
 
@@ -243,6 +245,7 @@ class ReaderView(QWidget):
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
+        self.setProperty("night", True)          # plain white text and signs, no black outlines (see Panel's tint)
         self.settings = settings
         self.path = None
         self.ui_visible = False

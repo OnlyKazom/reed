@@ -33,8 +33,8 @@ The tablet app is `../reed-android` (its own git repo, own `CLAUDE.md`). Human s
 | `reed/convert.py` | PowerPoint/ODP → PDF via headless LibreOffice (desktop only) | — |
 | `reed/theme.py` | Colours (SPACE, NIGHT, PAPER/SHEET/INK, `accent`), global stylesheet (QSS; the `night` rules at its end), screentone `tone()`, `panel_opacity` (reader paper) | `ui/Theme.kt` |
 | `reed/frames.py` | Night look: `paint_box` (dark glass + thin white edge: boxes, recents list, menus), `NightFrame` (F1 sheet, busy pill), `Menu`. Reader look: hand-drawn paper `Frame`, `glass_rim`, `blurred` | `ui/Sketch.kt`, `ui/Components.kt` |
-| `reed/outline.py` | White text with black outline everywhere (`text()` — one-line text is cached as ready-made pictures, `Style`, `Field`, `Items`); `is_night(w)`: night widgets get plain white text (no outline), night fields and menu hovers; the reader's paper keeps the outline | `ui/Outline.kt` |
-| `reed/icons.py` | Inline-SVG line icons (with the black edge) | `ui/Icons.kt` |
+| `reed/outline.py` | White text drawn for reed's own widgets (`text()`, `Style`, `Field`, `Items`); `is_night(w)`: night widgets (now the library, reader, menus, dialogs — everything) get plain white text, night fields and menu hovers. The black-outline path is only for non-night widgets (none left on Linux; the tablet keeps outlines in the reader) | `ui/Outline.kt` |
+| `reed/icons.py` | Inline-SVG line icons, plain white (no black edge) | `ui/Icons.kt` |
 | `reed/staricons.py` | The star icons: simple white line drawings (`ICONS`, drawn for reed), `paint()`, the `IconPicker` grid | (not yet) |
 | `reed/folderstyle.py` | Drawing a folder icon (search results only now) | in `ui/LibraryScreen.kt` |
 | `reed/anim.py`, `transition.py`, `tooltip.py`, `help.py` | Animation helpers, library↔reader zoom-crossfade, hover labels, F1 shortcut sheet | — |
@@ -48,9 +48,11 @@ Desktop-only: PowerPoint, hover toolbar + window buttons (reader toolbar and lib
 ## Rules that bite
 
 - Frame/glass-styled widgets get their look through `objectName` rules in `theme.stylesheet()`, not inline `setStyleSheet`.
-- Two looks: the library and everything it opens (menus, dialogs, F1 sheet) is **night** — mark a container with
+- Everything is **night** (plain white text, no outlines): the library, the reader (its glass bars are tinted dark,
+  `reader.GLASS_TINT`, so white reads over white pages) and menus/dialogs/F1 sheet — mark a container with
   `setProperty("night", True)` (before its children are made) and its buttons/scrollbars/fields follow; dialogs are night
-  automatically. The reader's bars stay paper — don't restyle the reader unless the user asks.
+  automatically. In night QSS rules use the `background:` shorthand to drop the paper tone (`background-image: none`
+  doesn't work in Qt stylesheets). The tablet keeps outlines in its reader (user's wish).
 - Never put a `background` in a QMenu QSS rule (Qt then bypasses `outline.Style` and the outline disappears).
 - Never rebuild board widgets while a drag from them is running; store changes wait until the drag ends.
 - Box widgets are never hidden while their star is open: they're parked at `starmap.PARK` (hiding one ends a drag from it).
