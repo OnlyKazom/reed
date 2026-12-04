@@ -3,6 +3,10 @@ that drift very slowly; nearer stars are bigger and drift faster than far ones, 
 
 Only the little squares around the stars are repainted as they move (never the whole window), and the drift
 pauses while the library isn't on screen (reading) or reed isn't the window you're using.
+
+DRIFT is off for now: over the old library screens, repainting what lies on top of the stars 20 times a second
+kept reed busy 55–70 % of the time in a big window, which made everything lag (2026-12-04). It's to come back
+with the mind map, which can skip stars hidden behind its boxes.
 """
 import math
 import random
@@ -15,6 +19,7 @@ from PySide6.QtWidgets import QWidget
 from reed import theme
 
 TILE_W, TILE_H = 2800, 1700       # the sky repeats every this many px (bigger than most screens: no repeats seen)
+DRIFT = False                     # (see above)
 FPS = 20                          # stars move well under a pixel per frame: smooth at this rate
 # depth layers: (stars per million px², smallest and biggest radius, brightness range, drift px/s)
 LAYERS = (
@@ -60,7 +65,8 @@ class Sky(QWidget):
         self._shown = []                    # (star, x, y) for every star in the window now
         self._timer = QTimer(self, interval=round(1000 / FPS))
         self._timer.timeout.connect(self._tick)
-        self._timer.start()
+        if DRIFT:
+            self._timer.start()
 
     def set_paused(self, paused: bool):
         self.paused = paused

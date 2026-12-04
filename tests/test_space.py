@@ -56,34 +56,13 @@ class SpaceTest(unittest.TestCase):
         self.assertEqual(colours.most_common(1)[0][0], theme.SPACE.rgb(), "the sky is the sketch's blue-black")
         self.assertGreater(len(bright_pixels(img)), 40, "there are stars")
 
-    def test_stars_drift_slowly_and_stop_while_reading(self):
+    def test_stars_stand_still(self):
+        """(Drifting made the old library screens lag: it's off until the mind map.)"""
         self.win.activateWindow()
-        settle(100)
-        t0 = self.sky.t
-        before = {id(s): (x, y) for s, x, y in self.sky._shown}
-        settle(600)
-        self.assertGreater(self.sky.t - t0, 0.3, "the sky moves on its own")
-        after = {id(s): (x, y) for s, x, y in self.sky._shown}
-        moved = [abs(after[k][0] - before[k][0]) for k in before if k in after]
-        moved = [m for m in moved if m < 100]                    # (not one that went round to the other side)
-        self.assertTrue(moved and max(moved) < 10, "…slowly: a few px a second at most")
-        self.assertTrue(any(m > 0.1 for m in moved))
-
-        import pymupdf
-        book = os.path.join(SANDBOX, "book.pdf")
-        doc = pymupdf.open()
-        doc.new_page()
-        doc.save(book)
-        self.win.settings.setValue("animations", False)
-        self.win.open_pdf(book)
-        settle(200)
-        self.assertTrue(self.sky.paused, "no drifting behind the reader")
-        t = self.sky.t
-        settle(300)
-        self.assertEqual(self.sky.t, t)
-        self.win.show_library()
-        settle(200)
-        self.assertFalse(self.sky.paused)
+        before = [(x, y) for _, x, y in self.sky._shown]
+        settle(400)
+        self.assertEqual(self.sky.t, 0.0)
+        self.assertEqual([(x, y) for _, x, y in self.sky._shown], before)
 
     def test_opening_and_closing_a_book_keeps_the_sky_behind_the_library(self):
         import pymupdf

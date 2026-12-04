@@ -20,7 +20,7 @@ The tablet app is `../reed-android` (its own git repo, own `CLAUDE.md`). Human s
 | File | What it does | Tablet counterpart |
 |---|---|---|
 | `reed/app.py` | `MainWindow`: switches library ↔ reader, `BusyPill` | `MainActivity.kt` |
-| `reed/space.py` | `Sky`: the window background, dark `theme.SPACE` with slowly drifting stars (repaints only round each star; paused while reading or when reed isn't the active window) | (not yet) |
+| `reed/space.py` | `Sky`: the window background, dark `theme.SPACE` with stars. Drift (`DRIFT`) is OFF: repainting the widgets over the stars 20×/s made reed lag in a big window — only bring it back where the stars under boxes can be skipped, and measure first | (not yet) |
 | `reed/library.py` | Library screen: home grid of folder cards, recently opened panel, search, header buttons, Settings menu | `ui/LibraryScreen.kt` |
 | `reed/board.py` | Inside a folder: columns → groups → numbered files, check marks, progress bars, all drag & drop (`InAppDrag`) | `ui/LibraryScreen.kt` (Board…), `ui/Drag.kt` |
 | `reed/store.py` | Library data: `library.json`, folders own their files in `~/Documents/reed/<folder>/`, trash, `sync()` adopts hand-added files | `data/LibraryStore.kt` |
