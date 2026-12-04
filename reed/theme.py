@@ -175,6 +175,7 @@ QDialog, QMessageBox, QInputDialog, QFileDialog {{ background: {NIGHT.name()}; }
 *[night="true"] QPushButton#ghost {{ background: transparent; border: none; }}
 *[night="true"] QPushButton#ghost:hover {{ background: rgba(255, 255, 255, 0.10); }}
 *[night="true"] QToolButton:hover, QDialog QToolButton:hover {{ background: rgba(255, 255, 255, 0.10); }}
+*[night="true"] QToolButton:checked {{ background-image: none; background-color: rgba(255, 255, 255, 0.16); }}
 *[night="true"] QScrollBar::handle:vertical, *[night="true"] QScrollBar::handle:horizontal,
 QDialog QScrollBar::handle:vertical {{ background: rgba(255, 255, 255, 0.18); }}
 *[night="true"] QScrollBar::handle:vertical:hover {{ background: rgba(255, 255, 255, 0.35); }}

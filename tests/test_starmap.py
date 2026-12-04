@@ -148,6 +148,24 @@ class StarMapTest(unittest.TestCase):
         self.assertNotIn(new["id"], self.map.pos_of)
         self.assertIsNone(self.win.settings.value(f"map/stars/{new['id']}"), "its place is forgotten")
 
+    def test_a_star_wears_the_icon_you_pick_from_the_grid(self):
+        from reed.staricons import ICONS, IconPicker
+        picker = IconPicker("", self.map)
+        got = []
+        picker.picked.connect(got.append)
+        buttons = picker.findChildren(type(picker.findChild(__import__("PySide6.QtWidgets", fromlist=["QToolButton"]).QToolButton)))
+        self.assertEqual(len(buttons), len(ICONS) + 1, "every icon, and None")
+        buttons[1].click()
+        self.assertEqual(got, [list(ICONS)[0]])
+        self.map.set_icon(self.a, "brain")
+        self.assertEqual(self.map.icon_of(self.a), "brain")
+        before = self.win.grab().toImage()
+        c = self.map.mapTo(self.win, (self.star(self.a) + QPointF(16, 0)).toPoint())    # (in the disc, beside the icon)
+        self.assertLess(before.pixelColor(c).lightness(), 200, "the middle is the icon's disc, not the white core")
+        self.store.delete_folder(self.a)
+        settle()
+        self.assertEqual(self.map.icon_of(self.a), "", "forgotten with its star")
+
     def test_the_map_is_drawn_star_by_star(self):
         img = self.win.grab().toImage()
         o = self.map.mapTo(self.win, self.map.origin().toPoint())

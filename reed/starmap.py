@@ -24,14 +24,17 @@ from reed import outline, theme
 from reed.board import ColumnWidget, FolderBoxes, InAppDrag, read_mime
 from reed.frames import Menu
 from reed.reader import is_done
+from reed import staricons
 from reed.space import sparkle
+from reed.staricons import IconPicker
 from reed.store import FOLDER_COLORS
 
 MIN_ZOOM, MAX_ZOOM = 0.35, 2.5
 RING = 330                    # how far from the centre stars without a place of their own are put
-STAR = 13.0                   # a star's core radius (px at zoom 1; its rays reach 2.6 times that)
-HIT = 34.0                    # how close (px at zoom 1) counts as pointing at a star
-LABEL_GAP = 34.0              # from a star's centre down to the top of its name
+STAR = 15.0                   # a star's size (px at zoom 1): its middle disc (icon) is 1.3 times that across…
+RAYS = STAR * 1.3             # …its rays reach 2.6 times this
+HIT = 38.0                    # how close (px at zoom 1) counts as pointing at a star
+LABEL_GAP = 46.0              # from a star's centre down to the top of its name
 HOVER_MS = 160
 BOX_FROM_STAR = 80            # from a star to its first box (px at zoom 1)
 BOX_GAP = 24                  # between boxes in a row
@@ -118,6 +121,7 @@ class StarMap(QWidget):
             if fid not in ids:
                 del self.pos_of[fid]
                 self.settings.remove(f"map/stars/{fid}")
+                self.settings.remove(f"map/icons/{fid}")
         for f in folders:
             if f["id"] in self.pos_of:
                 continue
@@ -386,7 +390,7 @@ class StarMap(QWidget):
     def star_body(self, fid) -> QRectF:
         """What a star takes up on the map: its rays and its name under them."""
         c = self.pos_of[fid]
-        r = STAR * 2.6
+        r = RAYS * 2.6
         f = QFont(self.font())
         f.setPointSizeF(f.pointSizeF() * 1.4)
         fm = QFontMetricsF(f)
@@ -614,7 +618,7 @@ class StarMap(QWidget):
             folder = self.store.folder(fid)
             if folder is not None:
                 self._paint_star(p, self.to_screen(at), folder, z * (1 + 0.25 * self.glow.get(fid, 0.0)),
-                                 self.glow.get(fid, 0.0))
+                                 self.glow.get(fid, 0.0), self.icon_of(fid))
         p.setFont(self.label_font())
         for fid in self.pos_of:
             folder = self.store.folder(fid)
@@ -655,31 +659,42 @@ class StarMap(QWidget):
         p.drawEllipse(o, 5 * z, 5 * z)
 
     @staticmethod
-    def _paint_star(p, c: QPointF, folder, z: float, lit: float):
+    def _paint_star(p, c: QPointF, folder, z: float, lit: float, icon: str = ""):
+        """A four-ray star of light in the folder's colour; its icon (if it has one) in a disc in the middle."""
         color = QColor(folder["color"])
         p.save()
         p.translate(c)
         p.setPen(Qt.NoPen)
-        glow = QRadialGradient(QPointF(0, 0), STAR * 5 * z)          # the light around it, in its colour
+        glow = QRadialGradient(QPointF(0, 0), STAR * 4.2 * z)        # the light around it, in its colour
         g = QColor(color)
         g.setAlphaF(0.42 + 0.25 * lit)
         glow.setColorAt(0, g)
         g.setAlphaF(0.12 + 0.08 * lit)
-        glow.setColorAt(0.35, g)
+        glow.setColorAt(0.4, g)
         g.setAlphaF(0)
         glow.setColorAt(1, g)
         p.setBrush(glow)
-        p.drawEllipse(QPointF(0, 0), STAR * 5 * z, STAR * 5 * z)
-        rays = QRadialGradient(QPointF(0, 0), STAR * 2.6 * z)         # rays: white in the middle, its colour outward
+        p.drawEllipse(QPointF(0, 0), STAR * 4.2 * z, STAR * 4.2 * z)
+        rays = QRadialGradient(QPointF(0, 0), RAYS * 2.6 * z)         # rays: white in the middle, its colour outward
         rays.setColorAt(0, QColor(255, 255, 255))
-        rays.setColorAt(0.3, color.lighter(130))
+        rays.setColorAt(0.35, color.lighter(130))
         c2 = QColor(color)
         c2.setAlphaF(0.0)
         rays.setColorAt(1, c2)
         p.setBrush(rays)
-        p.drawPath(sparkle(STAR * z))
+        p.drawPath(sparkle(RAYS * z))
+        if icon:
+            disc = QRadialGradient(QPointF(-0.3, -0.4) * STAR * z, STAR * 1.6 * z)
+            disc.setColorAt(0, color.darker(120))
+            disc.setColorAt(1, color.darker(230))
+            p.setBrush(disc)
+            p.setPen(QPen(color.lighter(140), max(0.8, 1.3 * z)))
+            p.drawEllipse(QPointF(0, 0), STAR * 1.3 * z, STAR * 1.3 * z)
+            p.restore()
+            staricons.paint(p, icon, c, STAR * 1.6 * z)
+            return
         p.setBrush(QColor(255, 255, 255))
-        p.drawEllipse(QPointF(0, 0), STAR * 0.45 * z, STAR * 0.45 * z)
+        p.drawEllipse(QPointF(0, 0), STAR * 0.42 * z, STAR * 0.42 * z)
         p.restore()
 
     # ------------------------------------------------------------------ hover glow
@@ -825,6 +840,7 @@ class StarMap(QWidget):
             menu.addAction("Hide its columns" if fid in self.opened else "Show its columns", lambda: self.toggle(fid))
             menu.addAction("Add column…", lambda: self.add_column(fid))
             menu.addAction("Rename…", lambda: self.rename(fid))
+            menu.addAction("Icon…", lambda at=event.globalPos(): self.pick_icon(fid, at))
             colors = menu.addMenu("Colour")
             for c in FOLDER_COLORS:
                 colors.addAction(_swatch_icon(c), "", lambda c=c: self.store.update_folder(fid, color=c))
@@ -835,6 +851,21 @@ class StarMap(QWidget):
             menu.addSeparator()
             menu.addAction("Delete star…", lambda: self.view.delete_folder(fid))
         menu.exec(event.globalPos())
+
+    def icon_of(self, fid) -> str:
+        return str(self.settings.value(f"map/icons/{fid}", "") or "")
+
+    def pick_icon(self, fid, at):
+        picker = IconPicker(self.icon_of(fid), self)
+        picker.picked.connect(lambda name: self.set_icon(fid, name))
+        picker.popup(at)
+
+    def set_icon(self, fid, name):
+        if name:
+            self.settings.setValue(f"map/icons/{fid}", name)
+        else:
+            self.settings.remove(f"map/icons/{fid}")
+        self.update()
 
     def _ask(self, title, label, text=""):
         value, ok = QInputDialog.getText(self, title, label, text=text)

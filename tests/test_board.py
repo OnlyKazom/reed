@@ -298,7 +298,7 @@ class BoxesTest(unittest.TestCase):
         self.map.close_star(self.fid, animate=False)
         other = self.store.add_folder("Other")["id"]
         settle(100)
-        first = self.map.pos_of[self.fid] + QPointF(120, 0)     # right where the first box would go
+        first = self.map.pos_of[self.fid] + QPointF(220, 0)     # right where the first box would go
         self.map.place(other, first)
         self.map.open_star(self.fid, animate=False)
         settle(200)
