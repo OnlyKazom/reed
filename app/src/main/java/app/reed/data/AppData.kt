@@ -66,6 +66,7 @@ class AppData private constructor(context: Context) {
     val recents: StateFlow<List<String>> = _recents
     private val _progressRevision = MutableStateFlow(0)
     val progressRevision: StateFlow<Int> = _progressRevision     // bumps when reading positions change
+    val placesRevision = MutableStateFlow(0)                     // bumps when a sync brought star/box places or icons
 
     init {
         store.onPathsChanged = { changes -> carryOver(changes) }

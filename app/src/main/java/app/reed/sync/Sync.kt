@@ -431,7 +431,7 @@ class SyncManager(private val data: AppData, private val context: Context) {
         }
         val planner = onMain { data.planner.toJson() }                // deadlines and to-dos travel along
         return JSONObject().put("changed", layout.changed).put("folders", folders).put("books", books).put("state", state)
-            .put("planner", planner) to paths
+            .put("planner", planner).put("map", mapPlaces(folders)) to paths
     }
 
     // ---------------------------------------------------------------- applying the merged library (main thread)
@@ -501,6 +501,7 @@ class SyncManager(private val data: AppData, private val context: Context) {
             store.replaceFolders(newFolders)
             data.carryOver(changes)
             merged.optJSONObject("planner")?.let { data.planner.replaceFrom(it) }
+            merged.optJSONObject("map")?.let { if (writeMap(it)) data.placesRevision.value += 1 }
             // reading positions and check marks newer than this tablet's
             merged.optJSONObject("state")?.let { st ->
                 for (fp in st.keys()) {
@@ -523,10 +524,11 @@ class SyncManager(private val data: AppData, private val context: Context) {
         }
     }
 
-    /** Would applying [merged] change anything here? Folders, books and their names, the planner, and reading positions or check marks newer than this tablet's. */
+    /** Would applying [merged] change anything here? Folders, books and their names, the planner, reading positions or check marks newer than this tablet's, star map places and icons. */
     private fun differs(snap: JSONObject, merged: JSONObject): Boolean {
         if (canon(snap.opt("folders")) != canon(merged.opt("folders")) || canon(snap.opt("books")) != canon(merged.opt("books"))) return true
         merged.optJSONObject("planner")?.let { if (plannerKey(it) != plannerKey(snap.optJSONObject("planner"))) return true }
+        merged.optJSONObject("map")?.let { if (mapDiffers(snap.optJSONObject("map"), it)) return true }
         val mine = snap.optJSONObject("state") ?: JSONObject()
         merged.optJSONObject("state")?.let { st ->
             for (fp in st.keys()) for (field in listOf("pos", "done")) {
@@ -535,6 +537,81 @@ class SyncManager(private val data: AppData, private val context: Context) {
             }
         }
         return false
+    }
+
+    // ---------------------------------------------------------------- the star map's places (ui/MapState.kt)
+    // {"stars": {folder id: {"at": {"v": [x, y], "t"}, "icon": {"v": name or "", "t"}}}, "boxes": {column id: {"at": …}}}
+    // t: when it last changed here (prefs map_t_<star|box|icon>_<id>); the server keeps the newest (reed.syncengine.merge_map).
+
+    private fun xy(key: String): List<Double>? =
+        prefs.getString(key, null)?.split(",")?.mapNotNull { it.toDoubleOrNull() }?.takeIf { it.size == 2 }
+
+    private fun when_(key: String) = prefs.getLong("map_t_$key", 0L)
+
+    private fun mapPlaces(folders: JSONArray): JSONObject {
+        val stars = JSONObject(); val boxes = JSONObject()
+        for (i in 0 until folders.length()) {
+            val f = folders.getJSONObject(i); val fid = f.getString("id")
+            val rec = JSONObject()
+            xy("map_star_$fid")?.let { rec.put("at", JSONObject().put("v", JSONArray(it)).put("t", when_("star_$fid"))) }
+            val icon = prefs.getString("map_icon_$fid", null).orEmpty(); val t = when_("icon_$fid")
+            if (icon.isNotEmpty() || t > 0) rec.put("icon", JSONObject().put("v", icon).put("t", t))
+            if (rec.length() > 0) stars.put(fid, rec)
+            val cols = f.getJSONArray("columns")
+            for (ci in 0 until cols.length()) {
+                val cid = cols.getJSONObject(ci).getString("id")
+                xy("map_box_$cid")?.let { boxes.put(cid, JSONObject().put("at", JSONObject().put("v", JSONArray(it)).put("t", when_("box_$cid")))) }
+            }
+        }
+        return JSONObject().put("stars", stars).put("boxes", boxes)
+    }
+
+    /** Two icon names, or two places (the same to a tenth: the computer keeps them to one decimal). */
+    private fun same(a: Any?, b: Any?): Boolean =
+        if (a is JSONArray && b is JSONArray) a.length() == b.length() && (0 until a.length()).all { Math.abs(a.optDouble(it) - b.optDouble(it)) < 0.06 }
+        else a?.toString() == b?.toString()
+
+    /** Would taking [merged]'s places and icons change this tablet's ([mine])? */
+    private fun mapDiffers(mine: JSONObject?, merged: JSONObject): Boolean {
+        for (kind in listOf("stars", "boxes")) {
+            val m = merged.optJSONObject(kind) ?: continue
+            for (key in m.keys()) {
+                val rec = m.getJSONObject(key)
+                for (field in rec.keys()) {
+                    val v = rec.getJSONObject(field)
+                    val here = mine?.optJSONObject(kind)?.optJSONObject(key)?.optJSONObject(field)
+                    if (here == null) { if (field != "icon" || v.optString("v").isNotEmpty()) return true }
+                    else if (v.optLong("t") >= here.optLong("t") && !same(v.opt("v"), here.opt("v"))) return true
+                }
+            }
+        }
+        return false
+    }
+
+    /** Places and icons the other device changed more recently (or this tablet never had). True if anything changed. */
+    private fun writeMap(m: JSONObject): Boolean {
+        val e = prefs.edit()
+        var changed = false
+        fun take(kind: String, id: String, key: String, rec: JSONObject?) {
+            if (rec == null || rec.optLong("t") < when_("${kind}_$id")) return
+            if (kind == "icon") {
+                val v = rec.optString("v")
+                if (v == prefs.getString(key, null).orEmpty()) return
+                if (v.isEmpty()) e.remove(key) else e.putString(key, v)
+            } else {
+                val v = rec.optJSONArray("v")?.takeIf { it.length() == 2 } ?: return
+                val here = xy(key)
+                if (here != null && same(v, JSONArray(here))) return
+                e.putString(key, "${v.getDouble(0).toFloat()},${v.getDouble(1).toFloat()}")
+            }
+            e.putLong("map_t_${kind}_$id", rec.optLong("t"))
+            changed = true
+        }
+        m.optJSONObject("stars")?.let { st -> for (fid in st.keys()) st.getJSONObject(fid).let {
+            take("star", fid, "map_star_$fid", it.optJSONObject("at")); take("icon", fid, "map_icon_$fid", it.optJSONObject("icon")) } }
+        m.optJSONObject("boxes")?.let { bx -> for (cid in bx.keys()) take("box", cid, "map_box_$cid", bx.getJSONObject(cid).optJSONObject("at")) }
+        e.apply()
+        return changed
     }
 
     /** The same JSON always gives the same text (keys sorted). */

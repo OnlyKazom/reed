@@ -145,6 +145,7 @@ class LibraryUiTest {
         compose.onAllNodesWithText("Delete star…").assertCountEquals(0)
         val y = data.prefs.getString("map_star_$anatomy", null)!!.split(",")[1].toFloat()
         assertTrue("the star went down: $y", y > ANATOMY.y + 50f)
+        assertTrue("when it moved is noted (sync keeps the newest place)", data.prefs.getLong("map_t_star_$anatomy", 0L) > 0L)
     }
 
     /** Hold a box's name, then drag: the box moves (no menu). */

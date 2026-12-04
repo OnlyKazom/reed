@@ -32,7 +32,7 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
 | `data/Formats.kt`, `data/Planner.kt` | File types; planner data (no UI any more, still synced) |
 | `ui/LibraryScreen.kt` | Library screen: `Lib` (shared state + every hold menu), all its dialogs (colour, icon, sync…), sync star, search, Recently opened edge, help |
 | `ui/StarMap.kt` | The star map (= desktop `starmap.py`): painting stars/lines/open-close animation, pinch, pan, star drag, taps, long-press menus, drops onto stars |
-| `ui/MapState.kt` | Map state + geometry: star/box places (prefs `map_star_<id>`, `map_box_<col>`, `map_view`, `map_open`, `map_icon_<id>`; this tablet only), nothing overlaps (`clearSpot`, `makeRoom`), open/close animation (`GROW/TRACE/FILL`) |
+| `ui/MapState.kt` | Map state + geometry: star/box places (prefs `map_star_<id>`, `map_box_<col>`, `map_view`, `map_open`, `map_icon_<id>`; view and open stars stay this tablet's, star/box places and icons sync — stamped `map_t_<star|box|icon>_<id>`, newest wins, `Sync.kt` `mapPlaces`/`writeMap` → `AppData.placesRevision` → `reloadPlaces()`), nothing overlaps (`clearSpot`, `makeRoom`), open/close animation (`GROW/TRACE/FILL`) |
 | `ui/Boxes.kt` | A star's column boxes: name, groups, file rows (tap right end = check mark), drop targets (`boxTarget`) |
 | `ui/Space.kt`, `ui/StarIcons.kt` | Night sky, `sparkle()`, `Modifier.nightBox()` (boxes, menus, dialogs); star icons (generated from desktop `staricons.py`) |
 | `ui/ReaderScreen.kt` | Reader: tap-to-toggle toolbar, ink palette, contents, search bar, selection copy bar, share |

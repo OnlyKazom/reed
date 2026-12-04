@@ -51,6 +51,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -270,6 +271,9 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
     BackHandler(enabled = searching) { searching = false; query = "" }
     LaunchedEffect(Unit) { store.sync() }
     LaunchedEffect(rev) { map.refresh() }
+    val placesRev by data.placesRevision.collectAsState()
+    LaunchedEffect(placesRev) { if (placesRev > 0) map.reloadPlaces() }               // a sync moved stars or boxes
+    DisposableEffect(map) { map.onPlacesChanged = { data.sync.libraryChanged() }; onDispose { map.onPlacesChanged = {} } }
     rev.hashCode(); progressRev.hashCode()                 // (redraw on library changes and check marks)
 
     var pinned by remember { mutableStateOf(data.bool("recent_pinned", false)) }

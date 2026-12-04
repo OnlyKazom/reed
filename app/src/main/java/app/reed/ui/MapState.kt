@@ -93,6 +93,8 @@ class MapState(private val prefs: SharedPreferences, private val store: LibraryS
     private val animating = mutableStateMapOf<String, Boolean>()     // stars opening or closing right now
     private var settle: Pair<Job, Map<Thing, Pair<Offset, Offset>>>? = null
     private var glowJob: Job? = null
+    /** Called when a star or box moved or an icon changed here (the sync sends it along). */
+    var onPlacesChanged: () -> Unit = {}
 
     init {
         prefs.getString("map_view", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }?.takeIf { it.size == 3 }?.let { (x, y, z) ->
@@ -109,14 +111,31 @@ class MapState(private val prefs: SharedPreferences, private val store: LibraryS
     private var viewSaver: Job? = null
     fun saveViewSoon() { viewSaver?.cancel(); viewSaver = scope.launch { kotlinx.coroutines.delay(400); saveView() } }
 
+    /** Notes when [key] ("star_<id>", "box_<id>", "icon_<id>") changed here: a sync keeps the newest (Sync.kt). */
+    private fun stamp(e: SharedPreferences.Editor, key: String): SharedPreferences.Editor = e.putLong("map_t_$key", System.currentTimeMillis())
+
     private fun place(fid: String, at: Offset) {
         pos[fid] = at
-        prefs.edit().putString("map_star_$fid", "${at.x},${at.y}").apply()
+        stamp(prefs.edit().putString("map_star_$fid", "${at.x},${at.y}"), "star_$fid").apply()
+        onPlacesChanged()
     }
 
     private fun saveBox(colId: String) {
         val o = offsets[colId] ?: return
-        prefs.edit().putString("map_box_$colId", "${o.x},${o.y}").apply()
+        stamp(prefs.edit().putString("map_box_$colId", "${o.x},${o.y}"), "box_$colId").apply()
+        onPlacesChanged()
+    }
+
+    /** A sync brought places and icons from the other device: stars and boxes go where it says. */
+    fun reloadPlaces() {
+        fun xy(key: String) = prefs.getString(key, null)?.split(",")?.mapNotNull { it.toFloatOrNull() }?.takeIf { it.size == 2 }?.let { Offset(it[0], it[1]) }
+        finishSettle()
+        for (fid in pos.keys.toList()) xy("map_star_$fid")?.let { if ((it - pos[fid]!!).getDistance() > 0.1f) pos[fid] = it }
+        for (c in offsets.keys.toList()) xy("map_box_$c")?.let { if ((it - offsets[c]!!).getDistance() > 0.1f) offsets[c] = it }
+        for (f in store.folders) {
+            val icon = prefs.getString("map_icon_${f.id}", null)
+            if (icon == null) icons.remove(f.id) else if (icons[f.id] != icon) icons[f.id] = icon
+        }
     }
 
     private fun saveOpen() = prefs.edit().putString("map_open", opened.keys.sorted().joinToString(",")).apply()
@@ -127,10 +146,10 @@ class MapState(private val prefs: SharedPreferences, private val store: LibraryS
         val e = prefs.edit()
         for (fid in pos.keys.toList()) if (fid !in ids) {
             pos.remove(fid); icons.remove(fid); opened.remove(fid); openness.remove(fid); anims.remove(fid)?.cancel(); animating.remove(fid)
-            e.remove("map_star_$fid").remove("map_icon_$fid")
+            e.remove("map_star_$fid").remove("map_icon_$fid").remove("map_t_star_$fid").remove("map_t_icon_$fid")
         }
         val columns = store.folders.flatMap { f -> f.columns.map { it.id } }.toSet()
-        for (c in offsets.keys.toList()) if (c !in columns) { offsets.remove(c); sizes.remove(c); e.remove("map_box_$c") }
+        for (c in offsets.keys.toList()) if (c !in columns) { offsets.remove(c); sizes.remove(c); e.remove("map_box_$c").remove("map_t_box_$c") }
         e.apply()
         for (f in store.folders) {
             if (f.id in pos) continue
@@ -160,8 +179,9 @@ class MapState(private val prefs: SharedPreferences, private val store: LibraryS
     }
 
     fun setIcon(fid: String, name: String) {
-        if (name.isEmpty()) { icons.remove(fid); prefs.edit().remove("map_icon_$fid").apply() }
-        else { icons[fid] = name; prefs.edit().putString("map_icon_$fid", name).apply() }
+        if (name.isEmpty()) { icons.remove(fid); stamp(prefs.edit().remove("map_icon_$fid"), "icon_$fid").apply() }
+        else { icons[fid] = name; stamp(prefs.edit().putString("map_icon_$fid", name), "icon_$fid").apply() }
+        onPlacesChanged()
     }
 
     /** A new star at [at] (map units; null: wherever there's room), not on top of anything. */

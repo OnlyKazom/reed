@@ -62,7 +62,14 @@ class SyncIntegrationTest {
             import sys
             from reed.syncclient import Client
             c = Client()
-            if sys.argv[1] in ("create", "login"):
+            if sys.argv[1] in ("set", "get"):
+                from PySide6.QtCore import QSettings
+                s = QSettings("reed", "reed")
+                if sys.argv[1] == "set":
+                    s.setValue(sys.argv[2], sys.argv[3]); s.sync(); print("OK")
+                else:
+                    print(s.value(sys.argv[2], "-"))
+            elif sys.argv[1] in ("create", "login"):
                 print(c.login("127.0.0.1", int(sys.argv[2]), "me", "pw", create=sys.argv[1] == "create") or "OK")
             else:
                 from reed.syncpc import PcLibrary
@@ -230,5 +237,34 @@ class SyncIntegrationTest {
         assertEquals(before, data.store.files(data.store.folders.single()).toList())
         assertEquals("Up to date", data.sync.message)
         assertEquals(rev, data.store.revision.value)
+    }
+
+    /** Where the stars and boxes sit and the stars' icons: the computer's reach the tablet, and the tablet's later moves reach the computer. */
+    @Test fun starAndBoxPlacesAndIconsTravel() {
+        seedComputer("L1.pdf")
+        for ((k, v) in listOf("map/stars/pcfolder1" to "100.0,-50.0", "map/when/star/pcfolder1" to "1000",
+                              "map/icons/pcfolder1" to "heart", "map/when/icon/pcfolder1" to "1000")) assertEquals("OK", pc("set", k, v))
+        assertEquals("OK", pc("create", "$port"))
+        assertEquals("OK", pc("sync"))
+        val data = AppData.get(context)
+        assertNull(login(data))
+        assertEquals("100.0,-50.0", data.prefs.getString("map_star_pcfolder1", null))
+        assertEquals("heart", data.prefs.getString("map_icon_pcfolder1", null))
+        assertTrue("the map is told to move its stars", data.placesRevision.value > 0)
+
+        // moved on the tablet later (and its box placed, its icon taken off): the computer follows
+        val now = System.currentTimeMillis()
+        data.prefs.edit().putString("map_star_pcfolder1", "300.0,20.0").putLong("map_t_star_pcfolder1", now)
+            .putString("map_box_pccol1", "80.0,-30.0").putLong("map_t_box_pccol1", now)
+            .remove("map_icon_pcfolder1").putLong("map_t_icon_pcfolder1", now).commit()
+        syncAndWait(data)
+        assertEquals("OK", pc("sync"))
+        assertEquals("300.0,20.0", pc("get", "map/stars/pcfolder1"))
+        assertEquals("80.0,-30.0", pc("get", "map/boxes/pccol1"))
+        assertEquals("-", pc("get", "map/icons/pcfolder1"))
+
+        // nothing new: up to date
+        syncAndWait(data)
+        assertEquals("Up to date", data.sync.message)
     }
 }
