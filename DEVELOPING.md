@@ -31,7 +31,7 @@ Or, without Android Studio (how it was set up before, nothing needs sudo):
 ```sh
 export JAVA_HOME=~/.local/opt/jdk-21
 ./gradlew assembleRelease            # → app/build/outputs/apk/release/app-release.apk
-./gradlew testDebugUnitTest          # unit + screenshot tests on the PC (Robolectric), a few minutes
+./test.sh                            # unit + screenshot tests on the PC (Robolectric), a few minutes
 ./gradlew recordRoborazziDebug       # the same, and writes the screenshots to app/build/test-shots
 ~/Android/Sdk/platform-tools/adb install -r app/build/outputs/apk/release/app-release.apk
 ```
