@@ -28,13 +28,13 @@ from reed.space import sparkle
 from reed.store import FOLDER_COLORS
 
 MIN_ZOOM, MAX_ZOOM = 0.35, 2.5
-RING = 260                    # how far from the centre stars without a place of their own are put
-STAR = 7.0                    # a star's core radius (px at zoom 1)
-HIT = 22.0                    # how close (px at zoom 1) counts as pointing at a star
-LABEL_GAP = 20.0              # from a star's centre down to the top of its name
+RING = 330                    # how far from the centre stars without a place of their own are put
+STAR = 13.0                   # a star's core radius (px at zoom 1; its rays reach 2.6 times that)
+HIT = 34.0                    # how close (px at zoom 1) counts as pointing at a star
+LABEL_GAP = 34.0              # from a star's centre down to the top of its name
 HOVER_MS = 160
-BOX_FROM_STAR = 56            # from a star to its first box (px at zoom 1)
-BOX_GAP = 28                  # between boxes in a row
+BOX_FROM_STAR = 80            # from a star to its first box (px at zoom 1)
+BOX_GAP = 24                  # between boxes in a row
 BOX_RISE = 30                 # a box's top sits this far above its star
 OPEN_MS, CLOSE_MS = 380, 260
 PARK = QPoint(-40000, -40000)  # where box widgets wait while the map shows pictures of them
@@ -144,7 +144,7 @@ class StarMap(QWidget):
                 d = min((math.hypot(pt.x() - q.x(), pt.y() - q.y()) for q in taken), default=1e9)
                 if d > best_d + 1:
                     best, best_d = pt, d
-            if best_d > 170:
+            if best_d > 230:
                 break
         return best
 
@@ -428,7 +428,7 @@ class StarMap(QWidget):
 
     def label_font(self) -> QFont:
         f = QFont(self.font())
-        f.setPointSizeF(max(6.0, f.pointSizeF() * 1.15 * self.zoom))
+        f.setPointSizeF(max(6.0, f.pointSizeF() * 1.4 * self.zoom))
         return f
 
     def star_at(self, pt: QPointF):

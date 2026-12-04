@@ -15,11 +15,13 @@ from reed.frames import Menu, paint_box
 from reed.thumbs import paint_thumb
 
 MIME = "application/x-reed-item"
-ROW_H = 46
-BOX_W = 300           # a column's box is this wide, unless you dragged its right edge…
-MIN_BOX_W = 220       # …which can make it this narrow…
-MAX_BOX_W = 900       # …or this wide
-HEADER_H = 32
+ROW_H = 30            # boxes are compact (small next to the stars): zoom in to read them bigger
+BOX_W = 240           # a column's box is this wide, unless you dragged its right edge…
+MIN_BOX_W = 160       # …which can make it this narrow…
+MAX_BOX_W = 640       # …or this wide
+HEADER_H = 24
+FONT_SCALE = 0.86     # text in the boxes, against the app's usual size
+ROW_CHECK_W = 26      # the check-mark spot at the right end of a file row in a box
 HOVER = QColor(255, 255, 255, 20)      # what's under the pointer, on the dark boxes
 
 
@@ -202,7 +204,7 @@ class _Draggable(QWidget):
         self.update()
 
 
-CHECK_W = 34          # the check-mark spot at the right end of a file row
+CHECK_W = 34          # the check-mark spot at the right end of a row in the Recently opened list
 
 
 def _tick(p, c, fraction=1.0, scale=1.0, alpha=1.0):
@@ -276,7 +278,7 @@ class FileRow(_Draggable):
         super().mousePressEvent(event)
 
     def clicked(self):
-        if getattr(self, "_press_x", 0) >= self.width() - CHECK_W - 6:
+        if getattr(self, "_press_x", 0) >= self.width() - ROW_CHECK_W - 4:
             self.board.doneToggled.emit(self.path)        # the check-mark spot
         else:
             self.board.open_file(self.path)
@@ -293,14 +295,14 @@ class FileRow(_Draggable):
             p.setBrush(HOVER)
             p.drawRoundedRect(r.adjusted(0, 1, 0, -1), 8, 8)
         fm = QFontMetrics(self.font())
-        num_w = 26
+        num_w = 20
         outline.text(p, QRectF(0, 0, num_w, r.height()), Qt.AlignRight | Qt.AlignVCenter, f"{self.number}", theme.TEXT_DIM)
-        paint_thumb(p, QRectF(num_w + 10, 4, 28, r.height() - 8), self.board.thumbs.get(self.path))
-        right = r.width() - CHECK_W - 6
-        if paint_check(p, QRectF(right, 0, CHECK_W, r.height()), self.done, self.underMouse(), self.path):
+        paint_thumb(p, QRectF(num_w + 8, 3, 16, r.height() - 6), self.board.thumbs.get(self.path))
+        right = r.width() - ROW_CHECK_W - 4
+        if paint_check(p, QRectF(right, 0, ROW_CHECK_W, r.height()), self.done, self.underMouse(), self.path):
             QTimer.singleShot(16, self.update)
         right -= 4
-        x = num_w + 10 + 28 + 12
+        x = num_w + 8 + 16 + 8
         font = QFont(self.font())
         font.setStrikeOut(self.missing)
         p.setFont(font)
@@ -310,8 +312,8 @@ class FileRow(_Draggable):
 
 
 class GroupHeader(_Draggable):
-    BAR_H = 8           # the done bar under the name, across the group
-    BAR_ROOM = 14       # the room it takes (bar + gap below)
+    BAR_H = 5           # the done bar under the name, across the group
+    BAR_ROOM = 9        # the room it takes (bar + gap below)
 
     def __init__(self, board, ci, gi, title, count, color, done=0, gid=None):
         super().__init__(board)
@@ -375,14 +377,14 @@ class GroupHeader(_Draggable):
         p.setFont(font)
         fm = QFontMetrics(font)
         top = QRectF(0, 0, r.width(), HEADER_H)          # the name and the count; the bar goes below
-        title = fm.elidedText(self.title, Qt.ElideRight, int(r.width() - 70))
-        outline.text(p, top.adjusted(10, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, title)
+        title = fm.elidedText(self.title, Qt.ElideRight, int(r.width() - 50))
+        outline.text(p, top.adjusted(8, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, title)
         if self._vis > 0.01:
             p.setOpacity(min(1.0, self._vis))
-            track = QRectF(10, HEADER_H, r.width() - 20, self.BAR_H)
+            track = QRectF(8, HEADER_H - 2, r.width() - 16, self.BAR_H)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(0, 0, 0, 56))                  # the track: a faint dark groove
-            p.drawRoundedRect(track, 4, 4)
+            p.drawRoundedRect(track, 2.5, 2.5)
             if self._fill > 0.001:                           # what's done: white, edged in black like the text
                 fill = QRectF(track.left(), track.top(), max(float(self.BAR_H), track.width() * min(1.0, self._fill)), track.height())
                 grad = QLinearGradient(fill.topLeft(), fill.topRight())
@@ -390,10 +392,10 @@ class GroupHeader(_Draggable):
                 grad.setColorAt(1, QColor(255, 255, 255, 255 if self._fill >= 0.999 else 225))   # brighter once all done
                 p.setPen(QPen(theme.OUTLINE, 1))
                 p.setBrush(grad)
-                p.drawRoundedRect(fill.adjusted(0.5, 0.5, -0.5, -0.5), 3.5, 3.5)
+                p.drawRoundedRect(fill.adjusted(0.5, 0.5, -0.5, -0.5), 2.2, 2.2)
             p.setOpacity(1.0)
         p.setFont(self.font())
-        outline.text(p, top.adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter,
+        outline.text(p, top.adjusted(0, 0, -8, 0), Qt.AlignRight | Qt.AlignVCenter,
                      f"{self.done}/{self.count}" if self.done else str(self.count), theme.TEXT_DIM)
 
 
@@ -442,7 +444,7 @@ class ColumnHeader(QWidget):
         p = QPainter(self)
         r = QRectF(self.rect()).adjusted(10, 0, -10, 0)
         font = QFont(self.font())
-        font.setPointSizeF(font.pointSizeF() * 1.2)
+        font.setPointSizeF(font.pointSizeF() * 1.12)
         font.setWeight(QFont.DemiBold)
         p.setFont(font)
         outline.text(p, r, Qt.AlignLeft | Qt.AlignVCenter, self.title or f"Column {self.ci + 1}",
@@ -456,7 +458,7 @@ class EmptyHint(QWidget):
     def __init__(self, text):
         super().__init__()
         self.text = text
-        self.setFixedHeight(ROW_H + 10)
+        self.setFixedHeight(ROW_H + 8)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -476,7 +478,7 @@ class GroupWidget(QWidget):
         self.ci, self.gi = ci, gi
         self.rows = []
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(4, 4, 4, 6)
+        lay.setContentsMargins(3, 2, 3, 4)
         lay.setSpacing(0)
         self.header = None
         if group["title"]:
@@ -557,13 +559,16 @@ class ColumnWidget(QFrame):
     def __init__(self, board, ci, column, color, width, parent):
         super().__init__(parent)
         self.board, self.ci, self.col_id = board, ci, column["id"]
+        small = QFont(self.font())                        # (before what's in it is made: they all take it on)
+        small.setPointSizeF(small.pointSizeF() * FONT_SCALE)
+        self.setFont(small)
         self.setFixedWidth(width)
         self.grip = ColumnGrip(self, board)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 10)
-        lay.setSpacing(2)
+        lay.setContentsMargins(8, 6, 8, 8)
+        lay.setSpacing(1)
         lay.addWidget(ColumnHeader(board, ci, column["title"]))
-        lay.addSpacing(4)
+        lay.addSpacing(2)
         self.groups = []
         only = len(column["groups"]) == 1
         for gi, group in enumerate(column["groups"]):
@@ -654,17 +659,17 @@ class FolderBoxes(QObject):
 
     def width_of(self, col_id) -> int:
         """A width you gave this box by dragging its edge (remembered on this computer), or the usual one."""
-        w = self.settings.value(f"column_width/{col_id}") if col_id else None
+        w = self.settings.value(f"box_width/{col_id}") if col_id else None
         return int(w) if w else BOX_W
 
     def resize_column(self, col, width, done=False):
         col.setFixedWidth(max(MIN_BOX_W, min(MAX_BOX_W, width)))
         self.map.update()
         if done:
-            self.settings.setValue(f"column_width/{col.col_id}", col.width())
+            self.settings.setValue(f"box_width/{col.col_id}", col.width())
 
     def reset_column(self, col):
-        self.settings.remove(f"column_width/{col.col_id}")
+        self.settings.remove(f"box_width/{col.col_id}")
         col.setFixedWidth(BOX_W)
         self.map.update()
 
