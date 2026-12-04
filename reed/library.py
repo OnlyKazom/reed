@@ -2,15 +2,15 @@
 import os
 import re
 
-from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QFontMetrics, QKeySequence, QPainter
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFontMetrics, QKeySequence, QPainter, QPainterPath
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMessageBox,
-                               QPushButton, QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
-from reed import anim, frames, icons, outline, theme
-from reed.frames import Menu, Splitter
-from reed.board import CHECK_W, InAppDrag, _Draggable, paint_check
+from reed import anim, icons, outline, theme
+from reed.frames import Menu
+from reed.board import CHECK_W, InAppDrag, _Draggable, paint_box, paint_check
 from reed.formats import dialog_filter, display_name, is_supported
 from reed.folderstyle import paint_folder
 from reed.reader import doc_key, is_done, set_done
@@ -48,7 +48,7 @@ class RecentRow(_Draggable):
         self.done = is_done(panel.view.settings, path)
         self.setFixedHeight(54)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip(path + "\n\nDrag into a folder to add it there.")
+        self.setToolTip(path + "\n\nDrag onto a star or into a box to add it there.")
 
     def payload(self):
         return {"kind": "file", "folder": None, "path": self.path}
@@ -93,12 +93,12 @@ class RecentRow(_Draggable):
 
 class RecentPanel(DragHost, QFrame):
     def __init__(self, view):
-        super().__init__()
+        super().__init__(view)
         self.view = view
         view.thumbs.ready.connect(self._thumb_ready)
 
         title = QLabel("Recently opened", objectName="panelTitle")
-        hint = QLabel("Drag a file onto a folder to file it", objectName="dim")
+        hint = QLabel("Drag a file onto a star to file it", objectName="dim")
         self.rows_box = QWidget()
         self.rows = QVBoxLayout(self.rows_box)
         self.rows.setContentsMargins(0, 0, 0, 0)
@@ -139,7 +139,15 @@ class RecentPanel(DragHost, QFrame):
         lay.addWidget(open_btn)
 
     def paintEvent(self, event):
-        frames.paint(self, "side")
+        paint_box(QPainter(self), QRectF(self.rect()))
+
+    def enterEvent(self, event):
+        self.view.recent_edge.stay()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.view.recent_edge.leave_soon()
+        super().leaveEvent(event)
 
     def refresh(self):
         while self.rows.count() > 1:
@@ -184,6 +192,111 @@ class RecentPanel(DragHost, QFrame):
 
     def start_drag(self, widget, payload, hotspot, actions=Qt.CopyAction):
         super().start_drag(widget, payload, hotspot, actions)
+
+
+class RecentEdge(QWidget):
+    """The little arrow on the window's right edge. Point at it: Recently opened slides in (and away again once
+    you move off it). Click it: the list stays (pinned, remembered); click again: it goes."""
+    W, H = 26, 96
+    PANEL_W = 330
+    TOP = 76                    # (below the sync star)
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view, self.panel = view, view.recent_panel
+        self.pinned = view.settings.value("recent_pinned", False, type=bool)
+        self.shown = 0.0                            # 0 = away, 1 = in
+        self.setFixedSize(self.W, self.H)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Recently opened  ·  click to keep it open")
+        self._away = QTimer(self, singleShot=True, interval=350)
+        self._away.timeout.connect(self._maybe_away)
+        self._anim = None
+        self._slide(1.0 if self.pinned else 0.0, animate=False)
+
+    def place(self):
+        v = self.view
+        self.move(v.width() - self.W, (v.height() - self.H) // 2)
+        x = v.width() - self.W - round(self.PANEL_W * self.shown)
+        self.panel.setGeometry(x, self.TOP, self.PANEL_W, max(150, v.height() - self.TOP - 14))
+        v.map.right_inset = self.PANEL_W if self.pinned else 0
+
+    def _slide(self, to, animate=True):
+        if self._anim is not None:
+            self._anim.stop()
+            self._anim = None
+        if to > 0:
+            self.panel.show()
+            self.panel.raise_()
+            self.raise_()
+        if not animate or not self.view.settings.value("animations", True, type=bool) or not self.isVisible():
+            self._set_shown(to)
+            return
+        a = QVariantAnimation(self, startValue=self.shown, endValue=float(to), duration=240 if to else 200)
+        a.setEasingCurve(QEasingCurve.OutCubic if to else QEasingCurve.InCubic)
+        a.valueChanged.connect(self._set_shown)
+        self._anim = a
+        a.start()
+
+    def _set_shown(self, v):
+        self.shown = v
+        self.place()
+        self.update()
+        if v == 0:
+            self.panel.hide()
+
+    def show_list(self):
+        self._away.stop()
+        if self.shown < 1 and (self._anim is None or self._anim.endValue() != 1.0):
+            self._slide(1.0)
+
+    def stay(self):
+        self._away.stop()
+
+    def leave_soon(self):
+        if not self.pinned:
+            self._away.start()
+
+    def _maybe_away(self):
+        if self.pinned or self.panel.underMouse() or self.underMouse():
+            return
+        if getattr(self.panel, "_dragging", False) or QApplication.activePopupWidget() or QApplication.activeModalWidget():
+            self._away.start()                      # a drag, menu or question from the list: wait for it
+            return
+        self._slide(0.0)
+
+    def set_pinned(self, pinned):
+        self.pinned = pinned
+        self.view.settings.setValue("recent_pinned", pinned)
+        self._slide(1.0 if pinned else 0.0)
+
+    def enterEvent(self, event):
+        self.show_list()
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.leave_soon()
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.set_pinned(not self.pinned)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        if self.underMouse():
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 22))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(3, 0, -3, 0), 9, 9)
+        cx, cy, d = self.W / 2, self.H / 2, 5.0
+        k = 1 if self.shown > 0.5 else -1           # ‹ while it's away (it comes from here), › while it's in
+        path = QPainterPath(QPointF(cx - k * d / 2, cy - d * 1.6))
+        path.lineTo(cx + k * d / 2, cy)
+        path.lineTo(cx - k * d / 2, cy + d * 1.6)
+        outline.line(p, path, 1.8)
 
 
 # ---------------------------------------------------------------------- search
@@ -320,18 +433,6 @@ class SearchResults(DragHost, QWidget):
 
 # ---------------------------------------------------------------------- the view
 
-def tool_button(name, tip, slot=None):
-    b = QToolButton()
-    b.setIcon(icons.icon(name))
-    b.setIconSize(QSize(20, 20))
-    b.setToolTip(tip)
-    b.setCursor(Qt.PointingHandCursor)
-    b.setFocusPolicy(Qt.NoFocus)
-    if slot:
-        b.clicked.connect(slot)
-    return b
-
-
 class LibraryView(QWidget):
     openRequested = Signal(str)
     helpRequested = Signal()
@@ -347,40 +448,8 @@ class LibraryView(QWidget):
         self.store.changed.connect(self._refresh_timer.start)
         self.store.pathsChanged.connect(self._carry_over)
 
-        # header
-        self.title = QLabel("Library", objectName="heading")
-        from reed.syncbridge import SyncButton
-        self.sync_btn = SyncButton()
-        settings_btn = tool_button("sliders", "Settings")
-        settings_btn.setPopupMode(QToolButton.InstantPopup)
-        settings_btn.setMenu(self._settings_menu())
-
-        self.home_actions = [
-            tool_button("folder-plus", "New folder  (Ctrl+Shift+N)", self.new_folder),
-            tool_button("import", "Import a folder from disk", self.import_folder),
-        ]
-        header = QHBoxLayout()
-        self._header = header
-        header.setContentsMargins(24, 0, 0, 0)
-        header.setSpacing(6)
-        header.addWidget(self.title)
-        header.addStretch(1)
-        self.search = QLineEdit(placeholderText="Search your library…", clearButtonEnabled=True)
-        self.search.setFixedWidth(260)
-        self.search.addAction(icons.icon("search", theme.TEXT_DIM.name()), QLineEdit.LeadingPosition)
-        self.search.textChanged.connect(lambda _: self._search_timer.start())
-        self.search.installEventFilter(self)
-        self._search_timer = QTimer(self, singleShot=True, interval=120)
-        self._search_timer.timeout.connect(self._run_search)
-        header.addWidget(self.search)
-        header.addSpacing(6)
-        for b in self.home_actions:
-            header.addWidget(b)
-        header.addWidget(self.sync_btn)
-        header.addWidget(settings_btn)
-        header.addWidget(tool_button("help", "Keyboard shortcuts  (F1)", self.helpRequested.emit))
-
-        # pages
+        # the map fills the library; on it float the sync star (top right), the search field (top, while you
+        # search: Ctrl+F or /) and the arrow on the right edge for Recently opened
         self.map = StarMap(self)
         self.results = SearchResults(self)
         self.results_scroll = QScrollArea()
@@ -388,33 +457,26 @@ class LibraryView(QWidget):
         self.results_scroll.setWidgetResizable(True)
         self.results_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.results_scroll.viewport().setAutoFillBackground(False)
+        self.results_scroll.setViewportMargins(0, 70, 0, 0)          # (room for the search field above)
         self.pages = QStackedWidget()
         self.pages.addWidget(self.map)
         self.pages.addWidget(self.results_scroll)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self.pages)
 
-        main_box = QWidget()
-        main = QVBoxLayout(main_box)
-        main.setContentsMargins(0, 0, 0, 0)
-        main.setSpacing(14)
-        main.addLayout(header)
-        main.addWidget(self.pages, 1)
-
-        # the right side: recently opened (the gap before it can be dragged: how wide it is)
+        from reed.syncbridge import SyncButton
+        self.sync_btn = SyncButton(self)
+        self.search = QLineEdit(self, placeholderText="Search your library…", clearButtonEnabled=True)
+        self.search.setFixedWidth(420)
+        self.search.addAction(icons.icon("search", theme.TEXT_DIM.name()), QLineEdit.LeadingPosition)
+        self.search.textChanged.connect(lambda _: self._search_timer.start())
+        self.search.installEventFilter(self)
+        self.search.hide()
+        self._search_timer = QTimer(self, singleShot=True, interval=120)
+        self._search_timer.timeout.connect(self._run_search)
         self.recent_panel = RecentPanel(self)
-        self.main_split = Splitter(Qt.Horizontal)
-        self.main_split.addWidget(main_box)
-        self.main_split.addWidget(self.recent_panel)
-        self.main_split.setStretchFactor(0, 1)
-        self.main_split.setStretchFactor(1, 0)
-        main_box.setMinimumWidth(420)
-        self.recent_panel.setMinimumSize(240, 150)      # (a splitter takes its limits from what's in it)
-        self.recent_panel.setMaximumWidth(620)
-        if not self.main_split.restoreState(settings.value("split_main", b"")):
-            self.main_split.setSizes([1000, 300])
-        self.main_split.splitterMoved.connect(lambda *_: settings.setValue("split_main", self.main_split.saveState()))
-        outer = QHBoxLayout(self)
-        outer.setContentsMargins(4, 16, 14, 14)
-        outer.addWidget(self.main_split)
+        self.recent_edge = RecentEdge(self)
 
         self._make_shortcuts()
         self.store.sync()            # migrate old link-only folders, pick up files added by hand
@@ -434,13 +496,24 @@ class LibraryView(QWidget):
         add(["Ctrl+F", "/"], self.focus_search)
 
     def focus_search(self):
+        self.search.show()
+        self.search.raise_()
         self.search.setFocus()
         self.search.selectAll()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.sync_btn.move(self.width() - self.sync_btn.width() - 10, 10)
+        self.search.move((self.width() - self.search.width()) // 2, 18)
+        self.recent_edge.place()
+
     def eventFilter(self, obj, event):
+        if obj is self.search and event.type() == QEvent.FocusOut and not self.search.text():
+            self.search.hide()                      # nothing typed: it goes again
         if obj is self.search and event.type() == QEvent.KeyPress:
             if event.key() == Qt.Key_Escape:
                 self.search.clear()
+                self.search.hide()
                 self.setFocus()
                 return True
             if event.key() in (Qt.Key_Return, Qt.Key_Enter) and self.search.text().strip():
@@ -641,12 +714,15 @@ class LibraryView(QWidget):
     def _sync_settings(self):
         self.sync_btn.open_settings()
 
-    def _settings_menu(self):
-        menu = Menu(self)
+    def _settings_menu(self, parent=None):
+        menu = Menu(parent or self)
+        menu.setTitle("Settings")
         menu.addAction("Sync…").triggered.connect(self._sync_settings)
         menu.addSeparator()
         anim = menu.addAction("Animate opening and closing files")
         anim.setCheckable(True)
         anim.setChecked(self.settings.value("animations", True, type=bool))
         anim.toggled.connect(lambda on: self.settings.setValue("animations", on))
+        menu.addSeparator()
+        menu.addAction("Keyboard shortcuts  (F1)").triggered.connect(self.helpRequested.emit)
         return menu

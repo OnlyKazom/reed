@@ -109,6 +109,18 @@ class SyncButtonTest(unittest.TestCase):
         self.assertEqual(1, len(self.opened))
         self.assertEqual("idle", self.btn.state, "and it didn't start a sync")
 
+    def test_holding_it_opens_the_sync_window_instead_of_syncing(self):
+        self.login()
+        QTest.mousePress(self.btn, Qt.LeftButton)
+        end = time.monotonic() + (syncbridge.SyncButton.HOLD_MS + 150) / 1000
+        while time.monotonic() < end:
+            app.processEvents()
+            time.sleep(0.005)
+        self.assertEqual(1, len(self.opened))
+        QTest.mouseRelease(self.btn, Qt.LeftButton)
+        self.assertEqual("idle", self.btn.state, "letting go after a hold doesn't sync")
+        self.assertEqual([], self.win.calls)
+
     def test_a_click_syncs_and_it_turns_until_the_sync_is_done(self):
         self.login()
         f = self.lib.store.add_folder("Anatomy")

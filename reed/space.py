@@ -13,7 +13,7 @@ import random
 import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QRadialGradient
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 from reed import theme
@@ -51,6 +51,23 @@ def make_stars(seed: int = 7) -> list:
             stars.append(Star(rnd.uniform(0, TILE_W), rnd.uniform(0, TILE_H), rnd.uniform(r0, r1), color,
                               speed, glow=r0 >= 1.0))
     return stars
+
+
+def sparkle(r: float) -> QPainterPath:
+    """A four-pointed star of light (long thin rays across, short ones on the diagonals), centred on 0, 0."""
+    path = QPainterPath()
+    pts = []
+    for k in range(8):
+        a = k * math.pi / 4
+        reach = r * (2.6 if k % 2 == 0 else 1.25)
+        pts.append(QPointF(math.cos(a) * reach, math.sin(a) * reach))
+        b = a + math.pi / 8
+        pts.append(QPointF(math.cos(b) * r * 0.28, math.sin(b) * r * 0.28))
+    path.moveTo(pts[0])
+    for pt in pts[1:]:
+        path.lineTo(pt)
+    path.closeSubpath()
+    return path
 
 
 class Sky(QWidget):

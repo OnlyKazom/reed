@@ -156,5 +156,79 @@ class StarMapTest(unittest.TestCase):
         self.assertGreater(img.pixelColor(c).lightness(), 200, "a bright star")
 
 
+class ChromeTest(unittest.TestCase):
+    """What floats on the map: the sync star, the Recently opened arrow, the search field (only while searching)."""
+
+    def setUp(self):
+        from PySide6.QtCore import QSettings
+        QSettings("reed", "reed").remove("map")
+        QSettings("reed", "reed").remove("recent_pinned")
+        self.win = MainWindow()
+        self.win.resize(1200, 800)
+        self.win.show()
+        settle()
+        self.lib = self.win.library
+        self.edge = self.lib.recent_edge
+
+    def tearDown(self):
+        self.win.close()
+        settle(100)
+
+    def test_only_the_map_a_sync_star_top_right_and_an_arrow_on_the_right_edge(self):
+        lib = self.lib
+        self.assertEqual(lib.pages.geometry(), lib.rect(), "the map fills the library")
+        sync = lib.sync_btn.geometry()
+        self.assertTrue(sync.right() > lib.width() - 20 and sync.top() < 20, "sync star in the top right corner")
+        self.assertEqual(self.edge.geometry().right(), lib.width() - 1)
+        self.assertFalse(lib.recent_panel.isVisible(), "Recently opened waits behind the arrow")
+        self.assertFalse(lib.search.isVisible())
+
+    def test_pointing_at_the_arrow_shows_recently_opened_and_moving_away_hides_it(self):
+        from PySide6.QtGui import QEnterEvent
+        panel = self.lib.recent_panel
+        QApplication.sendEvent(self.edge, QEnterEvent(QPointF(5, 5), QPointF(5, 5), QPointF(self.edge.mapToGlobal(QPoint(5, 5)))))
+        settle(400)
+        self.assertTrue(panel.isVisible())
+        self.assertEqual(panel.geometry().right() + 1, self.edge.x(), "it slid in next to the arrow")
+        QApplication.sendEvent(self.edge, QEvent(QEvent.Leave))
+        settle(800)
+        self.assertFalse(panel.isVisible(), "pointer gone: the list goes again")
+
+    def test_clicking_the_arrow_keeps_recently_opened_open_even_after_a_restart(self):
+        c = QPointF(self.edge.width() / 2, self.edge.height() / 2)
+        mouse(self.edge, QEvent.MouseButtonPress, self.edge.mapTo(self.edge, c.toPoint()), Qt.LeftButton)
+        mouse(self.edge, QEvent.MouseButtonRelease, c, Qt.LeftButton, Qt.NoButton)
+        QApplication.sendEvent(self.edge, QEvent(QEvent.Leave))
+        settle(800)
+        self.assertTrue(self.lib.recent_panel.isVisible())
+        self.assertEqual(self.lib.map.right_inset, self.edge.PANEL_W, "the map keeps opened boxes clear of it")
+        self.win.close()
+        settle(100)
+        self.win = MainWindow()
+        self.win.resize(1200, 800)
+        self.win.show()
+        settle()
+        self.assertTrue(self.win.library.recent_panel.isVisible())
+        edge = self.win.library.recent_edge
+        mouse(edge, QEvent.MouseButtonRelease, QPointF(5, 5), Qt.LeftButton, Qt.NoButton)
+        settle(500)
+        self.assertFalse(self.win.library.recent_panel.isVisible(), "a second click puts it away")
+
+    def test_ctrl_f_brings_the_search_field_and_esc_puts_it_away(self):
+        from PySide6.QtTest import QTest
+        lib = self.lib
+        lib.store.add_folder("Anatomy")
+        lib.focus_search()
+        settle(50)
+        self.assertTrue(lib.search.isVisible())
+        QTest.keyClicks(lib.search, "anat")
+        settle(300)
+        self.assertEqual(lib.pages.currentWidget(), lib.results_scroll)
+        QTest.keyClick(lib.search, Qt.Key_Escape)
+        settle(300)
+        self.assertFalse(lib.search.isVisible())
+        self.assertEqual(lib.pages.currentWidget(), lib.map)
+
+
 if __name__ == "__main__":
     unittest.main()

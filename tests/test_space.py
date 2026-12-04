@@ -104,7 +104,7 @@ class SpaceTest(unittest.TestCase):
         menu = lib._settings_menu()
         menu.popup(lib.mapToGlobal(lib.rect().center()))
         settle()
-        for name, w in (("heading", lib.title), ("search field", lib.search), ("menu", menu)):
+        for name, w in (("recently opened", lib.recent_panel), ("search field", lib.search), ("menu", menu)):
             self.assertTrue(outlined(w), name)
         menu.close()
 

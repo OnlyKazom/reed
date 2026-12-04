@@ -2,16 +2,18 @@
 anything changes here (the library, the planner, check marks; reading positions once you leave the book), every
 15 seconds while it's in front (to get what changed elsewhere), and once more when it closes. Also the "Sync"
 window (log in to the server) and the library's sync button. The sync itself runs in a background thread (reed.syncclient)."""
+import math
 import os
 import threading
 import time
 
-from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-                               QToolButton, QToolTip, QVBoxLayout)
+from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+                               QToolTip, QVBoxLayout)
 
-from reed import icons, theme
+from reed import theme
+from reed.space import sparkle
 from reed.syncclient import Client, find_servers
 from reed.syncd import PORT
 
@@ -276,20 +278,29 @@ class SyncDialog(QDialog):
 
 # ---------------------------------------------------------------------- the library's sync button
 
-class SyncButton(QToolButton):
-    """A click syncs now (or, when not logged in yet, opens the Sync window); a right-click opens the Sync window.
-    It turns while a sync runs."""
-    IDLE_TIP = "Sync now  (right-click: sync settings)"
+class SyncButton(QAbstractButton):
+    """The sync star (top right of the library). A click syncs now (or, when not logged in yet, opens the Sync
+    window); holding it, or a right-click, opens the Sync window. It turns while a sync runs, red when one failed."""
+    IDLE_TIP = "Sync now  ·  hold (or right-click) for sync settings"
+    HOLD_MS = 550
+    SIZE = 64
+    STAR = 8.5
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.manager = None                        # set by the main window
-        self.setIconSize(QSize(20, 20))
+        self.setFixedSize(self.SIZE, self.SIZE)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
         self.state, self.angle = "idle", 0
         self._spin = QTimer(self, interval=30)
         self._spin.timeout.connect(self._turn)
+        self._hold = QTimer(self, singleShot=True, interval=self.HOLD_MS)
+        self._hold.timeout.connect(self._held)
+        self._pressed_at = None                    # when the press began (for the ring that fills while held)
+        self._ring = QTimer(self, interval=16)
+        self._ring.timeout.connect(self.update)
+        self._was_held = False
         self.clicked.connect(self.sync_now)
         self._set("idle", self.IDLE_TIP)
 
@@ -298,9 +309,48 @@ class SyncButton(QToolButton):
         manager.started.connect(self.started)
         manager.finished.connect(self.finished)
 
+    # click / hold
+
+    def mousePressEvent(self, event):
+        self._was_held = False
+        if event.button() == Qt.LeftButton:
+            self._pressed_at = time.monotonic()
+            self._hold.start()
+            self._ring.start()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._stop_hold()
+        if self._was_held:                         # it was a hold, not a click: no sync
+            self._was_held = False
+            self.setDown(False)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def _stop_hold(self):
+        self._hold.stop()
+        self._ring.stop()
+        self._pressed_at = None
+        self.update()
+
+    def _held(self):
+        self._stop_hold()
+        self._was_held = True
+        self.setDown(False)
+        self.open_settings()
+
     def contextMenuEvent(self, event):
         event.accept()
         self.open_settings()
+
+    def enterEvent(self, event):
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.update()
+        super().leaveEvent(event)
 
     def open_settings(self):
         if self.manager:
@@ -321,7 +371,7 @@ class SyncButton(QToolButton):
         if result["ok"]:
             self._set("idle", f"Synced at {time.strftime('%H:%M')} — {result['note']}. " + self.IDLE_TIP)
             return
-        self._set("error", f"{result['note']}\n(Right-click: sync settings)")
+        self._set("error", f"{result['note']}\n(Hold or right-click: sync settings)")
         if self.underMouse():
             QToolTip.showText(self.mapToGlobal(QPoint(0, self.height())), self.toolTip(), self)
 
@@ -333,27 +383,49 @@ class SyncButton(QToolButton):
         else:
             self._spin.stop()
             self.angle = 0
-        self._paint()
+        self.update()
 
     def _turn(self):
-        self.angle = (self.angle + 10) % 360
-        self._paint()
+        self.angle = (self.angle + 4) % 360
+        self.update()
 
-    def _paint(self):
-        color = theme.DANGER.name() if self.state == "error" else theme.TEXT.name()
-        base = icons.icon("sync", color)
-        if not self.angle:
-            self.setIcon(base)
-            return
-        dpr = self.devicePixelRatioF()
-        n = round(20 * dpr)
-        out = QPixmap(n, n)
-        out.fill(Qt.transparent)
-        p = QPainter(out)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.translate(n / 2, n / 2)
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.translate(self.width() / 2, self.height() / 2)
+        p.setPen(Qt.NoPen)
+        color = QColor(theme.DANGER) if self.state == "error" else QColor(200, 220, 255)
+        lit = 1.0 if self.underMouse() or self.isDown() else 0.0
+        if self.state == "syncing":
+            lit = 0.5 + 0.5 * math.sin(math.radians(self.angle * 2))       # it breathes while it works
+        r = self.STAR
+        glow = QRadialGradient(QPointF(0, 0), r * 3.6)
+        g = QColor(color)
+        g.setAlphaF(0.5 + 0.3 * lit)
+        glow.setColorAt(0, g)
+        g.setAlphaF(0.1 + 0.08 * lit)
+        glow.setColorAt(0.4, g)
+        g.setAlphaF(0)
+        glow.setColorAt(1, g)
+        p.setBrush(glow)
+        p.drawEllipse(QPointF(0, 0), r * 3.6, r * 3.6)
+        p.save()
         p.rotate(self.angle)
-        p.drawPixmap(-n // 2, -n // 2, base.pixmap(n, n))
-        p.end()
-        out.setDevicePixelRatio(dpr)
-        self.setIcon(QIcon(out))
+        rays = QRadialGradient(QPointF(0, 0), r * 2.6)
+        rays.setColorAt(0, QColor(255, 255, 255))
+        rays.setColorAt(0.3, color.lighter(115))
+        c2 = QColor(color)
+        c2.setAlphaF(0)
+        rays.setColorAt(1, c2)
+        p.setBrush(rays)
+        p.drawPath(sparkle(r))
+        p.restore()
+        p.setBrush(QColor(255, 255, 255))
+        p.drawEllipse(QPointF(0, 0), r * 0.45, r * 0.45)
+        if self._pressed_at is not None:           # held: a thin ring fills round it; full = the Sync window
+            t = min(1.0, (time.monotonic() - self._pressed_at) * 1000 / self.HOLD_MS)
+            if t > 0.15:
+                p.setPen(QPen(QColor(255, 255, 255, 220), 1.6, Qt.SolidLine, Qt.RoundCap))
+                p.setBrush(Qt.NoBrush)
+                ring = r * 3.2
+                p.drawArc(QRectF(-ring, -ring, 2 * ring, 2 * ring), 90 * 16, round(-360 * 16 * (t - 0.15) / 0.85))

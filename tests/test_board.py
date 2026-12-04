@@ -250,7 +250,7 @@ class BoxesTest(unittest.TestCase):
         source = self.boxes.columns[0].groups[0].rows[0]
         self.start_drag(source)
         col = self.boxes.columns[0]
-        self.map.pan += QPointF(0, 150 - col.y())                 # its top near the top: it goes on past the bottom
+        self.map.pan += QPointF(0, self.map.height() + 100 - col.geometry().bottom())    # it goes on past the bottom
         self.map._place_live()
         y = self.map.height() - 6                             # over the box, right at the bottom edge
         self.assertTrue(col.geometry().contains(QPoint(col.x() + 40, y)))
@@ -270,6 +270,8 @@ class BoxesTest(unittest.TestCase):
         other = self.store.add_folder("Other")["id"]
         self.lib.settings.setValue("recent", [path])
         self.lib.go_home()
+        self.map.place(other, self.map.to_map(QPointF(250, 700)))     # (somewhere the list doesn't cover)
+        self.lib.recent_edge.show_list()                                 # (pointing at the arrow brings it in)
         settle(400)
         panel = self.lib.recent_panel
         source = panel.rows.itemAt(0).widget()

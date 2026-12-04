@@ -24,6 +24,7 @@ from reed import outline, theme
 from reed.board import ColumnWidget, FolderBoxes, InAppDrag, read_mime
 from reed.frames import Menu
 from reed.reader import is_done
+from reed.space import sparkle
 from reed.store import FOLDER_COLORS
 
 MIN_ZOOM, MAX_ZOOM = 0.35, 2.5
@@ -39,23 +40,6 @@ OPEN_MS, CLOSE_MS = 380, 260
 PARK = QPoint(-40000, -40000)  # where box widgets wait while the map shows pictures of them
 EDGE = 36                     # holding a dragged file this close to the map's edge moves the map…
 EDGE_SPEED = 9                # …this many px per frame right at the edge (much less further in)
-
-
-def _sparkle(r: float) -> QPainterPath:
-    """A four-pointed star of light (long thin rays across, short ones on the diagonals), centred on 0, 0."""
-    path = QPainterPath()
-    pts = []
-    for k in range(8):
-        a = k * math.pi / 4
-        reach = r * (2.6 if k % 2 == 0 else 1.25)
-        pts.append(QPointF(math.cos(a) * reach, math.sin(a) * reach))
-        b = a + math.pi / 8
-        pts.append(QPointF(math.cos(b) * r * 0.28, math.sin(b) * r * 0.28))
-    path.moveTo(pts[0])
-    for pt in pts[1:]:
-        path.lineTo(pt)
-    path.closeSubpath()
-    return path
 
 
 def _swatch_icon(color: str) -> QIcon:
@@ -79,6 +63,7 @@ class StarMap(QWidget):
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
         self.pos_of = {}                    # folder id → QPointF on the map
+        self.right_inset = 0                # px on the right covered by the pinned Recently opened list
         self.pan, self.zoom = self._load_view()
         self.hover = None                   # folder id under the pointer
         self.drop_target = None             # folder id something is being dropped on
@@ -380,7 +365,7 @@ class StarMap(QWidget):
         r = QRectF(star, QSizeF(1, 1))
         for col in self.boards[fid].columns:
             r = r.united(QRectF(self.box_topleft(col), QSizeF(col.size()) * self.zoom))
-        m, w, h = 40, self.width(), self.height()
+        m, w, h = 40, self.width() - self.right_inset, self.height()
 
         def shift(lo, hi, size, at):
             d = size - m - hi if hi > size - m else 0.0
@@ -416,7 +401,7 @@ class StarMap(QWidget):
         self._stop_pan_glide()
         at = self.pos_of.get(fid)
         if at is not None:
-            want = QPointF(self.width() * (0.25 if at.x() >= 0 else 0.75), self.height() * 0.3)
+            want = QPointF((self.width() - self.right_inset) * (0.25 if at.x() >= 0 else 0.75), self.height() * 0.3)
             self.pan += want - self.to_screen(at)
             self._place_live()
             self._save_view()
@@ -544,7 +529,7 @@ class StarMap(QWidget):
         c2.setAlphaF(0.0)
         rays.setColorAt(1, c2)
         p.setBrush(rays)
-        p.drawPath(_sparkle(STAR * z))
+        p.drawPath(sparkle(STAR * z))
         p.setBrush(QColor(255, 255, 255))
         p.drawEllipse(QPointF(0, 0), STAR * 0.45 * z, STAR * 0.45 * z)
         p.restore()
@@ -683,6 +668,10 @@ class StarMap(QWidget):
             at = self.to_map(pt)
             menu.addAction("Add star", lambda: self.add_star(at))
             menu.addAction("Import a folder from disk…", self.view.import_folder)
+            menu.addSeparator()
+            menu.addAction("Search…  (Ctrl+F)", self.view.focus_search)
+            menu.addAction("Open a file…  (Ctrl+O)", self.view.open_file_dialog)
+            menu.addMenu(self.view._settings_menu(menu))
         else:
             folder = self.store.folder(fid)
             menu.addAction("Hide its columns" if fid in self.opened else "Show its columns", lambda: self.toggle(fid))
