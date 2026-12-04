@@ -7,7 +7,7 @@ from PySide6.QtCore import (QEvent, QMimeData, QObject, QPoint, QPointF, QRect, 
                             QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QDrag, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import (QApplication, QFrame, QInputDialog, QLabel, QMessageBox,
-                               QPushButton, QVBoxLayout, QWidget)
+                               QSpacerItem, QVBoxLayout, QWidget)
 
 from reed import anim, outline, theme
 from reed.formats import display_name, is_supported
@@ -23,6 +23,15 @@ HEADER_H = 24
 FONT_SCALE = 0.86     # text in the boxes, against the app's usual size
 ROW_CHECK_W = 26      # the check-mark spot at the right end of a file row in a box
 HOVER = QColor(255, 255, 255, 20)      # what's under the pointer, on the dark boxes
+# Sizes here are a box's own (at 100 %). Boxes are made at the map's zoom (FolderBoxes.scale): their widgets are
+# that much bigger or smaller (fit()) and paint through a painter scaled to match (_scaled), so they work at any zoom.
+
+
+def _scaled(w: QWidget, s: float):
+    """A painter for w working in the box's own sizes, and w's rectangle in them."""
+    p = QPainter(w)
+    p.scale(s, s)
+    return p, QRectF(0, 0, w.width() / s, w.height() / s)
 
 
 def make_mime(payload: dict) -> QMimeData:
@@ -266,9 +275,12 @@ class FileRow(_Draggable):
         self.path, self.number, self.ci, self.gi = path, number, ci, gi
         self.missing = not os.path.exists(path)
         self.done = board.is_done(path)
-        self.setFixedHeight(ROW_H)
+        self.fit()
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(path + ("\n(file not found)" if self.missing else ""))
+
+    def fit(self):
+        self.setFixedHeight(round(ROW_H * self.board.scale))
 
     def payload(self):
         return {"kind": "file", "folder": self.board.fid, "path": self.path}
@@ -278,7 +290,7 @@ class FileRow(_Draggable):
         super().mousePressEvent(event)
 
     def clicked(self):
-        if getattr(self, "_press_x", 0) >= self.width() - ROW_CHECK_W - 4:
+        if getattr(self, "_press_x", 0) >= self.width() - (ROW_CHECK_W + 4) * self.board.scale:
             self.board.doneToggled.emit(self.path)        # the check-mark spot
         else:
             self.board.open_file(self.path)
@@ -287,9 +299,8 @@ class FileRow(_Draggable):
         self.board.file_menu(self, event.globalPos())
 
     def paintEvent(self, event):
-        p = QPainter(self)
+        p, r = _scaled(self, self.board.scale)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
             p.setBrush(HOVER)
@@ -350,9 +361,11 @@ class GroupHeader(_Draggable):
         self.update()
 
     def _fit_height(self):
-        h = HEADER_H + round(self.BAR_ROOM * max(0.0, min(1.0, self._vis)))
+        h = round((HEADER_H + self.BAR_ROOM * max(0.0, min(1.0, self._vis))) * self.board.scale)
         if h != self.height():
             self.setFixedHeight(h)
+
+    fit = _fit_height
 
     def payload(self):
         return {"kind": "group", "folder": self.board.fid, "ci": self.ci, "gi": self.gi}
@@ -364,9 +377,8 @@ class GroupHeader(_Draggable):
         self.board.group_menu(self.ci, self.gi, event.globalPos())
 
     def paintEvent(self, event):
-        p = QPainter(self)
+        p, r = _scaled(self, self.board.scale)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect())
         if self.underMouse():
             p.setPen(Qt.NoPen)
             p.setBrush(HOVER)
@@ -407,7 +419,7 @@ class ColumnHeader(QWidget):
         self.board, self.ci, self.title = board, ci, title
         self._grab = None
         self._moving = False
-        self.setFixedHeight(HEADER_H + 4)
+        self.fit()
         self.setCursor(Qt.OpenHandCursor)
         self.setToolTip("Drag to move this box · double-click to rename")
 
@@ -434,6 +446,9 @@ class ColumnHeader(QWidget):
                 self.setCursor(Qt.OpenHandCursor)
             self._grab, self._moving = None, False
 
+    def fit(self):
+        self.setFixedHeight(round((HEADER_H + 4) * self.board.scale))
+
     def mouseDoubleClickEvent(self, event):
         self.board.rename_column(self.ci)
 
@@ -441,29 +456,32 @@ class ColumnHeader(QWidget):
         self.board.column_menu(self.ci, event.globalPos())
 
     def paintEvent(self, event):
-        p = QPainter(self)
-        r = QRectF(self.rect()).adjusted(10, 0, -10, 0)
+        p, whole = _scaled(self, self.board.scale)
+        r = whole.adjusted(10, 0, -10, 0)
         font = QFont(self.font())
         font.setPointSizeF(font.pointSizeF() * 1.12)
         font.setWeight(QFont.DemiBold)
         p.setFont(font)
         outline.text(p, r, Qt.AlignLeft | Qt.AlignVCenter, self.title or f"Column {self.ci + 1}",
                      theme.TEXT if self.title else theme.TEXT_DIM)
-        under = QPainterPath(QPointF(r.left(), self.height() - 2))
-        under.lineTo(r.right(), self.height() - 2)
+        under = QPainterPath(QPointF(r.left(), whole.height() - 2))
+        under.lineTo(r.right(), whole.height() - 2)
         outline.line(p, under, 1.0)
 
 
 class EmptyHint(QWidget):
-    def __init__(self, text):
+    def __init__(self, board, text):
         super().__init__()
-        self.text = text
-        self.setFixedHeight(ROW_H + 8)
+        self.board, self.text = board, text
+        self.fit()
+
+    def fit(self):
+        self.setFixedHeight(round((ROW_H + 8) * self.board.scale))
 
     def paintEvent(self, event):
-        p = QPainter(self)
+        p, r = _scaled(self, self.board.scale)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(4, 4, -4, -4)
+        r = r.adjusted(4, 4, -4, -4)
         box = QPainterPath()
         box.addRoundedRect(r, 8, 8)
         p.setOpacity(0.7)
@@ -475,10 +493,9 @@ class EmptyHint(QWidget):
 class GroupWidget(QWidget):
     def __init__(self, board, ci, gi, group, color, only_group):
         super().__init__()
-        self.ci, self.gi = ci, gi
+        self.board, self.ci, self.gi = board, ci, gi
         self.rows = []
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(3, 2, 3, 4)
         lay.setSpacing(0)
         self.header = None
         if group["title"]:
@@ -491,15 +508,23 @@ class GroupWidget(QWidget):
             lay.addWidget(row)
         self.hint = None
         if not group["items"]:
-            self.hint = EmptyHint("Drop files here" if only_group else "Empty group — drop files here")
+            self.hint = EmptyHint(board, "Drop files here" if only_group else "Empty group — drop files here")
             lay.addWidget(self.hint)
+        self.fit()
+
+    def fit(self):
+        s = self.board.scale
+        self.layout().setContentsMargins(round(3 * s), round(2 * s), round(3 * s), round(4 * s))
+        for w in [self.header, self.hint] + self.rows:
+            if w is not None:
+                w.fit()
 
     def paintEvent(self, event):
-        p = QPainter(self)
+        p, r = _scaled(self, self.board.scale)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(255, 255, 255, 9))            # a group: a faint lighter patch in its box
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(2, 1, -2, -1), 9, 9)
+        p.drawRoundedRect(r.adjusted(2, 1, -2, -1), 9, 9)
 
 
 class ColumnGrip(QWidget):
@@ -514,22 +539,23 @@ class ColumnGrip(QWidget):
         self.setToolTip("Drag to resize this box · double-click to make it fit again")
 
     def place(self):
-        c = self.column
-        self.setGeometry(c.width() - 9, 16, 9, max(c.height() - 32, 10))
+        c, s = self.column, self.board.scale
+        self.setGeometry(c.width() - round(9 * s), round(16 * s), round(9 * s), max(c.height() - round(32 * s), 10))
         self.raise_()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            self._start = (event.globalPosition().x(), self.column.width())
+            self._start = (event.globalPosition().x(), self.column.base_w)
 
     def mouseMoveEvent(self, event):
         if self._start is not None:
-            self.board.resize_column(self.column, round(self._start[1] + event.globalPosition().x() - self._start[0]))
+            d = (event.globalPosition().x() - self._start[0]) / self.board.scale
+            self.board.resize_column(self.column, round(self._start[1] + d))
 
     def mouseReleaseEvent(self, event):
         if self._start is not None:
             self._start = None
-            self.board.resize_column(self.column, self.column.width(), done=True)
+            self.board.resize_column(self.column, self.column.base_w, done=True)
             self.update()
 
     def mouseDoubleClickEvent(self, event):
@@ -544,12 +570,46 @@ class ColumnGrip(QWidget):
     def paintEvent(self, event):
         if not (self.underMouse() or self._start is not None):
             return
-        p = QPainter(self)
+        p, r = _scaled(self, self.board.scale)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(255, 255, 255, 230 if self._start is not None else 150))
-        h = min(56.0, self.height())
-        p.drawRoundedRect(QRectF(self.width() / 2 - 2, (self.height() - h) / 2, 4, h), 2, 2)
+        h = min(56.0, r.height())
+        p.drawRoundedRect(QRectF(r.width() / 2 - 2, (r.height() - h) / 2, 4, h), 2, 2)
+
+
+class AddGroup(QWidget):
+    """“+  New group” at the bottom of a box."""
+    TEXT = "+  New group"
+
+    def __init__(self, board, ci):
+        super().__init__()
+        self.board, self.ci = board, ci
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+
+    def fit(self):
+        fm, s = QFontMetrics(self.font()), self.board.scale
+        self.setFixedSize(round((fm.horizontalAdvance(self.TEXT) + 20) * s), round((fm.height() + 12) * s))
+
+    def event(self, event):
+        if event.type() in (QEvent.HoverEnter, QEvent.HoverLeave):
+            self.update()
+        return super().event(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.board.new_group(self.ci)
+
+    def paintEvent(self, event):
+        p, r = _scaled(self, self.board.scale)
+        p.setRenderHint(QPainter.Antialiasing)
+        hover = self.underMouse()
+        if hover:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 26))
+            p.drawRoundedRect(r, 8, 8)
+        outline.text(p, r, Qt.AlignCenter, self.TEXT, theme.TEXT if hover else theme.TEXT_DIM)
 
 
 class ColumnWidget(QFrame):
@@ -562,27 +622,39 @@ class ColumnWidget(QFrame):
         small = QFont(self.font())                        # (before what's in it is made: they all take it on)
         small.setPointSizeF(small.pointSizeF() * FONT_SCALE)
         self.setFont(small)
-        self.setFixedWidth(width)
+        self.base_w = width                               # its width at 100 %
         self.grip = ColumnGrip(self, board)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 6, 8, 8)
-        lay.setSpacing(1)
-        lay.addWidget(ColumnHeader(board, ci, column["title"]))
-        lay.addSpacing(2)
+        self.header = ColumnHeader(board, ci, column["title"])
+        lay.addWidget(self.header)
+        self._gap = QSpacerItem(0, 2)
+        lay.addSpacerItem(self._gap)
         self.groups = []
         only = len(column["groups"]) == 1
         for gi, group in enumerate(column["groups"]):
             g = GroupWidget(board, ci, gi, group, color, only)
             self.groups.append(g)
             lay.addWidget(g)
-        add = QPushButton("+  New group", objectName="ghost")
-        add.setCursor(Qt.PointingHandCursor)
-        add.setFocusPolicy(Qt.NoFocus)
-        add.clicked.connect(lambda: board.new_group(ci))
-        lay.addWidget(add, 0, Qt.AlignLeft)
+        self.add = AddGroup(board, ci)
+        lay.addWidget(self.add, 0, Qt.AlignLeft)
         self.indicator = QFrame(self, objectName="boxIndicator")
         self.indicator.hide()
+        self.fit()
+
+    def fit(self):
+        """Sizes for the board's scale (the map's zoom)."""
+        s = self.board.scale
+        self.setFixedWidth(round(self.base_w * s))
+        lay = self.layout()
+        lay.setContentsMargins(round(8 * s), round(6 * s), round(8 * s), round(8 * s))
+        lay.setSpacing(round(s))
+        self._gap.changeSize(0, round(2 * s))
+        for w in [self.header, self.add] + self.groups:
+            w.fit()
+        lay.invalidate()
+        lay.activate()
         self.adjustSize()
+        self.grip.place()
 
     def event(self, event):
         done = super().event(event)
@@ -602,7 +674,7 @@ class ColumnWidget(QFrame):
         self.board.column_menu(self.ci, event.globalPos())
 
     def paintEvent(self, event):
-        paint_box(QPainter(self), QRectF(self.rect()))
+        paint_box(*_scaled(self, self.board.scale))
 
     # drop target (InAppDrag, and system drags through the map)
     def drag_over(self, payload, pos) -> bool:
@@ -628,9 +700,15 @@ class FolderBoxes(QObject):
         self.map, self.store, self.fid = starmap, starmap.store, fid
         self.is_done, self.thumbs, self.settings = is_done, thumbs, settings
         self.columns = []
+        self.scale = 1.0                 # how big the boxes are made: the map's zoom when they were last fitted
         self._dragging = False
         self._deferred = None
         thumbs.ready.connect(self._thumb_ready)
+
+    def set_scale(self, s):
+        self.scale = s
+        for col in self.columns:
+            col.fit()
 
     # ------------------------------------------------------------------ building
 
@@ -666,15 +744,18 @@ class FolderBoxes(QObject):
         return int(w) if w else BOX_W
 
     def resize_column(self, col, width, done=False):
-        col.setFixedWidth(max(MIN_BOX_W, min(MAX_BOX_W, width)))
+        """width: at 100 %."""
+        col.base_w = max(MIN_BOX_W, min(MAX_BOX_W, width))
+        col.setFixedWidth(round(col.base_w * self.scale))
         self.map.update()
         if done:
-            self.settings.setValue(f"box_width/{col.col_id}", col.width())
+            self.settings.setValue(f"box_width/{col.col_id}", col.base_w)
             self.map.box_resized(col)
 
     def reset_column(self, col):
         self.settings.remove(f"box_width/{col.col_id}")
-        col.setFixedWidth(BOX_W)
+        col.base_w = BOX_W
+        col.setFixedWidth(round(BOX_W * self.scale))
         self.map.update()
         self.map.box_resized(col)
 
@@ -797,7 +878,8 @@ class FolderBoxes(QObject):
     def _target(self, col, payload, pos: QPoint):
         """Where a drop at pos (in col) would land, plus the indicator rectangle to show (in col)."""
         kind = payload.get("kind")
-        width = col.width()
+        width, s = col.width(), self.scale
+        m, t, top = round(12 * s), max(2, round(3 * s)), round((HEADER_H + 14) * s)     # (the indicator)
         if kind == "group":
             if payload.get("folder") != self.fid:
                 return None, None
@@ -806,8 +888,8 @@ class FolderBoxes(QObject):
             if grects:
                 y = grects[index].top() - 2 if index < len(grects) else grects[-1].bottom() + 1
             else:
-                y = HEADER_H + 14
-            return ("group", col.ci, index), QRect(12, y, width - 24, 3)
+                y = top
+            return ("group", col.ci, index), QRect(m, y, width - 2 * m, t)
         if kind in ("file", "files") and col.groups:
             groups = col.groups
             gi = len(groups) - 1
@@ -822,9 +904,9 @@ class FolderBoxes(QObject):
                 y = rrects[index].top() - 1 if index < len(rrects) else rrects[-1].bottom()
             else:
                 y = self._rect_in(col, g.hint).center().y() if g.hint else self._rect_in(col, g).bottom()
-            return ("file", col.ci, gi, index), QRect(12, y - 1, width - 24, 3)
+            return ("file", col.ci, gi, index), QRect(m, y - t // 2, width - 2 * m, t)
         if kind in ("file", "files"):                      # a column with no group yet: its first one
-            return ("file", col.ci, 0, 0), QRect(12, HEADER_H + 14, width - 24, 3)
+            return ("file", col.ci, 0, 0), QRect(m, top, width - 2 * m, t)
         return None, None
 
     def drag_over(self, col, payload, pos: QPoint) -> bool:

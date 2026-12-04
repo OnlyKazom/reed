@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication
 
 from reed import theme
 from reed.app import MainWindow
+from reed.board import BOX_W, ROW_H
 from reed.starmap import GAP, PARK
 
 app = QApplication.instance() or QApplication([])
@@ -236,24 +237,30 @@ class BoxesTest(unittest.TestCase):
         self.assertLess((one[one.size() - 1] - other[other.size() - 1]).manhattanLength(), 8, "both ways meet on the far side")
         self.assertGreater(one[one.size() - 1].x(), 290)
 
-    def test_zoomed_out_the_boxes_are_pictures_and_clicking_one_glides_back_to_full_size(self):
+    def test_zoomed_in_or_out_the_boxes_still_work(self):
         empty = QPointF(8, self.map.height() - 8)
         self.assertIsNone(self.map.box_at(empty))
-        wheel(self.map, empty, -240)
-        self.assertLess(self.map.zoom, 0.9)
-        self.assertFalse(self.map.live(self.fid))
         col = self.boxes.columns[0]
-        self.assertEqual(col.pos(), PARK)
-        self.assertIn(col.col_id, self.map.pictures)
-        settle(50)
-        inside = self.map.box_rect(col).center()
-        self.assertIs(self.map.box_at(inside), col)
-        mouse(self.map, QEvent.MouseButtonPress, inside, Qt.LeftButton)
-        mouse(self.map, QEvent.MouseButtonRelease, inside, Qt.LeftButton, Qt.NoButton)
-        settle(600, until=lambda: self.map.live(self.fid))
-        self.assertEqual(self.map.zoom, 1.0)
-        self.assertTrue(self.map.live(self.fid))
-        self.assertEqual(col.pos(), self.map.box_topleft(col).toPoint())
+        opened = []
+        self.boxes.openRequested.disconnect()
+        self.boxes.openRequested.connect(opened.append)
+        for dy in (-240, 720):                                  # out to ~76 %, then in to ~175 %
+            wheel(self.map, empty, dy)
+            self.assertFalse(self.map.live(self.fid))          # pictures while zooming…
+            self.assertEqual(col.pos(), PARK)
+            self.assertIn(col.col_id, self.map.pictures)
+            settle(800, until=lambda: self.map.live(self.fid))
+            self.assertTrue(self.map.live(self.fid))           # …then the real boxes, at that size
+            z = self.map.zoom
+            self.assertNotAlmostEqual(z, 1.0, delta=0.2)
+            self.assertAlmostEqual(col.width(), BOX_W * z, delta=1)
+            self.assertEqual(col.pos(), self.map.box_topleft(col).toPoint())
+            row = col.groups[0].rows[0]
+            self.assertAlmostEqual(row.height(), ROW_H * z, delta=1)
+            mouse(row, QEvent.MouseButtonPress, QPointF(row.width() / 3, row.height() / 2), Qt.LeftButton)
+            mouse(row, QEvent.MouseButtonRelease, QPointF(row.width() / 3, row.height() / 2), Qt.LeftButton,
+                  Qt.NoButton)
+            self.assertEqual(opened, [row.path] * (1 if dy < 0 else 2))
 
     def test_the_wheel_over_a_box_zooms_too(self):
         col = self.boxes.columns[0]          # (a real wheel over a file goes up to the map; a test one wouldn't)

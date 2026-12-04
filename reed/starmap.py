@@ -7,10 +7,10 @@ and its outline keeps coming from outline.text's ready-made pictures.
 
 Clicking a star opens it: its columns come out of it as boxes (reed.board.ColumnWidget, real widgets) and go back
 in when it's clicked again. Each box's place is kept as an offset from its star ("map/boxes/<column id>"), so a
-star carries its boxes along. Boxes are only real, working widgets at 100 % zoom and at rest; while they fly out
-or in, or the map is zoomed, the map paints pictures of them instead (smooth, and scaled like everything else);
-a click on such a picture zooms back to 100 % right there. Widgets not in use are parked far off the map, not
-hidden, so they stay laid out and ready.
+star carries its boxes along. Boxes are real, working widgets made at the map's zoom (FolderBoxes.scale) once
+it's at rest; while they fly out or in, or while you zoom, the map paints pictures of them instead (smooth, and
+scaled like everything else), and a moment after zooming stops they're remade at the new size. Widgets not in
+use are parked far off the map, not hidden, so they stay laid out and ready.
 """
 import json
 import math
@@ -126,9 +126,10 @@ class StarMap(QWidget):
         self._edge_v = QPointF()
         self._edge_timer = QTimer(self, interval=16)
         self._edge_timer.timeout.connect(self._edge_step)
-        self._zoom_anim = None
+        self._rescale_timer = QTimer(self, singleShot=True, interval=180)     # zooming stopped: boxes to this size
+        self._rescale_timer.timeout.connect(self._rescale)
         self._settle = None                 # (animation, {thing: (from, to)}) while things glide apart
-        self._regrab = QTimer(self, singleShot=True, interval=200)      # pictures again, sharp for this zoom
+        self._regrab = QTimer(self, singleShot=True, interval=200)      # pictures again, with new thumbnails
         self._regrab.timeout.connect(self._regrab_pictures)
         view.thumbs.ready.connect(lambda _: self._regrab.start() if self._showing_pictures() else None)
         was_open = str(self.settings.value("map/open", "") or "").split(",")    # (refresh saves what's open now)
@@ -212,6 +213,7 @@ class StarMap(QWidget):
         self._save_open()
         if fid not in self.boards:
             b = FolderBoxes(self, fid, lambda p: is_done(self.settings, p), self.view.thumbs, self.settings)
+            b.scale = self.zoom
             b.openRequested.connect(self.view.openRequested)
             b.renameRequested.connect(self.view.rename_file)
             b.doneToggled.connect(self.view.toggle_done)
@@ -291,7 +293,7 @@ class StarMap(QWidget):
         x = BOX_FROM_STAR if right else -BOX_FROM_STAR
         fresh = []
         for col in self.boards[fid].columns:
-            w = col.width()
+            w = col.base_w
             if col.col_id not in self.offsets:
                 fresh.append(col.col_id)
                 try:
@@ -331,8 +333,10 @@ class StarMap(QWidget):
         self._sync_widgets()
 
     def live(self, fid) -> bool:
-        """Are fid's boxes the real widgets right now (fully out, not moving, at 100 %)?"""
-        return fid in self.opened and fid not in self._anims and self.openness.get(fid) == 1.0 and self.zoom == 1.0
+        """Are fid's boxes the real widgets right now (fully out, not moving, made for this zoom)?"""
+        b = self.boards.get(fid)
+        return (b is not None and fid in self.opened and fid not in self._anims and self.openness.get(fid) == 1.0
+                and b.scale == self.zoom)
 
     def _showing_pictures(self) -> bool:
         return any(not self.live(fid) for fid in self.boards)
@@ -360,27 +364,37 @@ class StarMap(QWidget):
                 for col in b.columns:
                     col.move(self.box_topleft(col).toPoint())
 
-    def _picture(self, col, scale=1.0):
-        """A picture of a box (scale > 1: sharper, for zooming in)."""
+    def _picture(self, col):
         col.adjustSize()
-        dpr = self.devicePixelRatioF() * scale
+        dpr = self.devicePixelRatioF()
         pm = QPixmap(QSize(math.ceil(col.width() * dpr), math.ceil(col.height() * dpr)))
         pm.setDevicePixelRatio(dpr)
         pm.fill(Qt.transparent)
         col.render(pm, QPoint(), renderFlags=QWidget.RenderFlag.DrawChildren)
-        self.pictures[col.col_id] = (pm, scale)
+        self.pictures[col.col_id] = pm
 
     def _regrab_pictures(self):
-        scale = min(MAX_ZOOM, max(1.0, round(self.zoom * 4) / 4))
         for fid, b in self.boards.items():
             if not self.live(fid):
                 for col in b.columns:
-                    self._picture(col, scale)
+                    self._picture(col)
         self.update()
+
+    def _rescale(self):
+        """Zooming has stopped: the boxes are made again at this size, and work again."""
+        if any(b._dragging for b in self.boards.values()):
+            self._rescale_timer.start()                 # (never under a drag from one of them)
+            return
+        for b in self.boards.values():
+            if b.scale != self.zoom:
+                b.set_scale(self.zoom)
+                for col in b.columns:
+                    self.pictures.pop(col.col_id, None)
+        self._sync_widgets()
 
     def box_rect(self, col) -> QRectF:
         """Where a box is on screen."""
-        return QRectF(self.box_topleft(col), QSizeF(col.size()) * self.zoom)
+        return QRectF(self.box_topleft(col), QSizeF(col.size()) * (self.zoom / col.board.scale))
 
     def _anchor(self, col, r: QRectF, star: QPointF) -> QPointF:
         """Where a star's line meets its box: the side facing the star, beside the box's name."""
@@ -440,7 +454,7 @@ class StarMap(QWidget):
             return self.star_body(key)
         if kind == "box":
             col = cols[key]
-            return QRectF(self.pos_of[col.board.fid] + self.offsets[key], QSizeF(col.size()))
+            return QRectF(self.pos_of[col.board.fid] + self.offsets[key], QSizeF(col.size()) / col.board.scale)
         return QRectF(-14, -14, 28, 28)
 
     def _things(self, cols) -> list:
@@ -677,7 +691,7 @@ class StarMap(QWidget):
                 picture = self.pictures.get(col.col_id)
                 if picture is not None and fill > 0.0:      # then what's in it
                     p.setOpacity(fill)
-                    p.drawPixmap(r, picture[0], QRectF(picture[0].rect()))
+                    p.drawPixmap(r, picture, QRectF(picture.rect()))
                     p.setOpacity(1.0)
 
     @staticmethod
@@ -799,7 +813,7 @@ class StarMap(QWidget):
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.LeftButton or self._press is None:
             return super().mouseReleaseEvent(event)
-        pt, fid, _, box = self._press
+        _, fid, _, _ = self._press
         self._press = None
         if self._moved:
             if fid:
@@ -811,8 +825,6 @@ class StarMap(QWidget):
             self._set_hover(self.star_at(event.position()))
         elif fid:
             self.toggle(fid)
-        elif box is not None and not self.live(box.board.fid):    # a picture of a box: back to 100 % there
-            self.zoom_to(1.0, pt)
 
     def leaveEvent(self, event):
         if self._press is None:
@@ -828,29 +840,13 @@ class StarMap(QWidget):
         """Zoom to zoom, keeping the point under at where it is."""
         zoom = min(MAX_ZOOM, max(MIN_ZOOM, zoom))
         if abs(zoom - 1.0) < 0.03:
-            zoom = 1.0                                  # (back at 100 %: the boxes work again)
-        was_live = self.zoom == 1.0
+            zoom = 1.0                                  # (100 % exactly: the sharpest)
         under = self.to_map(at)
         self.zoom = zoom
         self.pan += at - self.to_screen(under)
-        if was_live != (zoom == 1.0):
-            self._sync_widgets()
-        else:
-            self._place_live()
-        if zoom > 1.0:
-            self._regrab.start()
+        self._sync_widgets()                            # pictures while zooming…
+        self._rescale_timer.start()                     # …working boxes at this size once it stops
         self._save_view_timer.start()
-        self.update()
-
-    def zoom_to(self, zoom, at: QPointF):
-        """Glide to a zoom, round the point at."""
-        if self._zoom_anim is not None:
-            self._zoom_anim.stop()
-        a = QVariantAnimation(self, startValue=self.zoom, endValue=float(zoom), duration=280)
-        a.setEasingCurve(QEasingCurve.OutCubic)
-        a.valueChanged.connect(lambda z: self._zoom_around(z, at))
-        self._zoom_anim = a
-        a.start()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
