@@ -3,8 +3,8 @@ import os
 import re
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QFontMetrics, QKeySequence, QPainter, QPainterPath
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFontMetrics, QKeySequence, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMessageBox,
                                QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -427,6 +427,57 @@ class SearchResults(DragHost, QWidget):
 
 # ---------------------------------------------------------------------- the view
 
+class WindowButton(QAbstractButton):
+    """Minimise, full screen or close, top right of the library: a thin white sign that gets a soft round glow
+    under the pointer (a red one for close)."""
+    SIZE = 34
+
+    def __init__(self, kind, tip, slot, parent):
+        super().__init__(parent)
+        self.kind = kind
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setToolTip(tip)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WA_Hover)
+        self.clicked.connect(slot)
+
+    def event(self, event):
+        if event.type() in (QEvent.HoverEnter, QEvent.HoverLeave):
+            self.update()
+        return super().event(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        c = QPointF(self.width() / 2, self.height() / 2)
+        hover = self.underMouse()
+        if hover:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(200, 70, 62, 200 if self.isDown() else 160) if self.kind == "close"
+                       else QColor(255, 255, 255, 46 if self.isDown() else 26))
+            p.drawEllipse(c, self.SIZE / 2 - 1, self.SIZE / 2 - 1)
+        p.setPen(QPen(QColor(255, 255, 255, 255 if hover else 205), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        a = 5.5                                     # half the sign's size
+        if self.kind == "minimize":
+            p.drawLine(c + QPointF(-a, 0), c + QPointF(a, 0))
+        elif self.kind == "close":
+            p.drawLine(c + QPointF(-a, -a), c + QPointF(a, a))
+            p.drawLine(c + QPointF(a, -a), c + QPointF(-a, a))
+        else:                                       # four corners: pointing out, or in when already full screen
+            k, inward = 3.0, self.window().isFullScreen()
+            for sx in (-1, 1):
+                for sy in (-1, 1):
+                    if inward:                      # the bend near the middle, its arms going out
+                        v = c + QPointF(sx * (a - k), sy * (a - k))
+                        arms = (QPointF(sx * k, 0), QPointF(0, sy * k))
+                    else:                           # the bend at the corner, its arms going in
+                        v = c + QPointF(sx * a, sy * a)
+                        arms = (QPointF(-sx * k, 0), QPointF(0, -sy * k))
+                    p.drawPolyline([v + arms[0], v, v + arms[1]])
+
+
 class LibraryView(QWidget):
     openRequested = Signal(str)
     helpRequested = Signal()
@@ -462,6 +513,10 @@ class LibraryView(QWidget):
 
         from reed.syncbridge import SyncButton
         self.sync_btn = SyncButton(self)
+        w = self.window
+        self.win_buttons = [WindowButton("minimize", "Minimize", lambda: w().showMinimized(), self),
+                            WindowButton("fullscreen", "Full screen  (F11)", lambda: w().toggle_fullscreen(), self),
+                            WindowButton("close", "Close reed", lambda: w().close(), self)]
         self.search = QLineEdit(self, placeholderText="Search your library…", clearButtonEnabled=True)
         self.search.setFixedWidth(420)
         self.search.addAction(icons.icon("search", theme.TEXT_DIM.name()), QLineEdit.LeadingPosition)
@@ -498,7 +553,13 @@ class LibraryView(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.sync_btn.move(self.width() - self.sync_btn.width() - 10, 10)
+        x, mid = self.width() - 12, 34                  # top right: the window buttons, then the sync star
+        for b in reversed(self.win_buttons):
+            x -= b.width()
+            b.move(x, mid - b.height() // 2)
+            b.update()                                  # (full screen's sign follows the window)
+            x -= 4
+        self.sync_btn.move(x - self.sync_btn.width() + 8, mid - self.sync_btn.height() // 2)
         self.search.move((self.width() - self.search.width()) // 2, 18)
         self.recent_edge.place()
 

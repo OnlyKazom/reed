@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent, QWheelEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog
 
 from reed import theme
@@ -195,11 +196,29 @@ class ChromeTest(unittest.TestCase):
     def test_only_the_map_a_sync_star_top_right_and_an_arrow_on_the_right_edge(self):
         lib = self.lib
         self.assertEqual(lib.pages.geometry(), lib.rect(), "the map fills the library")
+        mini, full, close = (b.geometry() for b in lib.win_buttons)
+        self.assertTrue(close.right() > lib.width() - 20 and close.top() < 30, "window buttons in the top right corner")
+        self.assertTrue(mini.right() < full.left() and full.right() < close.left())
+        self.assertEqual({mini.center().y(), full.center().y()}, {close.center().y()}, "in a row")
         sync = lib.sync_btn.geometry()
-        self.assertTrue(sync.right() > lib.width() - 20 and sync.top() < 20, "sync star in the top right corner")
+        self.assertTrue(sync.center().x() < mini.left() and sync.right() < mini.center().x(), "the sync star just left of them")
+        self.assertLess(abs(sync.center().y() - close.center().y()), 2)
         self.assertEqual(self.edge.geometry().right(), lib.width() - 1)
         self.assertFalse(lib.recent_panel.isVisible(), "Recently opened waits behind the arrow")
         self.assertFalse(lib.search.isVisible())
+
+    def test_the_window_buttons_minimise_go_full_screen_and_close(self):
+        calls = []
+        self.win.showMinimized = lambda: calls.append("min")
+        self.win.toggle_fullscreen = lambda: calls.append("full")
+        self.win.close = lambda: calls.append("close") or True
+        try:
+            for b in self.lib.win_buttons:
+                QTest.mouseClick(b, Qt.LeftButton)
+        finally:
+            for name in ("showMinimized", "toggle_fullscreen", "close"):
+                delattr(self.win, name)              # (tearDown really closes it)
+        self.assertEqual(calls, ["min", "full", "close"])
 
     def test_pointing_at_the_arrow_shows_recently_opened_and_moving_away_hides_it(self):
         from PySide6.QtGui import QEnterEvent
