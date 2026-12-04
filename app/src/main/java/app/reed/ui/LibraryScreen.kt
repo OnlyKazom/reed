@@ -99,8 +99,8 @@ import kotlin.math.sin
 /*
  * The library (as desktop reed's library screen): the star map fills it (StarMap.kt), with only a few things
  * floating on top — the sync star (top right), an arrow on the right edge that brings Recently opened, and the
- * search field while searching. Everything else is in hold-menus: hold empty space (Add star, import, search,
- * open a file, sync, settings), a star, a box's name, a group or a file.
+ * search field while searching. Everything else is in menus: hold empty space (Add star, import, search,
+ * open a file, sync, settings), a star (and let go), a group or a file; a box's ⋮ button.
  */
 
 sealed class LibDialog {
@@ -150,7 +150,7 @@ class Lib(
         MenuItem("Gestures & pen") { dialog(LibDialog.Help) },
     ))
 
-    /** Hold a star. */
+    /** Hold a star and let go without moving it. */
     fun starMenu(fid: String, at: Offset) = menu(at, listOf(
         MenuItem(if (fid in map.opened) "Hide its columns" else "Show its columns") { map.toggle(fid) },
         MenuItem("Add column…") { dialog(LibDialog.AddColumn(fid)) },
@@ -162,7 +162,7 @@ class Lib(
         MenuItem("Delete star…", danger = true) { dialog(LibDialog.DeleteFolder(fid)) },
     ))
 
-    /** Hold a box's name. */
+    /** A box's ⋮ button. */
     fun columnMenu(f: LibraryStore.Folder, ci: Int, at: Offset) = menu(at, listOf(
         MenuItem("New group") { dialog(LibDialog.NewGroup(f.id, ci)) },
         MenuItem("Rename…") { dialog(LibDialog.RenameColumn(f.id, ci, f.columns.getOrNull(ci)?.title ?: "")) },
@@ -807,8 +807,9 @@ private fun HelpDialog(onClose: () -> Unit) {
     val rows = listOf(
         "Library: tap a star" to "Show or hide its columns, as boxes around it",
         "Drag a star or the sky" to "Move the star (its boxes come along) or the whole map · pinch to zoom",
-        "Hold a star or the sky" to "Its menu: add a column, rename, icon, colour, add files, delete · add a star, import, search, settings",
-        "A box's name" to "Drag to move the box · double-tap to rename · hold for its menu",
+        "Hold a star" to "Drag it to move it · let go without moving for its menu: add a column, rename, icon, colour, add files, delete",
+        "Hold the sky" to "Its menu: add a star, import, search, settings",
+        "A box's name" to "Drag (or hold and drag) to move the box · double-tap to rename · ⋮ for its menu",
         "Long-press & drag" to "Move files and groups, into another box or onto a star",
         "Long-press & let go" to "The file's or group's menu",
         "Tap a file's right end" to "Mark it as done (tap again to remove the check mark)",

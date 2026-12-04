@@ -59,7 +59,8 @@ private const val EDGE_SPEED_DP = 9f      // …this many dp per frame right at 
 
 /**
  * The map: one finger on empty space (or on a box) moves it, two fingers pinch-zoom it (anywhere, over boxes too);
- * a star follows a finger that drags it, a tap opens or closes it, holding it (or empty space) opens its menu.
+ * a star follows a finger that drags it (straight away, or after holding it), a tap opens or closes it; held and let go
+ * without moving, a star opens its menu (empty space opens the map's menu as soon as it's held).
  */
 @Composable
 fun StarMap(lib: Lib, modifier: Modifier = Modifier) {
@@ -151,14 +152,15 @@ fun StarMap(lib: Lib, modifier: Modifier = Modifier) {
                 val was = star?.let { map.pos[it] } ?: map.pan
                 val longAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
                 var moving = false
+                var held = false                                              // a star held still: picked up
                 try {
                     while (true) {
                         val wait = longAt - SystemClock.uptimeMillis()
-                        val e = if (moving || onBox) awaitPointerEvent() else withTimeoutOrNull(max(1L, wait)) { awaitPointerEvent() }
-                        if (e == null) {                                      // held still: its menu
+                        val e = if (moving || held || onBox) awaitPointerEvent() else withTimeoutOrNull(max(1L, wait)) { awaitPointerEvent() }
+                        if (e == null) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            map.press(null)
-                            if (star != null) lib.starMenu(star, down.position) else lib.mapMenu(down.position)
+                            if (star != null) { held = true; continue }       // a star: drag it now, or let go for its menu
+                            lib.mapMenu(down.position)                        // the sky: its menu
                             do { val u = awaitPointerEvent(); u.changes.forEach { it.consume() } } while (u.changes.any { it.pressed })
                             break
                         }
@@ -166,6 +168,7 @@ fun StarMap(lib: Lib, modifier: Modifier = Modifier) {
                         if (e.changes.count { it.pressed } >= 2 || (c.isConsumed && !moving)) break      // pinching, or a box took it
                         if (!c.pressed) {
                             if (moving) { if (star != null) map.starDropped(star) else map.saveViewSoon() }
+                            else if (held) { map.press(null); lib.starMenu(star!!, down.position) }
                             else if (star != null) map.toggle(star)
                             break
                         }

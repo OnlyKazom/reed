@@ -1,5 +1,6 @@
 package app.reed.ui
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -8,7 +9,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,7 +43,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
@@ -61,7 +66,7 @@ import java.io.File
  *
  * Touch: tap a file to open it (its check-mark spot, at the right end, ticks it); long-press and drag a file or a
  * group to move it (onto another box or a star too); long-press and let go: its menu. Drag a box by its name to
- * move it; double-tap the name to rename it.
+ * move it (or hold the name, then drag); double-tap the name to rename it; ⋮ beside the name: the column's menu.
  */
 
 private const val ROW_H = 30
@@ -93,26 +98,42 @@ fun ColumnBox(lib: Lib, folder: LibraryStore.Folder, ci: Int, col: LibraryStore.
     }
 }
 
-/** A box's name. Drag it to move the box around the map; double-tap to rename; hold for the column's menu. */
+/** A box's name. Drag it (straight away, or after holding it) to move the box around the map; double-tap to rename; ⋮ for the column's menu. */
 @Composable
 private fun BoxName(lib: Lib, folder: LibraryStore.Folder, ci: Int, col: LibraryStore.Column) {
-    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var dots by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val map = lib.map
-    Box(Modifier.fillMaxWidth().height((HEADER_H + 4).dp).onGloballyPositioned { coords = it }
+    val haptics = LocalHapticFeedback.current
+    Row(Modifier.fillMaxWidth().height((HEADER_H + 4).dp)
         .pointerInput(col.id) {
-            detectDragGestures(onDragStart = { map.finishSettle() }, onDragEnd = { map.boxDropped(col.id) },
-                onDragCancel = { map.boxDropped(col.id) }) { change, d -> change.consume(); map.moveBox(col.id, d * map.zoom) }
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val longAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+                var moving = false
+                var held = false
+                while (true) {
+                    val e = if (moving || held) awaitPointerEvent()
+                            else withTimeoutOrNull(maxOf(1L, longAt - SystemClock.uptimeMillis())) { awaitPointerEvent() }
+                    if (e == null) { held = true; haptics.performHapticFeedback(HapticFeedbackType.LongPress); continue }    // picked up
+                    val c = e.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!c.pressed || e.changes.count { it.pressed } >= 2 || (c.isConsumed && !moving)) break
+                    if (!moving && (c.position - down.position).getDistance() > viewConfiguration.touchSlop) { moving = true; map.finishSettle() }
+                    if (moving) { map.moveBox(col.id, c.positionChange() * map.zoom); c.consume() }
+                }
+                if (moving) map.boxDropped(col.id)
+            }
         }
-        .pointerInput(col.id, ci) {
-            detectTapGestures(onDoubleTap = { lib.dialog(LibDialog.RenameColumn(folder.id, ci, col.title)) },
-                onLongPress = { at -> lib.columnMenu(folder, ci, coords?.localToRoot(at) ?: at) })
-        }
+        .pointerInput(col.id, ci) { detectTapGestures(onDoubleTap = { lib.dialog(LibDialog.RenameColumn(folder.id, ci, col.title)) }) }
         .drawBehind {
             val y = size.height - 2.dp.toPx()
             drawLine(Color.White, Offset(4.dp.toPx(), y), Offset(size.width - 4.dp.toPx(), y), 1.dp.toPx())
-        }.padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart) {
-        Text(col.title.ifEmpty { "Column ${ci + 1}" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        }.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(col.title.ifEmpty { "Column ${ci + 1}" }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             style = Reed.heading.copy(fontSize = 13.5.sp, color = if (col.title.isEmpty()) Reed.dim else Reed.text))
+        IconBtn("more", "Column menu", onClick = {
+            val at = dots?.let { it.localToRoot(Offset(it.size.width / 2f, it.size.height.toFloat())) } ?: Offset.Zero
+            lib.columnMenu(folder, ci, at)
+        }, size = 26.dp, modifier = Modifier.onGloballyPositioned { dots = it })
     }
 }
 

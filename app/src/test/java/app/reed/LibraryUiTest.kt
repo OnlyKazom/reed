@@ -132,6 +132,47 @@ class LibraryUiTest {
         assertFalse(data.isDone(file))
     }
 
+    /** Hold a star, then drag: it moves (no menu). Seen on the tablet: holding first used to open the menu instead. */
+    @Test fun holdAStarThenDragItMovesIt() {
+        compose.waitForIdle()
+        val from = Sky.screen(compose, ANATOMY)
+        compose.onRoot().performTouchInput {
+            down(from); advanceEventTime(1200)
+            for (k in 1..15) { advanceEventTime(16); moveTo(from + Offset(0f, 20f * k)) }
+            advanceEventTime(16); up()
+        }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Delete star…").assertCountEquals(0)
+        val y = data.prefs.getString("map_star_$anatomy", null)!!.split(",")[1].toFloat()
+        assertTrue("the star went down: $y", y > ANATOMY.y + 50f)
+    }
+
+    /** Hold a box's name, then drag: the box moves (no menu). */
+    @Test fun holdABoxNameThenDragItMovesTheBox() {
+        compose.waitForIdle()
+        val before = compose.onNodeWithText("Column 1").fetchSemanticsNode().boundsInRoot
+        compose.onRoot().performTouchInput {
+            down(before.center); advanceEventTime(1200)
+            for (k in 1..15) { advanceEventTime(16); moveTo(before.center + Offset(0f, 16f * k)) }
+            advanceEventTime(16); up()
+        }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Remove column (keep its files)").assertCountEquals(0)
+        val after = compose.onNodeWithText("Column 1").fetchSemanticsNode().boundsInRoot
+        assertTrue("the box went down: ${before.top} → ${after.top}", after.top > before.top + 100f)
+    }
+
+    /** The ⋮ beside a box's name opens the column's menu. */
+    @Test fun columnMenuFromItsDots() {
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Column menu").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Remove column (keep its files)").assertExists()
+        compose.onNodeWithText("New group").performClick()
+        typeAndConfirm("pathology", "Create")
+        compose.onNodeWithText("pathology").assertExists()
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private fun tapStar(at: Offset) {
