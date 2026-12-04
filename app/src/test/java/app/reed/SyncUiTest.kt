@@ -23,8 +23,7 @@ class SyncUiTest {
 
     @Test fun loginWindow() {
         app.reed.data.AppData.get(compose.activity).sync.scanner = { emptyList() }
-        compose.onNodeWithContentDescription("Settings").performClick()
-        compose.onNodeWithText("Sync…").performClick()
+        compose.onNodeWithContentDescription("Sync").performClick()      // the sync star: not logged in yet, so it asks
         compose.mainClock.advanceTimeBy(5000)
         compose.onNodeWithText("Type its address instead").performClick()
         compose.waitForIdle()

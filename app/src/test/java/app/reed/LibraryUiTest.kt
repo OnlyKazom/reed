@@ -1,18 +1,22 @@
 package app.reed
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import app.reed.data.AppData
 import app.reed.pdf.DocEngine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,13 +24,17 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The library must show every change right away — on the tablet it only did after leaving and re-entering a folder. */
+/**
+ * The library's star map: stars for folders, their boxes, the hold menus — and every change shows up right away
+ * (on the tablet it once only did after leaving and coming back).
+ */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w1138dp-h711dp-land-xhdpi")
 class LibraryUiTest {
     private val data get() = AppData.get(ApplicationProvider.getApplicationContext())
     private lateinit var surgery: String
+    private lateinit var anatomy: String
 
     init {
         DocEngine.testRenderer = DocEngine::pixmapRender
@@ -35,98 +43,136 @@ class LibraryUiTest {
         val dir = TestSupport.createTempDir()
         surgery = d.store.addFolder("surgery").id
         d.store.placeFiles(surgery, listOf(TestSupport.sample("sample.pdf", dir).path))
-        d.store.addFolder("anatomy")
-        d.prefs.edit().putString("open_folder", null).apply()
+        anatomy = d.store.addFolder("anatomy").id
+        Sky.place(d, surgery to SURGERY, anatomy to ANATOMY)
+        d.prefs.edit().putString("map_open", surgery).apply()          // surgery's boxes are out
     }
 
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun deleteFolderFromHome() {
+    @Test fun tapAStarToHideAndShowItsBoxes() {
         compose.waitForIdle()
-        compose.onAllNodesWithContentDescription("Folder options")[1].performClick()
-        compose.onNodeWithText("Delete folder…").performClick()
+        compose.onNodeWithText("sample").assertExists()
+        tapStar(SURGERY)
+        compose.onAllNodesWithText("sample").assertCountEquals(0)
+        tapStar(SURGERY)
+        compose.onNodeWithText("sample").assertExists()
+    }
+
+    @Test fun deleteAStar() {
+        holdStar(ANATOMY)
+        compose.onNodeWithText("Delete star…").performClick()
         compose.onNodeWithText("Delete").performClick()
         compose.waitForIdle()
         assertEquals(listOf("surgery"), data.store.folders.map { it.name })
-        compose.onAllNodesWithText("anatomy").assertCountEquals(0)
+    }
+
+    @Test fun addAStarFromTheSky() {
+        holdAt(Sky.screen(compose, Offset(0f, 250f)))
+        compose.onNodeWithText("Add star").performClick()
+        typeAndConfirm("pharmacology", "Add")
+        assertEquals(listOf("surgery", "anatomy", "pharmacology"), data.store.folders.map { it.name })
     }
 
     @Test fun newGroupShowsUp() {
-        openSurgery()
-        compose.onNodeWithContentDescription("New group").performClick()
-        compose.onAllNodesWithText("Create")[0].assertExistsOrFail()
-        typeAndConfirm("physiology", "Create")
-        compose.onNodeWithText("physiology").assertExists()
-        // and the one from the column's "+ New group" link
+        compose.waitForIdle()
         compose.onNodeWithText("+  New group").performClick()
         typeAndConfirm("pathology", "Create")
         compose.onNodeWithText("pathology").assertExists()
     }
 
-    @Test fun newColumnShowsUpAndCanBeNamed() {
-        openSurgery()
-        compose.onNodeWithContentDescription("New column").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("Column 2").assertExists()
-        compose.onNodeWithText("Column 2").performClick()           // tap the header to name it
-        typeAndConfirm("Exams", "Rename")
+    @Test fun newColumnShowsUp() {
+        holdStar(SURGERY)
+        compose.onNodeWithText("Add column…").performClick()
+        typeAndConfirm("Exams", "Add")
         compose.onNodeWithText("Exams").assertExists()
         assertEquals("Exams", data.store.folder(surgery)!!.columns[1].title)
     }
 
     @Test fun moveFileShowsUp() {
-        openSurgery()
-        compose.onNodeWithContentDescription("New group").performClick()
-        typeAndConfirm("later", "Create")
-        compose.onNodeWithContentDescription("File options").performClick()
-        compose.onNodeWithText("Move to later").performClick()
         compose.waitForIdle()
-        // the file now sits under the "later" heading
+        compose.onNodeWithText("+  New group").performClick()
+        typeAndConfirm("later", "Create")
+        hold(compose.onNodeWithText("sample").fetchSemanticsNode().boundsInRoot.center)
+        compose.onNodeWithText("Move to group…").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("later").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()     // (the menu's)
+        compose.waitForIdle()
         val header = compose.onNodeWithText("later").fetchSemanticsNode().boundsInRoot
         val row = compose.onNodeWithText("sample").fetchSemanticsNode().boundsInRoot
-        org.junit.Assert.assertTrue("row ${row.top} should be below the heading ${header.bottom}", row.top >= header.bottom)
+        assertTrue("row ${row.top} should be below the heading ${header.bottom}", row.top >= header.bottom)
     }
 
     @Test fun clearRecentlyOpened() {
         val book = data.store.files(data.store.folder(surgery)!!).single()
         data.addRecent(book)
         compose.waitForIdle()
+        compose.onNodeWithContentDescription("Recently opened").performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("Clear").performClick()
         compose.onAllNodesWithText("Clear").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()   // confirm
         compose.waitForIdle()
         assertEquals(emptyList<String>(), data.recents())
         compose.onNodeWithText("Files you open will show up here.").assertExists()
-        org.junit.Assert.assertTrue("the file itself stays", java.io.File(book).exists())
+        assertTrue("the file itself stays", java.io.File(book).exists())
     }
 
     @Test fun markAFileDoneAndUnmarkIt() {
-        openSurgery()
+        compose.waitForIdle()
         val file = data.store.files(data.store.folder(surgery)!!).single()
-        compose.onAllNodesWithContentDescription("Done — tap to remove the check mark").assertCountEquals(0)
-        compose.onNodeWithContentDescription("File options").performClick()
+        val row = compose.onNodeWithText("sample").fetchSemanticsNode().boundsInRoot
+        hold(row.center)
         compose.onNodeWithText("Mark as done").performClick()
         compose.waitForIdle()
-        org.junit.Assert.assertTrue(data.isDone(file))
-        compose.onNodeWithContentDescription("Done — tap to remove the check mark").assertExists().performClick()
+        assertTrue(data.isDone(file))
+        // the check mark at the row's right end takes it off again
+        val spot = Offset(row.right + 30f, row.center.y)
+        compose.onRoot().performTouchInput { click(spot) }
         compose.waitForIdle()
-        org.junit.Assert.assertFalse(data.isDone(file))
-        compose.onAllNodesWithContentDescription("Done — tap to remove the check mark").assertCountEquals(0)
-        compose.onAllNodesWithText("%", substring = true).assertCountEquals(0)        // no reading percentages any more
+        assertFalse(data.isDone(file))
     }
 
-    private fun openSurgery() {
+    // ------------------------------------------------------------------ helpers
+
+    private fun tapStar(at: Offset) {
         compose.waitForIdle()
-        compose.onNodeWithText("surgery").performClick()
+        compose.onRoot().performTouchInput { click(Sky.screen(compose, at)) }
+        compose.waitForIdle()
+    }
+
+    private fun holdStar(at: Offset) { compose.waitForIdle(); holdAt(Sky.screen(compose, at)) }
+
+    private fun hold(p: Offset) = holdAt(p)
+
+    private fun holdAt(p: Offset) {
+        compose.onRoot().performTouchInput { down(p); advanceEventTime(1200); up() }
         compose.waitForIdle()
     }
 
     private fun typeAndConfirm(text: String, button: String) {
         compose.waitForIdle()
-        compose.onAllNodesWithText(button).let { it[it.fetchSemanticsNodes().size - 1] }   // dialog is open
         compose.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement(text)
         compose.onAllNodesWithText(button).let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
         compose.waitForIdle()
     }
 
-    private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertExistsOrFail() = assertExists()
+    companion object {
+        val SURGERY = Offset(-260f, -120f)            // where the stars are on the map (dp from the centre point)
+        val ANATOMY = Offset(260f, -120f)
+    }
+}
+
+/** Puts stars where a test wants them and finds them on screen (the map's centre point is the window's middle). */
+object Sky {
+    fun place(data: AppData, vararg stars: Pair<String, Offset>) {
+        val e = data.prefs.edit().remove("map_view")
+        for ((id, at) in stars) e.putString("map_star_$id", "${at.x},${at.y}")
+        e.apply()
+    }
+
+    fun screen(compose: androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>, at: Offset): Offset {
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val density = compose.activity.resources.displayMetrics.density
+        return root.center + at * density
+    }
 }

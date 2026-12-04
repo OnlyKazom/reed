@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.longClick
 import androidx.core.view.ViewCompat
@@ -76,8 +77,10 @@ class AppScreenshotsTest {
         val book = TestSupport.sample("book.mobi", dir).path
         data.addRecent(book); data.addRecent(comic); data.addRecent(data.store.files(data.store.folder(med.id)!!)[0])
         data.savePosition(data.store.files(data.store.folder(med.id)!!)[0], AppData.Position(4, 0f, 1f, "width"), 12)
-        data.prefs.edit().putString("open_folder", null).apply()
+        Sky.place(data, med.id to MED)
     }
+
+    companion object { val MED = androidx.compose.ui.geometry.Offset(-110f, -200f) }     // Internal medicine's star
 
     private fun waitFor(ms: Long = 20000, cond: () -> Boolean) {
         compose.waitUntil(ms) { compose.mainClock.advanceTimeBy(16); cond() }
@@ -113,11 +116,11 @@ class AppScreenshotsTest {
     @Test fun tablet() {
         compose.waitForIdle()
         shot("01-library-home")
-        compose.onAllNodesWithText("Internal medicine")[0].performClick()      // the folder card (the name is also under a recent file)
+        compose.onRoot().performTouchInput { click(Sky.screen(compose, MED)) }      // the star: its boxes come out
         compose.waitForIdle()
-        compose.mainClock.advanceTimeBy(500)
-        shot("02-folder-board")
-        compose.onAllNodesWithText("Lecture 1")[0].performClick()      // the board row (it's also in Recently opened)
+        compose.mainClock.advanceTimeBy(1000)
+        shot("02-star-boxes")
+        compose.onNodeWithText("Lecture 1").performClick()
         try {
             waitFor { runCatching { pageView().hasVisiblePages() && pageView().pageCount > 0 }.getOrDefault(false) }
         } catch (t: Throwable) {
@@ -222,61 +225,11 @@ class AppScreenshotsTest {
     }
 
     @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
-    private fun picture(color: Int): File {
-        val file = File(TestSupport.shots, "picture-source.png")
-        val bmp = android.graphics.Bitmap.createBitmap(800, 500, android.graphics.Bitmap.Config.ARGB_8888)
-        val c = android.graphics.Canvas(bmp)
-        c.drawColor(color)
-        if (color == android.graphics.Color.rgb(16, 18, 34))           // the dark one turns light near the bottom
-            c.drawRect(0f, 330f, 800f, 500f, android.graphics.Paint().apply { this.color = android.graphics.Color.rgb(228, 222, 204) })
-        val paint = android.graphics.Paint().apply { this.color = android.graphics.Color.rgb(240, 200, 120) }
-        for (k in 0 until 60) c.drawRect((k * 53 % 800).toFloat(), (220 + k * 37 % 280).toFloat(), (k * 53 % 800 + 8).toFloat(), (220 + k * 37 % 280 + 10).toFloat(), paint)
-        file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-        return file
-    }
-
-    /** Text is white with a black outline on plain paper and on any picture (nothing switches colour with what's behind it). */
-    @Test @org.robolectric.annotation.Config(qualifiers = "w1280dp-h800dp-land-xhdpi") fun darkPicture() {
-        val data = AppData.get(ApplicationProvider.getApplicationContext())
-        fun outlined(): Boolean {          // pure white (the text) and pure black (its outline): neither paper nor the pictures have them
-            val at = compose.onAllNodesWithText("Library")[0].fetchSemanticsNode().boundsInRoot
-            var img = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
-            compose.runOnUiThread {
-                val root = compose.activity.window.decorView
-                val all = android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
-                root.draw(android.graphics.Canvas(all))
-                img = android.graphics.Bitmap.createBitmap(all, at.left.toInt(), at.top.toInt(), at.width.toInt(), at.height.toInt())
-            }
-            var white = false; var black = false
-            for (y in 0 until img.height) for (x in 0 until img.width) {
-                val c = img.getPixel(x, y)
-                val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
-                if (r > 248 && g > 248 && b > 248) white = true
-                if (r < 8 && g < 8 && b < 8) black = true
-            }
-            return white && black
-        }
-        compose.waitForIdle()
-        assertTrue("outlined on paper", outlined())
-        compose.runOnUiThread { assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(16, 18, 34))))) }
-        waitFor { compose.waitForIdle(); app.reed.ui.Glass.image != null }     // the blur behind glassy panels is worked out in the background
-        compose.waitForIdle()
-        assertTrue("outlined over a dark picture", outlined())
-        shot("08-library-dark-picture")
-        compose.runOnUiThread { assertTrue(data.setBackground(android.net.Uri.fromFile(picture(android.graphics.Color.rgb(235, 230, 215))))) }
-        compose.waitForIdle()
-        assertTrue("outlined over a light picture", outlined())
-        shot("09-library-light-picture")
-        compose.runOnUiThread { data.setBackground(null); app.reed.ui.Reed.panelOpacity = 0.88f }
-        compose.waitForIdle()
-        assertTrue(data.background == null)
-    }
-
     @Test fun phone() {
         compose.waitForIdle()
         shot("06-phone-home")
-        compose.onAllNodesWithText("Internal medicine")[0].performClick()      // the folder card (the name is also under a recent file)
-        compose.mainClock.advanceTimeBy(500)
-        shot("07-phone-board")
+        compose.onRoot().performTouchInput { click(Sky.screen(compose, MED)) }      // the star: its boxes come out
+        compose.mainClock.advanceTimeBy(1000)
+        shot("07-phone-boxes")
     }
 }

@@ -7,9 +7,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import app.reed.data.AppData
@@ -23,13 +23,14 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
-/** Long-press a recently opened file and drag it into a folder's board (the gesture that failed on the tablet). */
+/** Long-press a file and carry it: onto a star, or to a place in a box (the gestures that failed on the tablet before). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w1138dp-h711dp-land-xhdpi")
 class DragDropTest {
     private lateinit var folderId: String
     private lateinit var book: String
+    private val data get() = AppData.get(ApplicationProvider.getApplicationContext())
 
     init {
         DocEngine.testRenderer = DocEngine::pixmapRender
@@ -39,32 +40,37 @@ class DragDropTest {
         book = TestSupport.sample("book.epub", dir).path
         folderId = data.store.addFolder("surgery").id
         data.addRecent(book)
-        data.prefs.edit().putString("open_folder", folderId).apply()
+        Sky.place(data, folderId to STAR)
+        data.prefs.edit().putString("map_open", folderId).apply()
     }
 
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun dragRecentIntoFolder() {
-        compose.waitForIdle()
-        val board = compose.onNodeWithText("Long-press a file and drop it here").fetchSemanticsNode().boundsInRoot
-        val row = compose.onAllNodesWithText("book")[0]
-        row.performTouchInput {
-            down(center)
-            advanceEventTime(1200)                 // hold: long press
-            val target = Offset(board.center.x - visibleSize.width * 0f, board.center.y) - Offset(left, top) - row.fetchSemanticsNode().boundsInRoot.topLeft + Offset(left, top)
-            for (k in 1..20) moveTo(center + (target - center) * (k / 20f))
+    /** Carry [from] (screen px) along to [to] after holding it, and let go. */
+    private fun carry(from: Offset, to: Offset) {
+        compose.onRoot().performTouchInput {
+            down(from)
+            advanceEventTime(1200)                 // hold: long press picks it up
+            for (k in 1..20) { advanceEventTime(16); moveTo(from + (to - from) * (k / 20f)) }
+            advanceEventTime(16)
             up()
         }
         compose.waitForIdle()
-        val data = AppData.get(ApplicationProvider.getApplicationContext())
+    }
+
+    @Test fun dragRecentOntoAStar() {
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Recently opened").performClick()
+        compose.waitForIdle()
+        val row = compose.onAllNodesWithText("book")[0].fetchSemanticsNode().boundsInRoot
+        carry(row.center, Sky.screen(compose, STAR))
         assertEquals(listOf("book.epub"), data.store.files(data.store.folder(folderId)!!).map { File(it).name })
-        // and the board shows it straight away (on the tablet it only appeared after re-entering the folder)
-        compose.onAllNodesWithText("Long-press a file and drop it here").assertCountEquals(0)
+        // and its box shows it straight away (on the tablet it once only appeared after re-entering the folder)
+        compose.onAllNodesWithText("book").assertCountEquals(2)          // in Recently opened and in the box
     }
 
     /** Dropped between two files of a group, a file lands right there (it used to land at the top of the next group). */
     @Test fun dropFileBetweenTwoFilesOfAGroup() {
-        val data = AppData.get(ApplicationProvider.getApplicationContext())
         val dir = TestSupport.createTempDir()
         val sample = TestSupport.sample("sample.pdf", dir)
         val files = listOf("a1", "a2", "a3", "b1", "b2").map { n -> File(dir, "$n.pdf").also { sample.copyTo(it) }.path }
@@ -75,29 +81,21 @@ class DragDropTest {
         compose.waitForIdle()
         val a1 = compose.onNodeWithText("a1").fetchSemanticsNode().boundsInRoot
         val a2 = compose.onNodeWithText("a2").fetchSemanticsNode().boundsInRoot
-        val drop = Offset(a1.center.x, (a1.center.y + a2.center.y) / 2)
-        val row = compose.onNodeWithText("b2")
-        val from = row.fetchSemanticsNode().boundsInRoot.topLeft
-        row.performTouchInput {
-            down(center)
-            advanceEventTime(1200)                 // hold: long press
-            val target = drop - from
-            for (k in 1..20) moveTo(center + (target - center) * (k / 20f))
-            up()
-        }
-        compose.waitForIdle()
+        val b2 = compose.onNodeWithText("b2").fetchSemanticsNode().boundsInRoot
+        carry(b2.center, Offset(a1.center.x, (a1.center.y + a2.center.y) / 2))
         val groups = data.store.folder(folderId)!!.columns[0].groups.map { gr -> gr.items.map { File(it).nameWithoutExtension } }
         assertEquals(listOf(listOf("a1", "b2", "a2", "a3"), listOf("b1")), groups)
     }
 
-    /** While one finger carries a file, a second finger scrolls the column, so the file can go to a place that was out of view. */
-    @Test fun secondFingerScrollsWhileDragging() {
-        val data = AppData.get(ApplicationProvider.getApplicationContext())
+    /** While one finger carries a file, a second finger moves the map, so the file can go to a place that was out of view. */
+    @Test fun secondFingerMovesTheMapWhileDragging() {
         val dir = TestSupport.createTempDir()
         val sample = TestSupport.sample("sample.pdf", dir)
         data.store.placeFiles(folderId, (1..30).map { n -> File(dir, "f%02d.pdf".format(n)).also { sample.copyTo(it) }.path })
         compose.waitForIdle()
-        compose.onAllNodesWithText("f25").assertCountEquals(0)              // far down, out of view
+        val height = compose.onRoot().fetchSemanticsNode().boundsInRoot.height
+        fun onScreen(name: String) = compose.onNodeWithText(name).fetchSemanticsNode().boundsInRoot.let { it.top >= 0 && it.bottom <= height }
+        org.junit.Assert.assertFalse("f25 starts out of view", onScreen("f25"))
         val first = compose.onNodeWithText("f01").fetchSemanticsNode().boundsInRoot
         val root = compose.onRoot()
         root.performTouchInput {
@@ -105,16 +103,18 @@ class DragDropTest {
             advanceEventTime(1200)                 // hold: long press picks the file up
             moveBy(0, Offset(30f, 0f))
         }
-        root.performTouchInput {                   // a second finger swipes the column up, several times
-            val x = first.center.x + 200f
-            repeat(3) {
-                down(1, Offset(x, 1300f))
-                for (k in 1..12) { advanceEventTime(16); moveTo(1, Offset(x, 1300f - 80f * k)) }
-                advanceEventTime(200)                // held still before lifting: no fling
+        var swipes = 0
+        while (!onScreen("f25") && swipes++ < 8) {
+            root.performTouchInput {               // a second finger swipes the map up, a bit at a time
+                val x = first.center.x + 600f
+                down(1, Offset(x, 1100f))
+                for (k in 1..10) { advanceEventTime(16); moveTo(1, Offset(x, 1100f - 30f * k)) }
+                advanceEventTime(200)              // held still before lifting: no glide
                 up(1)
             }
+            compose.waitForIdle()
         }
-        compose.waitForIdle()
+        org.junit.Assert.assertTrue("f25 came into view", onScreen("f25"))
         val a = compose.onNodeWithText("f24").fetchSemanticsNode().boundsInRoot
         val b = compose.onNodeWithText("f25").fetchSemanticsNode().boundsInRoot
         root.performTouchInput {
@@ -130,18 +130,18 @@ class DragDropTest {
         assertEquals(30, names.size)
     }
 
-    /** Seen on the tablet: two identical folders — a double tap on "Create" must only create one. */
-    @Test fun doubleTapOnCreateMakesOneFolder() {
+    /** Seen on the tablet: two identical folders — a double tap on the dialog's button must only make one star. */
+    @Test fun doubleTapOnAddMakesOneStar() {
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("All folders").performClick()
+        compose.onRoot().performTouchInput { down(Sky.screen(compose, Offset(300f, 250f))); advanceEventTime(1200); up() }
         compose.waitForIdle()
-        compose.onAllNodesWithText("New folder")[0].performClick()
+        compose.onNodeWithText("Add star").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Folder name").performTextInput("anatomy")
-        val create = compose.onNodeWithText("Create")
-        create.performTouchInput { click(); advanceEventTime(60); click() }     // two taps before the screen updates
+        compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextReplacement("anatomy")
+        compose.onNodeWithText("Add").performTouchInput { click(); advanceEventTime(60); click() }     // two taps before the screen updates
         compose.waitForIdle()
-        val data = AppData.get(ApplicationProvider.getApplicationContext())
         assertEquals(1, data.store.folders.count { it.name == "anatomy" })
     }
+
+    companion object { val STAR = Offset(-200f, -300f) }
 }
