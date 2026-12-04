@@ -7,6 +7,7 @@ background picture — nothing changes colour with what's behind it.
 - line(): lines and marks (check marks, the column underline) in the same white-with-a-black-edge look
 """
 import math
+from functools import lru_cache
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QColor, QFontMetrics, QFontMetricsF, QIcon, QPainter, QPainterPath, QPainterPathStroker, QPalette, QPen, QPixmap,
@@ -68,16 +69,22 @@ def text(p: QPainter, rect, flags, s: str, color=None):
     r = QRectF(rect)
     if not _has_emoji(s) and not _right_to_left(s) and "\n" not in s and not int(flags) & int(Qt.TextWordWrap):
         # one line: the letters' own outline, where Qt puts the text (baseline on a whole pixel, as Qt draws it)
-        shown = _plain(s, flags)
         p.setPen(color)                    # (with no pen, as after painting a hover highlight, Qt says the text goes nowhere)
         box = p.boundingRect(r, int(flags), s)
         fm = QFontMetricsF(p.font())
-        path = QPainterPath()
-        path.addText(QPointF(round(box.left()), round(box.top() + fm.ascent())), p.font(), shown)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.strokePath(path, QPen(edge, 2 * EDGE, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setPen(color)
-        p.drawText(rect, flags, s)
+        at = QPointF(round(box.left()), round(box.top() + fm.ascent()))      # where the baseline starts
+        tf = p.transform()
+        dev = p.device()
+        dpr = dev.devicePixelRatioF() if dev is not None else 1.0
+        if tf.isScaling() or tf.isRotating() or (tf.dx() * dpr) % 1 or (tf.dy() * dpr) % 1:
+            path = QPainterPath()           # scaled or between pixels: trace it right here
+            path.addText(at, p.font(), _plain(s, flags))
+            p.setRenderHint(QPainter.Antialiasing)
+            p.strokePath(path, QPen(edge, 2 * EDGE, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawText(rect, flags, s)
+        else:                               # the usual case: a ready-made picture of it (tracing letters is slow)
+            pm, offset = _word(p.font().key(), p.font(), s, int(flags) & MNEMONIC, color.rgba(), dpr)
+            p.drawPixmap(at + offset, pm)
     else:
         # several lines, Arabic, or colour emoji (they ignore the pen): draw it once into a picture and outline its shape
         dev = p.device()
@@ -97,6 +104,36 @@ def text(p: QPainter, rect, flags, s: str, color=None):
         _around(p, at, _silhouette(pm))
         p.drawPixmap(at, pm)
     p.restore()
+
+
+MNEMONIC = int(Qt.TextShowMnemonic) | int(Qt.TextHideMnemonic)
+
+
+@lru_cache(maxsize=2000)
+def _word(font_key, font, s, mnemonic, rgba, dpr):
+    """A picture of one line of outlined text (and where its top left goes, from the start of its baseline).
+    Cached: the same names, titles and labels are painted over and over (and on every frame of an animation)."""
+    color = QColor.fromRgba(rgba)
+    edge = QColor(theme.OUTLINE)
+    edge.setAlphaF(color.alphaF())
+    path = QPainterPath()
+    path.addText(QPointF(0, 0), font, _plain(s, mnemonic))
+    fm = QFontMetricsF(font)
+    box = path.boundingRect().united(QRectF(0, -fm.ascent(), fm.horizontalAdvance(s), fm.height()))
+    box = box.adjusted(-EDGE - 2, -EDGE - 2, EDGE + 2, EDGE + 2)
+    left, top = math.floor(box.left()), math.floor(box.top())
+    pm = QPixmap(max(1, math.ceil((box.right() - left) * dpr)), max(1, math.ceil((box.bottom() - top) * dpr)))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.transparent)
+    q = QPainter(pm)
+    q.translate(-left, -top)
+    q.setRenderHint(QPainter.Antialiasing)
+    q.strokePath(path, QPen(edge, 2 * EDGE, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    q.setFont(font)
+    q.setPen(color)
+    q.drawText(QRectF(0, -fm.ascent(), box.right() + 100, fm.height() + 4), Qt.AlignLeft | Qt.AlignTop | mnemonic, s)
+    q.end()
+    return pm, QPointF(left, top)
 
 
 def line(p: QPainter, path: QPainterPath, width: float, color=None, dash=None):
