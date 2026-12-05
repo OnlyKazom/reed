@@ -735,6 +735,9 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         return b
     }
 
+    /** The pages as they are on screen, into another canvas (the reader bars' glass blurs them). */
+    fun drawPagesFor(c: Canvas) = drawPages(c)
+
     override fun onDraw(c: Canvas) {
         drawPages(c)
         if (rects.isEmpty()) return

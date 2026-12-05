@@ -42,7 +42,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.sin
 
 /*
@@ -82,8 +88,12 @@ private fun sketchPath(origin: Offset, size: Size, radius: Float, seed: Int, amo
     }
 }
 
-/** Clear glass: [behind] (something blurred) inside a rounded shape, a faint shadow line and a bright rim; no tint. */
-private fun Modifier.glassDraw(radius: Dp, behind: DrawScope.() -> Unit): Modifier = this.clip(RoundedCornerShape(radius)).drawWithCache {
+/**
+ * Clear glass: [behind] (something blurred) inside a rounded shape, a faint shadow line and a bright rim; no tint.
+ * [behind] gets a layer of its own that it may draw through (the graphics chip blurs it there, Android 12 and later).
+ */
+private fun Modifier.glassDraw(radius: Dp, behind: DrawScope.(GraphicsLayer) -> Unit): Modifier = this.clip(RoundedCornerShape(radius)).drawWithCache {
+    val layer = obtainGraphicsLayer()
     val inset = 1.5.dp.toPx()
     val r = CornerRadius(radius.toPx())
     val inner = Path().apply { addRoundRect(RoundRect(Rect(inset, inset, size.width - inset, size.height - inset), r)) }
@@ -91,7 +101,7 @@ private fun Modifier.glassDraw(radius: Dp, behind: DrawScope.() -> Unit): Modifi
     val rim = Brush.linearGradient(listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.5f)),
         Offset.Zero, Offset(size.width, size.height))
     onDrawWithContent {
-        clipPath(inner) { behind() }
+        clipPath(inner) { behind(layer) }
         drawContent()
         drawPath(shadow, Color.Black.copy(alpha = 0.18f), style = Stroke(1.dp.toPx()))
         drawPath(inner, rim, style = Stroke(1.3.dp.toPx()))
@@ -105,6 +115,21 @@ private fun Modifier.glassDraw(radius: Dp, behind: DrawScope.() -> Unit): Modifi
 fun Modifier.readerPanel(radius: Dp): Modifier = this.composed {
     val glass = LocalReaderGlass.current ?: return@composed this.sketchDraw(Reed.panel, radius, 0)
     var at by remember { mutableStateOf(Offset.Zero) }
+    // Android 12 and later: the pages behind are drawn again into the panel's own layer, which the graphics chip
+    // blurs as it shows it — nothing is copied or worked out by the processor, so scrolling under the bars stays smooth
+    if (android.os.Build.VERSION.SDK_INT >= 31) return@composed this.onGloballyPositioned { at = it.positionInRoot() }.glassDraw(radius) { layer ->
+        glass.tick                                                // (read here: drawn again whenever the pages move)
+        val p = at
+        val k = 4f                                                // at a quarter size (it's blurred anyway): far less for the chip to do
+        val r = ReaderGlass.BLUR_DP.dp.toPx() / k
+        layer.renderEffect = BlurEffect(r, r, TileMode.Clamp)
+        layer.pivotOffset = Offset.Zero; layer.scaleX = k; layer.scaleY = k
+        layer.record(IntSize(ceil(size.width / k).toInt(), ceil(size.height / k).toInt())) {
+            drawIntoCanvas { c -> c.nativeCanvas.scale(1 / k, 1 / k); c.nativeCanvas.translate(-p.x, -p.y); glass.drawPages(c.nativeCanvas) }
+        }
+        drawLayer(layer)
+    }
+    // older Android: a blurred copy worked out on the processor (only when the pages have moved)
     val cache = remember { arrayOfNulls<Any>(2) }                 // (key, blurred image) of the last one worked out
     this.onGloballyPositioned { at = it.positionInRoot() }.glassDraw(radius) {
         val key = Triple(glass.tick, at, size)
@@ -118,6 +143,9 @@ fun Modifier.readerPanel(radius: Dp): Modifier = this.composed {
 class ReaderGlass(private val view: app.reed.reader.PageView, private val density: Float) {
     var tick by mutableIntStateOf(0)
 
+    /** The pages just as on screen (no scrollbar or grips), for the glass to blur. */
+    fun drawPages(c: android.graphics.Canvas) = view.drawPagesFor(c)
+
     /** The page behind a bar, blurred lightly: worked out at half size, a blur of [BLUR_DP]. */
     fun blurredBehind(x: Float, y: Float, w: Float, h: Float): ImageBitmap? {
         if (w < 4 || h < 4) return null
@@ -126,7 +154,7 @@ class ReaderGlass(private val view: app.reed.reader.PageView, private val densit
         return small.asImageBitmap()
     }
 
-    private companion object { const val SCALE = 0.5f; const val BLUR_DP = 6f }
+    companion object { private const val SCALE = 0.5f; const val BLUR_DP = 6f }
 }
 
 /** Set inside the reader: its panels are glass over the page (menus and dialogs set it back to none). */
