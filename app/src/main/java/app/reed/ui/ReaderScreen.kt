@@ -153,6 +153,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat()
     val narrow = narrowScreen()                     // a phone: the toolbar is two rows, so what sits below it starts lower
     val below = if (narrow) 56.dp else 0.dp
+    var penTools by remember { mutableStateOf(data.bool("pen_tools", false)) }     // a phone: the pen palette only when switched on (toolbar's pen button)
 
     fun save() {
         val p = view.path ?: return
@@ -296,10 +297,11 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
                 onToc = { tocOpen = !tocOpen }, onSearch = { searchOpen = true }, onShare = { share(context, path) },
                 onNight = { night = !night; data.setBool("night", night) },
                 popups = popups, twoRows = narrow,
+                penTools = penTools, onPenTools = if (narrow) ({ penTools = !penTools; data.setBool("pen_tools", penTools) }) else null,
             )
         }
 
-        AnimatedVisibility(ui,
+        AnimatedVisibility(ui && (!narrow || penTools),
             enter = fadeIn(tween(220)) + slideInHorizontally(spring(dampingRatio = 0.8f, stiffness = 380f)) { it * 3 / 2 },
             exit = fadeOut(tween(180)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it * 3 / 2 },
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 84.dp + below, end = 18.dp, bottom = 14.dp)) {
@@ -380,6 +382,7 @@ private fun Toolbar(
     onBack: () -> Unit, onPage: (Int) -> Unit, onZoomOut: () -> Unit, onZoomIn: () -> Unit,
     onToc: () -> Unit, onSearch: () -> Unit, onShare: () -> Unit, onNight: () -> Unit, popups: HashMap<String, Rect>,
     twoRows: Boolean = false,       // a phone: back, title and page on top, the buttons in a row under them
+    penTools: Boolean = false, onPenTools: (() -> Unit)? = null,     // a phone: shows / hides the pen palette
 ) {
     var pageText by remember(page) { mutableStateOf("${page + 1}") }
     @Composable fun RowScope.TitleAndPage() {
@@ -402,6 +405,7 @@ private fun Toolbar(
         IconBtn("search", "Find", onSearch, modifier = Modifier.onGloballyPositioned { popups["search-button"] = it.boundsInRoot() })
         IconBtn("share", "Share", onShare)
         IconBtn("moon", "Night pages", onNight, selected = night)
+        if (onPenTools != null) IconBtn("pen", "Pen tools", onPenTools, selected = penTools)
     }
     if (twoRows) Column(Modifier.fillMaxWidth().panel().padding(horizontal = 6.dp, vertical = 4.dp)) {
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) { TitleAndPage() }

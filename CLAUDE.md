@@ -42,7 +42,7 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
 | `ink/Ink.kt`, `ink/Handwriting.kt`, `ink/NoteFonts.kt` | Pen strokes / highlights / typed text notes; experimental handwriting → text (removal steps in its header); fonts |
 | `sync/Sync.kt` | Login, finding the home server (scans the /24 on port 47121), auto sync |
 | `ui/Theme.kt` | Colours, text styles, field colours |
-| `ui/Sketch.kt` | Reader panels (`readerPanel`, `Glass` blur of the page) |
+| `ui/Sketch.kt` | Reader panels (`readerPanel`): Android 12+ re-draws the pages (`PageView.drawPagesFor`) into the panel's own GraphicsLayer at ¼ size and blurs it on the GPU (`BlurEffect`); older Android falls back to the CPU `Glass` blur. Never go back to a per-frame CPU blur: it made scrolling with the controls open ~40 ms/frame on the phone |
 | `ui/Outline.kt` | reed's own `Text` (use it, not material3's): black-outlined in the reader, plain white where `LocalOutlined` is false (library, menus, dialogs) |
 | `ui/Components.kt` | Shared pieces: `ReedAlert` (never Material AlertDialog), `ReedMenu` (never raw DropdownMenu), `ReedField`, `IconBtn`, `CheckMark`, `once()` |
 | `ui/Drag.kt`, `ui/Icons.kt` | Long-press drag in the library; line icons |
@@ -50,7 +50,8 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
 ## Rules that bite
 
 - Phones: `narrowScreen()` (Components.kt, width < 600 dp) switches the few things too wide for a phone to a
-  stacked layout (reader toolbar in two rows, find bar along the bottom, safe-home card, colour/help dialogs).
+  stacked layout (reader toolbar in two rows, find bar along the bottom, safe-home card, colour/help dialogs,
+  compact Recently opened); the pen palette is hidden on phones unless the toolbar's pen button is on (pref `pen_tools`).
   The tablet (≥ 711 dp either way) never takes those paths — keep phone-only changes behind it.
 - Library model must stay snapshot state (`mutableStateListOf` / `mutableStateOf`), or Compose skips redraws.
 - Files in `app.reed.ui` must not import `androidx.compose.material3.Text`.

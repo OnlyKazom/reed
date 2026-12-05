@@ -279,7 +279,8 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
     var pinned by remember { mutableStateOf(data.bool("recent_pinned", false)) }
     val density = LocalDensity.current.density
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val panelW = 330.dp
+        val narrow = narrowScreen()
+        val panelW = if (narrow) 280.dp else 330.dp          // a phone: Recently opened narrower, and only as tall as its list
         map.rightInset = if (pinned) panelW.value * density else 0f
         if (searching && query.isNotBlank()) SearchResults(data, query, onOpen) { searching = false; query = ""; l.openFolder(it) }
         else StarMap(l)
@@ -295,7 +296,7 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
         Box(Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(end = 10.dp)) {
             SyncStar(data) { dialog = LibDialog.Sync }
         }
-        RecentSide(l, recents, pinned, panelW, maxWidth, maxHeight) { pinned = it; data.setBool("recent_pinned", it) }
+        RecentSide(l, recents, pinned, panelW, maxWidth, maxHeight, compact = narrow) { pinned = it; data.setBool("recent_pinned", it) }
 
         menu?.let { (at, items) ->
             Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
@@ -760,7 +761,7 @@ private fun SearchResults(data: AppData, query: String, onOpen: (String) -> Unit
 /** The arrow on the right edge, and Recently opened sliding in beside it (tap the arrow: it stays, remembered; tap again: it goes). */
 @Composable
 private fun RecentSide(lib: Lib, recents: List<String>, pinned: Boolean, panelW: androidx.compose.ui.unit.Dp,
-                       maxW: androidx.compose.ui.unit.Dp, maxH: androidx.compose.ui.unit.Dp, onPin: (Boolean) -> Unit) {
+                       maxW: androidx.compose.ui.unit.Dp, maxH: androidx.compose.ui.unit.Dp, compact: Boolean = false, onPin: (Boolean) -> Unit) {
     val shown = remember { Animatable(if (pinned) 1f else 0f) }
     LaunchedEffect(pinned) {
         if (lib.map.animate) shown.animateTo(if (pinned) 1f else 0f, tween(if (pinned) 240 else 200, easing = if (pinned) LinearOutSlowInEasing else FastOutLinearInEasing))
@@ -768,8 +769,9 @@ private fun RecentSide(lib: Lib, recents: List<String>, pinned: Boolean, panelW:
     }
     val edgeW = 26.dp
     if (shown.value > 0f) {
-        Box(Modifier.offset(x = maxW - edgeW - panelW * shown.value, y = 76.dp).width(panelW).height(maxOf(150.dp, maxH - 76.dp - 14.dp))) {
-            RecentPanel(lib, recents, Modifier.fillMaxSize())
+        val tall = maxOf(150.dp, maxH - 76.dp - 14.dp)
+        Box(Modifier.offset(x = maxW - edgeW - panelW * shown.value, y = 76.dp).width(panelW).then(if (compact) Modifier.heightIn(max = tall) else Modifier.height(tall))) {
+            RecentPanel(lib, recents, if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxSize(), compact)
         }
     }
     Canvas(Modifier.offset(x = maxW - edgeW, y = (maxH - 96.dp) / 2).size(edgeW, 96.dp)
@@ -783,7 +785,7 @@ private fun RecentSide(lib: Lib, recents: List<String>, pinned: Boolean, panelW:
 }
 
 @Composable
-private fun RecentPanel(lib: Lib, recents: List<String>, modifier: Modifier) {
+private fun RecentPanel(lib: Lib, recents: List<String>, modifier: Modifier, compact: Boolean = false) {
     val data = lib.data
     val store = data.store
     val list = recents.filter { File(it).exists() }
@@ -797,8 +799,9 @@ private fun RecentPanel(lib: Lib, recents: List<String>, modifier: Modifier) {
         }
         Text("Long-press a file and drag it onto a star to file it", style = Reed.small)
         Gap(8.dp)
-        if (list.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Text("Files you open will show up here.", style = Reed.small) }
-        else LazyColumn(Modifier.weight(1f)) {
+        // compact: the list takes only the room it needs (the panel shrinks round it), up to the screen's height
+        if (list.isEmpty()) Box(Modifier.weight(1f, fill = !compact).fillMaxWidth().padding(vertical = if (compact) 20.dp else 0.dp), contentAlignment = Alignment.Center) { Text("Files you open will show up here.", style = Reed.small) }
+        else LazyColumn(Modifier.weight(1f, fill = !compact)) {
             items(list, key = { it }) { p ->
                 Row(Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(10.dp))
                     .dragSource(lib.drag, onHold = { lib.recentMenu(p, lib.drag.pos) }) { DragItem.File(p, null, Formats.displayName(p)) }
