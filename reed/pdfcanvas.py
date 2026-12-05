@@ -1202,6 +1202,17 @@ class PdfCanvas(QAbstractScrollArea):
         if d.y():
             self.scroll_by(-d.y() / 120 * WHEEL_STEP)
 
+    def nudge(self, dx: float, dy: float):
+        """Scroll by (dx, dy) px at once (a game controller's stick, a little every frame)."""
+        if not self._rects or self._gliding_back() or \
+                self._leave_flip(QPointF(self.viewport().width() / 2, self.viewport().height() / 2)):
+            return
+        self._kinetic.stop()
+        self._flip.stop()
+        self._scroll_anim.stop()
+        self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() + round(dx))
+        self.verticalScrollBar().setValue(self.verticalScrollBar().value() + round(dy))
+
     # ------------------------------------------------------------------ keyboard
 
     def keyPressEvent(self, event):

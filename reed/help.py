@@ -46,6 +46,18 @@ LIBRARY = [
     ("Search your library", "Ctrl+F  ·  /"),
 ]
 
+CONTROLLER = [
+    ("Move the pointer  ·  click (hold: drag)", "Left stick  ·  A"),
+    ("Right-click (menus)", "X"),
+    ("Back  ·  close", "B"),
+    ("Scroll  ·  move the map", "Right stick"),
+    ("Zoom out / in", "LT / RT"),
+    ("Turn pages  ·  move in menus", "D-pad"),
+    ("Screen up / down", "LB / RB"),
+    ("Type (search, find, names)", "Y: an on-screen keyboard"),
+    ("Full screen  ·  this help", "Start  ·  View"),
+]
+
 GENERAL = [
     ("Full screen  ·  leave it", "F11  ·  Esc"),
     ("This help", "F1"),
@@ -79,7 +91,11 @@ class HelpOverlay(QWidget):
         cols = QHBoxLayout(panel)
         cols.setContentsMargins(28, 24, 28, 24)
         cols.setSpacing(40)
-        cols.addLayout(_section("Reading", READER))
+        left = QVBoxLayout()
+        left.addLayout(_section("Reading", READER))
+        left.addSpacing(16)
+        left.addLayout(_section("Game controller", CONTROLLER))
+        cols.addLayout(left)
         right = QVBoxLayout()
         right.addLayout(_section("Library", LIBRARY))
         right.addSpacing(16)

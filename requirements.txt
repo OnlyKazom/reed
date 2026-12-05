@@ -2,3 +2,4 @@
 # install.sh sets this up. (A pip-installed PySide6 also works.)
 PyMuPDF>=1.24
 Pillow>=10      # WebP support (MuPDF can't read WebP itself)
+# Game controllers: python-evdev, the Arch package `python-evdev` (optional: without it reed ignores pads).

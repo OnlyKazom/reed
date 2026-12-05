@@ -300,6 +300,8 @@ def main() -> int:
     win = MainWindow()
     win.show()
     win.library.focus_main()
+    from reed import gamepad
+    win.gamepad = gamepad.start(win)             # a game controller, if one is plugged in (now or later)
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     if args and os.path.isfile(args[0]):
         win.open_pdf(os.path.abspath(args[0]))

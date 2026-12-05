@@ -911,10 +911,21 @@ class StarMap(QWidget):
         if steps:
             self._zoom_around(self.zoom * 1.15 ** steps, at)
 
-    def _zoom_around(self, zoom, at: QPointF):
+    def pan_by(self, d: QPointF):
+        """Move the view by d screen px (a game controller's stick, a little every frame)."""
+        self.pan = self.pan - d                         # (a new point: a drag may hold the old one)
+        self._place_live()
+        self.update()
+        self._save_view_timer.start()
+
+    def zoom_by(self, factor: float, at: QPointF = None):
+        """Zoom smoothly (a controller's trigger, a little every frame: no snapping to 100 %)."""
+        self._zoom_around(self.zoom * factor, QPointF(self.width() / 2, self.height() / 2) if at is None else at, snap=False)
+
+    def _zoom_around(self, zoom, at: QPointF, snap=True):
         """Zoom to zoom, keeping the point under at where it is."""
         zoom = min(MAX_ZOOM, max(MIN_ZOOM, zoom))
-        if abs(zoom - 1.0) < 0.03:
+        if snap and abs(zoom - 1.0) < 0.03:
             zoom = 1.0                                  # (100 % exactly: the sharpest)
         under = self.to_map(at)
         self.zoom = zoom
