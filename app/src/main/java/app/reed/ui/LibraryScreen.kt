@@ -286,10 +286,11 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
         if (store.folders.isEmpty() && !searching)
             Text("Hold anywhere on the sky to add a star", style = Reed.small, modifier = Modifier.align(Alignment.Center).offset(y = 60.dp))
 
-        Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 14.dp),
+        Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(top = if (narrowScreen()) 64.dp else 14.dp),         // a phone: below the sync star, which it would cover
             horizontalAlignment = Alignment.CenterHorizontally) {
             SafeHomeCard(data)
-            if (searching) SearchField(query, { query = it }, Modifier.width(420.dp), onClose = { searching = false; query = "" })
+            if (searching) SearchField(query, { query = it }, Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(horizontal = 14.dp), onClose = { searching = false; query = "" })
         }
         Box(Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(end = 10.dp)) {
             SyncStar(data) { dialog = LibDialog.Sync }
@@ -401,9 +402,13 @@ private fun ColourDialog(color: String, icon: String?, onDone_: (String?) -> Uni
     ReedAlert(onDismissRequest = { onDone(null) },
         title = { Text("Star colour", style = Reed.heading) },
         text = {
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                MiniStar(hexColor(c), icon, Modifier.size(110.dp))
-                Column(Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val narrow = narrowScreen()     // a phone: the star above the colours instead of beside them
+            @Composable fun Both(content: @Composable () -> Unit) =
+                if (narrow) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+                else Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) { content() }
+            Both {
+                MiniStar(hexColor(c), icon, Modifier.size(if (narrow) 90.dp else 110.dp))
+                Column(if (narrow) Modifier.fillMaxWidth() else Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Reed.folderColors.forEach { hex ->
                             Box(Modifier.size(32.dp).clip(CircleShape).border(if (hex == c) 2.dp else 0.dp, Reed.text, CircleShape).padding(4.dp)
@@ -653,17 +658,13 @@ private fun SafeHomeCard(data: AppData) {
             .recoverCatching { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
     }
     val locked = data.home == AppData.Home.LOCKED
-    Row(Modifier.widthIn(max = 640.dp).padding(horizontal = 8.dp).padding(bottom = 10.dp).nightBox(14.dp)
-        .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(ReedIcons.get("shield"), null, Modifier.size(24.dp), tint = Reed.text)
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(if (locked) "reed can't reach your library" else "Keep your library safe", style = Reed.body.copy(fontWeight = FontWeight.SemiBold))
-            Text(if (locked) "It's in Documents/reed. Allow “All files access” for reed to open it again."
-                 else "It lives inside reed's app storage, so uninstalling reed would delete it — with your pen notes and reading positions. " +
-                      "Move it to Documents/reed (reed needs “All files access” for that).", style = Reed.small)
-        }
-        Spacer(Modifier.width(10.dp))
+    @Composable fun Words(modifier: Modifier) = Column(modifier) {
+        Text(if (locked) "reed can't reach your library" else "Keep your library safe", style = Reed.body.copy(fontWeight = FontWeight.SemiBold))
+        Text(if (locked) "It's in Documents/reed. Allow “All files access” for reed to open it again."
+             else "It lives inside reed's app storage, so uninstalling reed would delete it — with your pen notes and reading positions. " +
+                  "Move it to Documents/reed (reed needs “All files access” for that).", style = Reed.small)
+    }
+    @Composable fun Buttons() {
         Box(Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.14f)).clickable {
             if (locked) allowAccess()
             else { data.askedForSafeHome(); if (data.canUseSafeHome()) data.moveToSafeHome() else allowAccess() }
@@ -671,6 +672,23 @@ private fun SafeHomeCard(data: AppData) {
             Text(if (locked) "Allow access" else "Keep it safe", style = Reed.body)
         }
         if (!locked) IconBtn("close", "Not now", { hidden = true }, size = 36.dp, tint = Reed.dim)
+    }
+    val box = Modifier.widthIn(max = 640.dp).padding(horizontal = 8.dp).padding(bottom = 10.dp).nightBox(14.dp)
+    if (narrowScreen()) Column(box.padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 8.dp)) {     // a phone: the buttons under the words
+        Row {
+            Icon(ReedIcons.get("shield"), null, Modifier.padding(top = 2.dp).size(24.dp), tint = Reed.text)
+            Spacer(Modifier.width(14.dp))
+            Words(Modifier.weight(1f).padding(end = 10.dp))
+        }
+        Gap(8.dp)
+        Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) { Buttons() }
+    }
+    else Row(box.padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(ReedIcons.get("shield"), null, Modifier.size(24.dp), tint = Reed.text)
+        Spacer(Modifier.width(14.dp))
+        Words(Modifier.weight(1f))
+        Spacer(Modifier.width(10.dp))
+        Buttons()
     }
 }
 
@@ -709,7 +727,7 @@ private fun SearchResults(data: AppData, query: String, onOpen: (String) -> Unit
     }
     data.recents().filter { it !in seen && match(Formats.displayName(it)) }.forEach { files += it to "Recently opened" }
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 72.dp, bottom = 16.dp), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(Modifier.width(600.dp).nightBox(14.dp).padding(8.dp)) {
+        LazyColumn(Modifier.padding(horizontal = 10.dp).widthIn(max = 600.dp).fillMaxWidth().nightBox(14.dp).padding(8.dp)) {
             if (folders.isEmpty() && files.isEmpty()) item { Text("Nothing in your library matches “$query”.", style = Reed.small, modifier = Modifier.padding(30.dp)) }
             if (folders.isNotEmpty()) item { Text("Stars", style = Reed.small, modifier = Modifier.padding(10.dp)) }
             items(folders, key = { "f" + it.id }) { f ->
@@ -829,12 +847,16 @@ private fun HelpDialog(onClose: () -> Unit) {
         "Two-finger tap" to "Undo the last ink",
         "Back" to "Close a panel → hide controls → back to the library",
     )
+    val narrow = narrowScreen()     // a phone: each gesture above what it does
     ReedAlert(
         onDismissRequest = onClose,
         title = { Text("Gestures & pen", style = Reed.heading) },
         text = {
             LazyColumn(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(rows) { (a, b) -> Row { Text(a, style = Reed.body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.width(210.dp)); Text(b, style = Reed.small) } }
+                items(rows) { (a, b) ->
+                    if (narrow) Column { Text(a, style = Reed.body.copy(fontWeight = FontWeight.SemiBold)); Text(b, style = Reed.small) }
+                    else Row { Text(a, style = Reed.body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.width(210.dp)); Text(b, style = Reed.small) }
+                }
             }
         },
         confirmButton = { TextButton(onClose) { Text("Got it") } },

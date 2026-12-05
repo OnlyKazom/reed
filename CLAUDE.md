@@ -49,6 +49,9 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
 
 ## Rules that bite
 
+- Phones: `narrowScreen()` (Components.kt, width < 600 dp) switches the few things too wide for a phone to a
+  stacked layout (reader toolbar in two rows, find bar along the bottom, safe-home card, colour/help dialogs).
+  The tablet (≥ 711 dp either way) never takes those paths — keep phone-only changes behind it.
 - Library model must stay snapshot state (`mutableStateListOf` / `mutableStateOf`), or Compose skips redraws.
 - Files in `app.reed.ui` must not import `androidx.compose.material3.Text`.
 - Library UI tests: put stars where you want them with `Sky.place` and find them on screen with `Sky.screen`

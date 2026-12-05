@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -149,6 +151,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     var pressClosedPanel by remember { mutableStateOf(false) }     // the last press only closed the contents / search
     var tocWidth by remember { mutableFloatStateOf(data.float("toc_width", 340f)) }
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat()
+    val narrow = narrowScreen()                     // a phone: the toolbar is two rows, so what sits below it starts lower
+    val below = if (narrow) 56.dp else 0.dp
 
     fun save() {
         val p = view.path ?: return
@@ -291,14 +295,14 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
                 onZoomOut = { view.zoomBy(1 / 1.2f) }, onZoomIn = { view.zoomBy(1.2f) },
                 onToc = { tocOpen = !tocOpen }, onSearch = { searchOpen = true }, onShare = { share(context, path) },
                 onNight = { night = !night; data.setBool("night", night) },
-                popups = popups,
+                popups = popups, twoRows = narrow,
             )
         }
 
         AnimatedVisibility(ui,
             enter = fadeIn(tween(220)) + slideInHorizontally(spring(dampingRatio = 0.8f, stiffness = 380f)) { it * 3 / 2 },
             exit = fadeOut(tween(180)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it * 3 / 2 },
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 84.dp, end = 18.dp, bottom = 14.dp)) {
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 84.dp + below, end = 18.dp, bottom = 14.dp)) {
             InkPalette(tool, { tool = it }, penColor, { penColor = it }, penWidth, { penWidth = it }, markerColor, { markerColor = it },
                 markerWidth, { markerWidth = it }, canUndo, canRedo, { view.undo() }, { view.redo() },
                 handText, { handText = !handText },     // handwriting → text (experimental)
@@ -310,9 +314,9 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         AnimatedVisibility(tocOpen,
             enter = fadeIn(tween(200)) + slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 5 },
             exit = fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { -it / 6 },
-            modifier = Modifier.padding(start = 14.dp, top = 74.dp, bottom = 14.dp)) {
+            modifier = Modifier.padding(start = 14.dp, top = 74.dp + below, bottom = 14.dp)) {
             Contents(info?.toc.orEmpty(), page, Modifier.onGloballyPositioned { popups["toc-panel"] = it.boundsInRoot() },
-                width = tocWidth.dp, onWidth = { w, done ->
+                width = minOf(tocWidth, screenW - 28f).dp, onWidth = { w, done ->
                     tocWidth = w.value.coerceIn(240f, maxOf(260f, screenW * 0.8f))
                     if (done) data.prefs.edit().putFloat("toc_width", tocWidth).apply()
                 }) { entry ->
@@ -323,11 +327,12 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
 
         if (searchOpen) SearchBar(query, { query = it; searchStatus = "" }, searchStatus,
             onFind = { fwd -> if (query.isNotBlank()) { searchStatus = "Searching…"; view.find(query.trim(), fwd) } },
-            onClose = { searchOpen = false; view.clearSearch() },
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = if (ui) 76.dp else 14.dp, end = if (ui) 84.dp else 14.dp)   // beside the ink palette
+            onClose = { searchOpen = false; view.clearSearch() }, wide = narrow,
+            modifier = (if (narrow) Modifier.align(Alignment.BottomCenter).imePadding().padding(14.dp)     // a phone: along the bottom, full width
+                        else Modifier.align(Alignment.TopEnd).padding(top = if (ui) 76.dp else 14.dp, end = if (ui) 84.dp else 14.dp))   // beside the ink palette
                 .onGloballyPositioned { popups["search-bar"] = it.boundsInRoot() })
 
-        SelectionBar(selText != null, { selBox }, top = if (ui) 80.dp else 8.dp, onCopy = {
+        SelectionBar(selText != null, { selBox }, top = if (ui) 80.dp + below else 8.dp, onCopy = {
             selText?.let { text ->
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("reed", text))
                 Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
@@ -338,7 +343,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         })
 
         // picked-up pen ink: drag it to move it (two fingers pinch and twist it), or delete it from here
-        FloatingBar(inkPicked, { inkBox }, top = if (ui) 80.dp else 8.dp) {
+        FloatingBar(inkPicked, { inkBox }, top = if (ui) 80.dp + below else 8.dp) {
             Row(Modifier.height(56.dp).panel(28.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn("trash", "Delete", { view.deletePicked() })
             }
@@ -374,9 +379,10 @@ private fun Toolbar(
     title: String, page: Int, pages: Int, night: Boolean, hasToc: Boolean, tocOpen: Boolean,
     onBack: () -> Unit, onPage: (Int) -> Unit, onZoomOut: () -> Unit, onZoomIn: () -> Unit,
     onToc: () -> Unit, onSearch: () -> Unit, onShare: () -> Unit, onNight: () -> Unit, popups: HashMap<String, Rect>,
+    twoRows: Boolean = false,       // a phone: back, title and page on top, the buttons in a row under them
 ) {
     var pageText by remember(page) { mutableStateOf("${page + 1}") }
-    Row(Modifier.fillMaxWidth().height(56.dp).panel().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    @Composable fun RowScope.TitleAndPage() {
         IconBtn("back", "Back to library", onBack)
         Box(Modifier.weight(1f).padding(horizontal = 8.dp)) { Text(title, style = Reed.body, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -387,13 +393,24 @@ private fun Toolbar(
                 modifier = Modifier.width(56.dp).clip(RoundedCornerShape(8.dp)).background(Reed.ink(0.07f)).padding(vertical = 8.dp).outline())
             Text(" / $pages", style = Reed.small, modifier = Modifier.padding(end = 8.dp))
         }
+    }
+    @Composable fun RowScope.Buttons(gap: Boolean) {
         IconBtn("zoom-out", "Zoom out", onZoomOut)
         IconBtn("zoom-in", "Zoom in", onZoomIn)
-        Spacer(Modifier.width(6.dp))
+        if (gap) Spacer(Modifier.width(6.dp))
         IconBtn("toc", "Contents", onToc, selected = tocOpen, enabled = hasToc, modifier = Modifier.onGloballyPositioned { popups["toc-button"] = it.boundsInRoot() })
         IconBtn("search", "Find", onSearch, modifier = Modifier.onGloballyPositioned { popups["search-button"] = it.boundsInRoot() })
         IconBtn("share", "Share", onShare)
         IconBtn("moon", "Night pages", onNight, selected = night)
+    }
+    if (twoRows) Column(Modifier.fillMaxWidth().panel().padding(horizontal = 6.dp, vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) { TitleAndPage() }
+        Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly) { Buttons(gap = false) }
+    }
+    else Row(Modifier.fillMaxWidth().height(56.dp).panel().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        TitleAndPage()
+        Buttons(gap = true)
     }
 }
 
@@ -544,15 +561,16 @@ internal fun tocParents(toc: List<TocEntry>): IntArray {
 }
 
 @Composable
-private fun SearchBar(query: String, onQuery: (String) -> Unit, status: String, onFind: (Boolean) -> Unit, onClose: () -> Unit, modifier: Modifier) {
+private fun SearchBar(query: String, onQuery: (String) -> Unit, status: String, onFind: (Boolean) -> Unit, onClose: () -> Unit, modifier: Modifier,
+                      wide: Boolean = false) {     // wide: fills the screen's width (a phone), the field taking what the buttons leave
     val focus = remember { FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    Row(modifier.height(56.dp).panel().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Row((if (wide) modifier.fillMaxWidth() else modifier).height(56.dp).panel().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(if (wide) Modifier.weight(1f) else Modifier, verticalAlignment = Alignment.CenterVertically) {
             BasicTextField(query, onQuery, singleLine = true, textStyle = Reed.body, cursorBrush = SolidColor(Reed.text),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onFind(true); keyboard?.hide() }),   // the keyboard would cover the result
-                decorationBox = { inner -> Box(Modifier.width(240.dp).padding(horizontal = 8.dp)) { if (query.isEmpty()) Text("Find in document", style = Reed.body.copy(color = Reed.dim)); Box(Modifier.outline()) { inner() } } },
-                modifier = Modifier.focusRequester(focus))
+                decorationBox = { inner -> Box((if (wide) Modifier.fillMaxWidth() else Modifier.width(240.dp)).padding(horizontal = 8.dp)) { if (query.isEmpty()) Text("Find in document", style = Reed.body.copy(color = Reed.dim)); Box(Modifier.outline()) { inner() } } },
+                modifier = (if (wide) Modifier.weight(1f) else Modifier).focusRequester(focus))
             if (status.isNotEmpty()) Text(status, style = Reed.small, modifier = Modifier.padding(horizontal = 6.dp))
         }
         IconBtn("up", "Previous", { onFind(false) })

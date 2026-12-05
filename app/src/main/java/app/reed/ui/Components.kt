@@ -267,3 +267,7 @@ fun <T> once(callback: (T) -> Unit): (T) -> Unit {
 
 @Composable
 fun Gap(h: Dp) = Spacer(Modifier.height(h))
+
+/** A phone-sized screen (narrower than any tablet): bars and dialogs that would not fit stack their parts instead. */
+@Composable
+fun narrowScreen() = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
