@@ -48,6 +48,13 @@ if evdev:
     STICKS = (E.ABS_X, E.ABS_Y, E.ABS_RX, E.ABS_RY)
     TRIGGERS = (E.ABS_Z, E.ABS_RZ)
 
+    class _Output(evdev.UInput):
+        """The virtual mouse + keys. reed only writes to it, so skip evdev's wait to open it for reading:
+        its /dev/input node isn't readable by the user, and that wait froze startup for 2 s."""
+
+        def _find_device(self, fd):
+            return None
+
 
 def is_pad(dev) -> bool:
     caps = dev.capabilities()
@@ -110,7 +117,7 @@ class Gamepad(QObject):
         """Use dev (a pad) and out (where the pointer and keys go: a UInput, made here unless given)."""
         if out is None:
             try:
-                out = evdev.UInput({E.EV_KEY: [E.BTN_LEFT, E.BTN_RIGHT, E.BTN_MIDDLE, E.KEY_ESC, E.KEY_ENTER,
+                out = _Output({E.EV_KEY: [E.BTN_LEFT, E.BTN_RIGHT, E.BTN_MIDDLE, E.KEY_ESC, E.KEY_ENTER,
                                                E.KEY_UP, E.KEY_DOWN, E.KEY_LEFT, E.KEY_RIGHT, E.KEY_PAGEUP, E.KEY_PAGEDOWN],
                                     E.EV_REL: [E.REL_X, E.REL_Y, E.REL_WHEEL, E.REL_HWHEEL,
                                                E.REL_WHEEL_HI_RES, E.REL_HWHEEL_HI_RES]}, name=NAME)
