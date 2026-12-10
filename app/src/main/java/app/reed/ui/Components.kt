@@ -107,7 +107,7 @@ fun IconBtn(
 }
 
 /** A floating panel, like the overlays in desktop reed: a sheet of paper with a hand-drawn ink outline
- *  (in the reader, the page behind it shows blurred through the paper). */
+ *  (in the reader, dark glass like desktop reed's reader bars). */
 fun Modifier.panel(radius: Dp = 16.dp) = this.readerPanel(radius)
 
 /** A dropdown menu in reed's look: a night box (dark glass, thin white edge), plain white text. */
@@ -115,7 +115,7 @@ fun Modifier.panel(radius: Dp = 16.dp) = this.readerPanel(radius)
 fun ReedMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
     DropdownMenu(expanded, onDismissRequest, shape = RoundedCornerShape(10.dp), containerColor = Space.box,
         border = BorderStroke(1.2.dp, Space.edge), shadowElevation = 0.dp, tonalElevation = 0.dp) {
-        CompositionLocalProvider(LocalReaderGlass provides null, LocalOutlined provides false) { content() }
+        CompositionLocalProvider(LocalReaderGlass provides false, LocalOutlined provides false) { content() }
     }
 
 /**
@@ -225,7 +225,7 @@ fun ReedAlert(
     onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: (@Composable () -> Unit)? = null,
     title: @Composable () -> Unit, text: @Composable () -> Unit,
 ) {
-    Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { CompositionLocalProvider(LocalReaderGlass provides null, LocalOutlined provides false) {
+    Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { CompositionLocalProvider(LocalReaderGlass provides false, LocalOutlined provides false) {
         val view = LocalView.current
         SideEffect { (view.parent as? DialogWindowProvider)?.window?.let(::plainWindow) }
         val shown = remember { Animatable(0f) }

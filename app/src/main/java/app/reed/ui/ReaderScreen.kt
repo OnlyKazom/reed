@@ -262,9 +262,6 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         }
     }
 
-    val readerDensity = LocalDensity.current.density
-    val readerGlass = remember(view) { ReaderGlass(view, readerDensity) }       // the bars blur the page behind them
-    DisposableEffect(view) { view.onContentChanged = { readerGlass.tick++ }; onDispose { view.onContentChanged = null } }
     Box(Modifier.fillMaxSize()
         // a press anywhere outside the contents or search panel closes it (the press still goes through)
         .pointerInput(Unit) {
@@ -280,7 +277,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
                     pressClosedPanel = closeToc || closeSearch            // so that tap doesn't also show / hide the controls
                 }
             }
-        }) { CompositionLocalProvider(LocalReaderGlass provides readerGlass) {
+        }) { CompositionLocalProvider(LocalReaderGlass provides true) {
         AndroidView({ view }, Modifier.fillMaxSize())
 
         // nothing else shows while reading; a tap on the page brings the controls in: the toolbar glides
