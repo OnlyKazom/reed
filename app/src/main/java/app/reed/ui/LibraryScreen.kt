@@ -39,6 +39,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -280,8 +285,8 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
     val density = LocalDensity.current.density
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val narrow = narrowScreen()
-        val panelW = if (narrow) 280.dp else 330.dp          // a phone: Recently opened narrower, and only as tall as its list
-        map.rightInset = if (pinned) panelW.value * density else 0f
+        val panelW = 330.dp
+        map.rightInset = if (pinned && !narrow) panelW.value * density else 0f      // (a phone's Recently opened is along the bottom)
         if (searching && query.isNotBlank()) SearchResults(data, query, onOpen) { searching = false; query = ""; l.openFolder(it) }
         else StarMap(l)
         if (store.folders.isEmpty() && !searching)
@@ -296,7 +301,8 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
         Box(Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(end = 10.dp)) {
             SyncStar(data) { dialog = LibDialog.Sync }
         }
-        RecentSide(l, recents, pinned, panelW, maxWidth, maxHeight, compact = narrow) { pinned = it; data.setBool("recent_pinned", it) }
+        if (narrow) RecentStrip(l, recents, pinned) { pinned = it; data.setBool("recent_pinned", it) }
+        else RecentSide(l, recents, pinned, panelW, maxWidth, maxHeight) { pinned = it; data.setBool("recent_pinned", it) }
 
         menu?.let { (at, items) ->
             Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
@@ -761,7 +767,7 @@ private fun SearchResults(data: AppData, query: String, onOpen: (String) -> Unit
 /** The arrow on the right edge, and Recently opened sliding in beside it (tap the arrow: it stays, remembered; tap again: it goes). */
 @Composable
 private fun RecentSide(lib: Lib, recents: List<String>, pinned: Boolean, panelW: androidx.compose.ui.unit.Dp,
-                       maxW: androidx.compose.ui.unit.Dp, maxH: androidx.compose.ui.unit.Dp, compact: Boolean = false, onPin: (Boolean) -> Unit) {
+                       maxW: androidx.compose.ui.unit.Dp, maxH: androidx.compose.ui.unit.Dp, onPin: (Boolean) -> Unit) {
     val shown = remember { Animatable(if (pinned) 1f else 0f) }
     LaunchedEffect(pinned) {
         if (lib.map.animate) shown.animateTo(if (pinned) 1f else 0f, tween(if (pinned) 240 else 200, easing = if (pinned) LinearOutSlowInEasing else FastOutLinearInEasing))
@@ -770,8 +776,8 @@ private fun RecentSide(lib: Lib, recents: List<String>, pinned: Boolean, panelW:
     val edgeW = 26.dp
     if (shown.value > 0f) {
         val tall = maxOf(150.dp, maxH - 76.dp - 14.dp)
-        Box(Modifier.offset(x = maxW - edgeW - panelW * shown.value, y = 76.dp).width(panelW).then(if (compact) Modifier.heightIn(max = tall) else Modifier.height(tall))) {
-            RecentPanel(lib, recents, if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxSize(), compact)
+        Box(Modifier.offset(x = maxW - edgeW - panelW * shown.value, y = 76.dp).width(panelW).height(tall)) {
+            RecentPanel(lib, recents, Modifier.fillMaxSize())
         }
     }
     Canvas(Modifier.offset(x = maxW - edgeW, y = (maxH - 96.dp) / 2).size(edgeW, 96.dp)
@@ -785,7 +791,7 @@ private fun RecentSide(lib: Lib, recents: List<String>, pinned: Boolean, panelW:
 }
 
 @Composable
-private fun RecentPanel(lib: Lib, recents: List<String>, modifier: Modifier, compact: Boolean = false) {
+private fun RecentPanel(lib: Lib, recents: List<String>, modifier: Modifier) {
     val data = lib.data
     val store = data.store
     val list = recents.filter { File(it).exists() }
@@ -799,9 +805,8 @@ private fun RecentPanel(lib: Lib, recents: List<String>, modifier: Modifier, com
         }
         Text("Long-press a file and drag it onto a star to file it", style = Reed.small)
         Gap(8.dp)
-        // compact: the list takes only the room it needs (the panel shrinks round it), up to the screen's height
-        if (list.isEmpty()) Box(Modifier.weight(1f, fill = !compact).fillMaxWidth().padding(vertical = if (compact) 20.dp else 0.dp), contentAlignment = Alignment.Center) { Text("Files you open will show up here.", style = Reed.small) }
-        else LazyColumn(Modifier.weight(1f, fill = !compact)) {
+        if (list.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Text("Files you open will show up here.", style = Reed.small) }
+        else LazyColumn(Modifier.weight(1f)) {
             items(list, key = { it }) { p ->
                 Row(Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(10.dp))
                     .dragSource(lib.drag, onHold = { lib.recentMenu(p, lib.drag.pos) }) { DragItem.File(p, null, Formats.displayName(p)) }
@@ -822,6 +827,58 @@ private fun RecentPanel(lib: Lib, recents: List<String>, modifier: Modifier, com
             Icon(ReedIcons.get("file"), null, Modifier.size(18.dp), tint = Reed.text)
             Spacer(Modifier.width(8.dp)); Text("Open a file…", style = Reed.body)
         }
+    }
+}
+
+/**
+ * A phone: Recently opened is a short strip of covers along the bottom (swipe through them; hold one to drag it onto
+ * a star), brought up and put away by the small arrow at the bottom (remembered, like the tablet's).
+ */
+@Composable
+private fun BoxScope.RecentStrip(lib: Lib, recents: List<String>, pinned: Boolean, onPin: (Boolean) -> Unit) {
+    val shown = remember { Animatable(if (pinned) 1f else 0f) }
+    LaunchedEffect(pinned) {
+        if (lib.map.animate) shown.animateTo(if (pinned) 1f else 0f, tween(if (pinned) 240 else 200, easing = if (pinned) LinearOutSlowInEasing else FastOutLinearInEasing))
+        else shown.snapTo(if (pinned) 1f else 0f)
+    }
+    val arrowH = 30.dp
+    val data = lib.data
+    val list = recents.filter { File(it).exists() }
+    if (shown.value > 0f) Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
+        .padding(start = 10.dp, end = 10.dp, bottom = arrowH).fillMaxWidth()
+        .graphicsLayer { translationY = (1 - shown.value) * (size.height + arrowH.toPx() * 3) }
+        .nightBox(14.dp).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Recently opened", style = Reed.heading, modifier = Modifier.weight(1f))
+            if (list.isNotEmpty()) Text("Clear", style = Reed.small, modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                .clickable { lib.dialog(LibDialog.ClearRecents) }.padding(horizontal = 10.dp, vertical = 10.dp))
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable { lib.openFile() }.semantics { contentDescription = "Open a file" },
+                contentAlignment = Alignment.Center) { Icon(ReedIcons.get("file"), null, Modifier.size(20.dp), tint = Reed.text) }
+        }
+        if (list.isEmpty()) Text("Files you open will show up here.", style = Reed.small, modifier = Modifier.padding(vertical = 16.dp))
+        else LazyRow(contentPadding = PaddingValues(end = 8.dp)) {
+            items(list, key = { it }) { p ->
+                Column(Modifier.width(76.dp).clip(RoundedCornerShape(10.dp))
+                    .dragSource(lib.drag, onHold = { lib.recentMenu(p, lib.drag.pos) }) { DragItem.File(p, null, Formats.displayName(p)) }
+                    .clickable { lib.open(p) }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box {
+                        Thumb(p, Modifier.size(56.dp, 76.dp))
+                        if (data.isDone(p)) CheckMark(1f, appearing = false, modifier = Modifier.align(Alignment.BottomEnd).size(24.dp))
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(Formats.displayName(p), style = Reed.small.copy(color = Reed.text, fontSize = 12.sp, lineHeight = 15.sp),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.height(30.dp))
+                }
+            }
+        }
+    }
+    Canvas(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).size(96.dp, arrowH)
+        .semantics { contentDescription = "Recently opened" }
+        .pointerInput(pinned) { detectTapGestures { onPin(!pinned) } }) {
+        val cx = size.width / 2; val cy = size.height / 2; val d = 5.dp.toPx()
+        val k = if (shown.value > 0.5f) -1 else 1              // ˄ while it's away (it comes up from here), ˅ while it's up
+        val path = Path().apply { moveTo(cx - d * 1.6f, cy + k * d / 2); lineTo(cx, cy - k * d / 2); lineTo(cx + d * 1.6f, cy + k * d / 2) }
+        drawPath(path, Color.White, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

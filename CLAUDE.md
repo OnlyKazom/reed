@@ -51,7 +51,7 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
 
 - Phones: `narrowScreen()` (Components.kt, width < 600 dp) switches the few things too wide for a phone to a
   stacked layout (reader toolbar in two rows, find bar along the bottom, safe-home card, colour/help dialogs,
-  compact Recently opened); the pen palette is hidden on phones unless the toolbar's pen button is on (pref `pen_tools`).
+  Recently opened as a strip of covers along the bottom, `RecentStrip`); the pen palette is hidden on phones unless the toolbar's pen button is on (pref `pen_tools`).
   The tablet (≥ 711 dp either way) never takes those paths — keep phone-only changes behind it.
 - Library model must stay snapshot state (`mutableStateListOf` / `mutableStateOf`), or Compose skips redraws.
 - Files in `app.reed.ui` must not import `androidx.compose.material3.Text`.
