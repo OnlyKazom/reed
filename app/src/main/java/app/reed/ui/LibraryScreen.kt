@@ -847,6 +847,7 @@ private fun BoxScope.RecentStrip(lib: Lib, recents: List<String>, pinned: Boolea
     if (shown.value > 0f) Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
         .padding(start = 10.dp, end = 10.dp, bottom = arrowH).fillMaxWidth()
         .graphicsLayer { translationY = (1 - shown.value) * (size.height + arrowH.toPx() * 3) }
+        .clip(RoundedCornerShape(14.dp)).background(Space.night)              // solid: the boxes behind mustn't show through
         .nightBox(14.dp).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Recently opened", style = Reed.heading, modifier = Modifier.weight(1f))
