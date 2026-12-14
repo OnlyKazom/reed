@@ -37,6 +37,7 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
 | `ui/Space.kt`, `ui/StarIcons.kt` | Night sky, `sparkle()`, `Modifier.nightBox()` (boxes, menus, dialogs); star icons (generated from desktop `staricons.py`) |
 | `ui/ReaderScreen.kt` | Reader: tap-to-toggle toolbar, ink palette, contents, search bar, selection copy bar, share |
 | `reader/PageView.kt` | The page view (classic Android View): layout, zoom, flip, rendering, touch input, selection, lasso, search (sections marked `// ====`) |
+| `reader/Translate.kt` | Selected text → Arabic (= desktop `translate.py`): Google's free `gtx` address when online (translation + a word's meanings + definitions), else ML Kit on the device (English → Arabic, translation only; model ~30 MB fetched on Wi-Fi by `prepareOffline()` when a book opens). `engine` = what the reader calls (tests swap it). The box: `TranslationCard` in `ReaderScreen.kt`, opened from the selection bar's Translate button; a full-screen catcher closes it on any tap (which does nothing else), back too |
 | `reader/TextIndex.kt` | Hit-testing + selection over a page's characters |
 | `pdf/DocEngine.kt` | All MuPDF work on its own thread, memory recycling for huge books |
 | `ink/Ink.kt`, `ink/Handwriting.kt`, `ink/NoteFonts.kt` | Pen strokes / highlights / typed text notes; experimental handwriting → text (removal steps in its header); fonts |

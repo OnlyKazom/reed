@@ -112,7 +112,15 @@ import app.reed.pdf.DocEngine
 import app.reed.pdf.DocInfo
 import app.reed.pdf.TocEntry
 import app.reed.reader.PageView
+import app.reed.reader.Translate
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
@@ -134,6 +142,9 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     var selText by remember { mutableStateOf<String?>(null) }
     var selBox by remember { mutableStateOf(RectF()) }          // where the selected text is on screen; follows it as the pages move
     var inkPicked by remember { mutableStateOf(false) }         // pen ink picked up (long press) to move or delete
+    var trans by remember { mutableStateOf<Translation?>(null) }   // the translation box, over the selected text
+    var transJob by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
     var inkBox by remember { mutableStateOf(RectF()) }
     var page by remember { mutableIntStateOf(0) }
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -201,6 +212,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
         }
     }
     LaunchedEffect(night) { view.night = night }
+    LaunchedEffect(Unit) { Translate.prepareOffline() }      // the offline translator, downloaded once on Wi-Fi
+    LaunchedEffect(selText) { if (selText == null) { transJob?.cancel(); trans = null } }   // no selection, no translation
     LaunchedEffect(ui) { view.pinScrollbar = ui }          // the scrollbar stays up while the controls are open
     LaunchedEffect(tool, penColor, penWidth, markerColor, markerWidth) {
         view.tool = tool; view.penColor = penColor; view.penWidth = penWidth; view.markerColor = markerColor; view.markerWidth = markerWidth
@@ -252,6 +265,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     // ---- back peels one layer at a time
     BackHandler {
         when {
+            trans != null -> { transJob?.cancel(); trans = null }
             searchOpen -> { searchOpen = false; view.clearSearch() }
             tocOpen -> tocOpen = false
             selText != null -> view.clearSelection()
@@ -331,7 +345,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
                         else Modifier.align(Alignment.TopEnd).padding(top = if (ui) 76.dp else 14.dp, end = if (ui) 84.dp else 14.dp))   // beside the ink palette
                 .onGloballyPositioned { popups["search-bar"] = it.boundsInRoot() })
 
-        SelectionBar(selText != null, { selBox }, top = if (ui) 80.dp + below else 8.dp, onCopy = {
+        SelectionBar(selText != null && trans == null, { selBox }, top = if (ui) 80.dp + below else 8.dp, onCopy = {
             selText?.let { text ->
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("reed", text))
                 Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
@@ -339,7 +353,34 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
             }
         }, onHighlight = { c -> view.highlightSelection(c) }, onSearch = {
             selText?.let { text -> query = text.lines().first().take(60); searchOpen = true; view.clearSelection(); view.find(query) }
+        }, onTranslate = {
+            selText?.let { raw ->
+                val text = Translate.clean(raw)
+                trans = Translation(text)
+                transJob?.cancel()
+                transJob = scope.launch {
+                    val t = try { Translation(text, result = Translate.engine(text)) } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        Translation(text, error = e.message ?: "Couldn't translate")
+                    }
+                    if (trans?.text == text) trans = t
+                }
+            }
+        }, onWeb = {
+            selText?.let { text ->
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Translate.searchUri(Translate.clean(text)))) }
+                    .onFailure { Toast.makeText(context, "No browser to search with", Toast.LENGTH_SHORT).show() }
+            }
         })
+
+        // the translation: a tap anywhere else (finger or pen) only closes it
+        if (trans != null) Box(Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume(); transJob?.cancel(); trans = null }
+        })
+        val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+        FloatingBar(trans != null, { selBox }, top = 8.dp) {
+            trans?.let { TranslationCard(it, maxWidth = minOf(460f, screenW - 16f).dp, maxHeight = (screenH * 0.55f).dp) }
+        }
 
         // picked-up pen ink: drag it to move it (two fingers pinch and twist it), or delete it from here
         FloatingBar(inkPicked, { inkBox }, top = if (ui) 80.dp + below else 8.dp) {
@@ -582,11 +623,12 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, status: String, 
 }
 
 /**
- * Copy / highlight / find for the selected text. It sits just above the text (below it when there's no room, never
+ * Copy / highlight / find / translate / search Google for the selected text. It sits just above the text (below it when there's no room, never
  * above [top]) and moves with it while the pages scroll or zoom (scrolled out of view, the selection ends).
  */
 @Composable
-private fun SelectionBar(shown: Boolean, anchor: () -> RectF, top: Dp, onCopy: () -> Unit, onHighlight: (Int) -> Unit, onSearch: () -> Unit) {
+private fun SelectionBar(shown: Boolean, anchor: () -> RectF, top: Dp, onCopy: () -> Unit, onHighlight: (Int) -> Unit, onSearch: () -> Unit,
+                         onTranslate: () -> Unit, onWeb: () -> Unit) {
     FloatingBar(shown, anchor, top) {
         Row(Modifier.height(56.dp).panel(28.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -595,6 +637,41 @@ private fun SelectionBar(shown: Boolean, anchor: () -> RectF, top: Dp, onCopy: (
                 Box(Modifier.size(36.dp).clip(CircleShape).clickable { onHighlight(c) }.padding(6.dp).clip(CircleShape).background(Color(c)))
             }
             IconBtn("search", "Find this", onSearch)
+            IconBtn("translate", "Translate", onTranslate)
+            IconBtn("globe", "Search Google", onWeb)
+        }
+    }
+}
+
+/** Selected text being translated: waiting (no result, no error yet), translated, or failed. */
+private data class Translation(val text: String, val result: Translate.Result? = null, val error: String? = null)
+
+/** The translation box (= desktop's): the text, its Arabic translation large, a word's other meanings and definitions. */
+@Composable
+private fun TranslationCard(t: Translation, maxWidth: Dp, maxHeight: Dp) {
+    Column(Modifier.widthIn(max = maxWidth).heightIn(max = maxHeight).panel(20.dp).verticalScroll(rememberScrollState())
+        .padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(if (t.text.length <= 160) t.text else t.text.take(157) + "…", style = Reed.small)
+        val r = t.result
+        when {
+            t.error != null -> Text(t.error, style = Reed.body)
+            r == null -> Text("Translating…", style = Reed.small)
+            else -> {
+                Text(r.translation, Modifier.fillMaxWidth(), textAlign = TextAlign.Start,     // Arabic: on the right
+                    style = Reed.body.copy(fontSize = 21.sp, textDirection = androidx.compose.ui.text.style.TextDirection.Content))
+                r.meanings.forEach { (pos, words) ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(pos, style = Reed.small); Text(words.joinToString("، "), style = Reed.body)
+                    }
+                }
+                if (r.definitions.isNotEmpty()) Text("Definitions", Modifier.padding(top = 4.dp), style = Reed.small)
+                r.definitions.forEach { (pos, gloss) ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(pos, style = Reed.small); Text(gloss, style = Reed.body)
+                    }
+                }
+                if (r.offline) Text("Offline: translation only, no meanings or definitions", style = Reed.small)
+            }
         }
     }
 }

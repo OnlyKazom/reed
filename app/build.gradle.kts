@@ -65,6 +65,8 @@ dependencies {
     implementation("com.artifex.mupdf:fitz:1.28.5")
     // handwriting → typed text (experimental; see Handwriting.kt for how to remove it)
     implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
+    // translating selected text without internet (English → Arabic, model downloaded once on Wi-Fi)
+    implementation("com.google.mlkit:translate:17.0.3")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.17")

@@ -24,6 +24,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.reed.data.AppData
 import app.reed.pdf.DocEngine
 import app.reed.reader.PageView
+import app.reed.reader.Translate
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -204,6 +205,22 @@ class AppScreenshotsTest {
         shot("07-reader-selection")
         val bar = compose.onNodeWithContentDescription("Copy").fetchSemanticsNode().boundsInRoot
         assertTrue("bar above the word: $bar vs ${word.y}", bar.bottom < word.y && bar.bottom > word.y - 200)
+
+        // translate it: the box replaces the bar; a tap elsewhere or back only closes it (the selection stays)
+        Translate.engine = { Translate.Result("سريع", listOf("adjective" to listOf("سريع", "عاجل")), listOf("adjective" to "moving fast.")) }
+        for (close in listOf("tap", "back")) {
+            compose.onNodeWithContentDescription("Translate").performClick()
+            compose.mainClock.advanceTimeBy(400)
+            compose.onNodeWithText("سريع، عاجل").assertExists()
+            compose.onNodeWithText("moving fast.").assertExists()
+            if (close == "tap") {
+                shot("07b-reader-translation")
+                compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(60f, 1450f)) }
+            } else compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.mainClock.advanceTimeBy(400)
+            compose.onAllNodesWithText("moving fast.").assertCountEquals(0)
+            compose.onNodeWithContentDescription("Copy").assertExists()          // the selection is still there
+        }
         val x = if (word.x < 1280) 2000f else 400f
         repeat(3) {
             val t0 = SystemClock.uptimeMillis()
