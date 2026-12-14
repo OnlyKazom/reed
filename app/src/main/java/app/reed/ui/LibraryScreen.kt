@@ -797,7 +797,8 @@ private fun RecentPanel(lib: Lib, recents: List<String>, modifier: Modifier) {
     val list = recents.filter { File(it).exists() }
     val where = HashMap<String, MutableList<String>>()
     for (f in store.folders) for (p in store.files(f)) where.getOrPut(p) { mutableListOf() } += f.name
-    Column(modifier.nightBox(14.dp).padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 10.dp)) {
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Space.night)     // solid: the boxes behind mustn't show through
+        .nightBox(14.dp).padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Recently opened", style = Reed.heading, modifier = Modifier.weight(1f))
             if (list.isNotEmpty()) Text("Clear", style = Reed.small, modifier = Modifier.clip(RoundedCornerShape(8.dp))
