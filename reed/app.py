@@ -52,6 +52,7 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("reed", "reed")
         self.setWindowTitle("reed")
         self.setWindowIcon(icons.app_icon())
+        self.setWindowFlag(Qt.FramelessWindowHint)     # no title bar: reed has its own minimise / full screen / close
         self.resize(1280, 860)
         self.setMinimumSize(760, 480)
         geometry = self.settings.value("geometry")

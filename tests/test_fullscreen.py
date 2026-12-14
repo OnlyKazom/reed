@@ -55,6 +55,9 @@ class FullScreenTest(unittest.TestCase):
         settle(800)
         self.assertIs(self.win.stack.currentWidget(), self.win.reader)
 
+    def test_the_window_has_no_title_bar(self):
+        self.assertTrue(self.win.windowFlags() & Qt.FramelessWindowHint)
+
     def test_esc_in_the_library_leaves_full_screen(self):
         self.win.library.focus_main()
         QTest.keyClick(QApplication.focusWidget() or self.win.library, Qt.Key_Escape)
