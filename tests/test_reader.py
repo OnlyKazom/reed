@@ -311,6 +311,92 @@ class ReaderTest(unittest.TestCase):
             self.clock += 10_000
             self.assertEqual(self.canvas.selected_text(), word)
 
+    # ------------------------------------------------------------------ translate / search the selected text
+
+    GOOGLE = {"sentences": [{"trans": "اشتعال", "orig": "inflammation"}], "src": "en",
+              "dict": [{"pos": "noun", "terms": ["التهاب", "اشتعال", "تأجيج"]}],
+              "definitions": [{"pos": "noun", "entry": [{"gloss": "a reddened, swollen, hot, painful part of the body."}]}]}
+
+    def select(self, word):
+        self.open(make_pdf("translate.pdf", [(612, 792)], text={0: "The signs of inflammation are clear."}))
+        settle(1500, until=lambda: self.canvas.page_text(0) is not None)
+        chars = "".join(c[4] for c in self.canvas.page_text(0).chars)
+        i = chars.index(word)
+        self.canvas._sel = ((0, i), (0, i + len(word) - 1))
+        self.canvas.viewport().update()
+        self.asked = []
+        from reed.translate import parse
+        self.reader.translator.translate = lambda text: (self.asked.append(text),
+                                                         self.reader.translator.done.emit(parse(self.GOOGLE)))
+
+    def word_point(self, word):
+        from PySide6.QtCore import QPointF
+        text = self.canvas.page_text(0)
+        i = "".join(c[4] for c in text.chars).index(word) + 2
+        x0, y0, x1, y1, *_ = text.chars[i]
+        r, z = self.canvas._rects[0], self.canvas.page_scale(0)
+        return QPointF(r.left() + (x0 + x1) / 2 * z - self.canvas.horizontalScrollBar().value(),
+                       r.top() + (y0 + y1) / 2 * z - self.canvas.verticalScrollBar().value())
+
+    def test_t_shows_the_translation_meanings_and_definitions_just_below_the_selection(self):
+        self.select("inflammation")
+        QTest.keyClick(self.canvas, Qt.Key_T)
+        settle(400)
+        self.assertEqual(self.asked, ["inflammation"])
+        panel = self.reader.translate_panel
+        self.assertTrue(panel.isVisible())
+        shown = self.reader.translate_label.text()
+        for part in ("التهاب", "التهاب، اشتعال، تأجيج", "Definitions", "swollen"):
+            self.assertIn(part, shown)
+        self.assertGreater(panel.y(), self.word_point("inflammation").y())
+
+    def test_a_click_elsewhere_or_the_mouse_back_button_closes_the_translation_and_does_nothing_else(self):
+        from PySide6.QtCore import QPoint
+        self.select("inflammation")
+        vp = self.canvas.viewport()
+        for button in (Qt.LeftButton, Qt.BackButton):
+            QTest.keyClick(self.canvas, Qt.Key_T)
+            settle(400)
+            self.assertTrue(self.reader.translate_panel.isVisible())
+            QTest.mouseClick(vp, button, Qt.NoModifier, QPoint(vp.width() - 20, vp.height() - 20))
+            settle(400)
+            self.assertFalse(self.reader.translate_panel.isVisible())
+            self.assertIs(self.win.stack.currentWidget(), self.reader)      # (the back button didn't leave the book)
+            self.assertTrue(self.canvas.has_selection())                    # (the click didn't clear it)
+
+    def test_right_click_on_the_selection_offers_translate_and_search(self):
+        from reed import translate
+        self.select("inflammation")
+        opened = []
+        real, translate.open_url = translate.open_url, opened.append
+        try:
+            QTest.mouseClick(self.canvas.viewport(), Qt.RightButton, Qt.NoModifier, self.word_point("inflammation").toPoint())
+            settle(300)
+            menu = self.reader._menu
+            self.assertTrue(menu.isVisible())
+            actions = {a.text().split("\t")[0]: a for a in menu.actions()}
+            self.assertIn("Translate", actions)
+            actions["Search Google"].trigger()
+            self.assertEqual(opened, ["https://www.google.com/search?q=inflammation"])
+            menu.close()
+        finally:
+            translate.open_url = real
+        self.assertTrue(self.canvas.has_selection())
+
+
+class TranslateTextTest(unittest.TestCase):
+    def test_pdf_lines_become_running_text(self):
+        from reed.translate import clean
+        self.assertEqual(clean("the inflam-\nmation of the\n  heart "), "the inflammation of the heart")
+
+    def test_googles_answer_is_read(self):
+        from reed.translate import parse
+        r = parse(ReaderTest.GOOGLE)
+        self.assertEqual(r["translation"], "التهاب")                   # a word: the dictionary's first meaning
+        self.assertEqual(r["meanings"], [("noun", ["التهاب", "اشتعال", "تأجيج"])])
+        self.assertEqual(r["definitions"], [("noun", ["a reddened, swollen, hot, painful part of the body."])])
+        self.assertEqual(parse({"sentences": [{"trans": "يضخ "}, {"trans": "القلب"}]})["translation"], "يضخ القلب")
+
 
 class TipTest(unittest.TestCase):
     """Hover labels are reed's own ink-dark label, never Qt's white box."""

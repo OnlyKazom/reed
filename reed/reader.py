@@ -1,6 +1,7 @@
 """Distraction-free reader: just the pages. The controls drop down when you point at the top edge
 (or press M), and go away again when you move back down to the page (or click it)."""
 import hashlib
+import html
 import time
 import os
 
@@ -8,11 +9,11 @@ from PySide6.QtCore import (QEasingCurve, QEvent, QModelIndex, QObject, QPersist
                             QPoint, QRect, QRectF, QSize, Qt, QVariantAnimation, Signal)
 from PySide6.QtGui import QAction, QColor, QCursor, QIntValidator, QKeySequence, QPainter, QPainterPath
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QHeaderView,
-                               QInputDialog, QLabel, QLineEdit,
+                               QInputDialog, QLabel, QLineEdit, QScrollArea,
                                QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget)
 
-from reed import icons, outline, theme
-from reed.frames import Frame, blurred, glass_rim
+from reed import icons, outline, theme, translate
+from reed.frames import Frame, Menu, blurred, glass_rim
 from reed.formats import default_fit, display_name
 from reed.pdfcanvas import PdfCanvas
 from reed.renderclient import RenderClient
@@ -28,6 +29,7 @@ HIDE_GAP = 28     # moving this far below them puts them away again…
 HIDE_MS = 220     # …after this long
 TOC_W = 320       # contents panel width until you drag its edge
 TOC_MIN_W = 220
+TRANSLATE_W = 460  # the translation box's width (less in a narrow window)
 
 
 def doc_key(path: str) -> str:
@@ -144,6 +146,31 @@ class Panel(Frame):
         p.fillRect(self.rect(), GLASS_TINT)       # dark enough that white text reads over a white page
         p.restore()
         glass_rim(p, r, 12)
+
+
+class _ClickAway(QObject):
+    """While a popup is open: a press anywhere outside it (the mouse back button too) or Esc closes it, and does
+    nothing else; the wheel outside it closes it and still scrolls."""
+
+    def __init__(self, popup, close):
+        super().__init__(popup)
+        self.popup, self.close = popup, close
+
+    def _inside(self, event):
+        return self.popup.rect().contains(self.popup.mapFromGlobal(event.globalPosition().toPoint()))
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+            if event.button() == Qt.BackButton or not self._inside(event):
+                self.close()
+                return True
+        elif kind == QEvent.Wheel and not self._inside(event):
+            self.close()
+        elif kind == QEvent.KeyPress and event.key() == Qt.Key_Escape:
+            self.close()
+            return True
+        return False
 
 
 class ContentsTree(QTreeWidget):
@@ -365,6 +392,29 @@ class ReaderView(QWidget):
         fl.addWidget(_button("down", "Next  (Enter)", lambda: self.find(forward=True)))
         fl.addWidget(_button("close", "Close  (Esc)", lambda: self.hide_find()))
 
+        # --- translation box (T, or right-click the selected text)
+        self.translate_panel = Panel(self)
+        self.translate_scroll = QScrollArea(self.translate_panel, frameShape=QFrame.NoFrame, widgetResizable=True)
+        self.translate_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.translate_scroll.viewport().setAutoFillBackground(False)
+        self.translate_label = QLabel(wordWrap=True, textFormat=Qt.RichText)
+        self.translate_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.translate_label.setAlignment(Qt.AlignTop)
+        self.translate_scroll.setWidget(self.translate_label)
+        xl = QVBoxLayout(self.translate_panel)
+        xl.setContentsMargins(16, 12, 8, 12)
+        xl.addWidget(self.translate_scroll)
+        self.translator = translate.Translator(self)
+        self.translator.done.connect(self._show_translation)
+        self.translator.failed.connect(lambda msg: self._fill_translation(f"<p>{html.escape(msg)}</p>"))
+        self._click_away = _ClickAway(self.translate_panel, self.hide_translation)
+        self._translate_open = False
+        self._translated = ""
+        self._translate_anchor = None
+        self.canvas.selectionMenuRequested.connect(self._selection_menu)
+        for sb in (self.canvas.verticalScrollBar(), self.canvas.horizontalScrollBar()):
+            sb.valueChanged.connect(lambda *_: self.hide_translation())     # the text it belongs to moved away
+
         for w in (self.page_field, self.find_field, self.toc.viewport(), self.canvas.viewport()):
             w.installEventFilter(self)
         self._make_shortcuts()
@@ -394,7 +444,7 @@ class ReaderView(QWidget):
         self.toc_grip.place()
 
     def _refresh_glass(self, *_):
-        for panel in (self.bar, self.toc_panel, self.find_panel):
+        for panel in (self.bar, self.toc_panel, self.find_panel, self.translate_panel):
             if panel.isVisible():
                 panel.update()
 
@@ -668,6 +718,76 @@ class ReaderView(QWidget):
         self.find_status.setText("" if found else "No matches")
         self._relayout_find()
 
+    # ------------------------------------------------------------------ translate / search the selected text
+
+    def _selection_menu(self, pos):
+        menu = Menu(self)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        menu.addAction("Translate\tT", self.translate_selection)
+        menu.addAction("Search Google\tS", self.search_selection)
+        menu.addAction("Copy\tCtrl+C", self.canvas.copy_selection)
+        self._menu = menu
+        menu.popup(self.canvas.viewport().mapToGlobal(pos.toPoint()))
+
+    def search_selection(self):
+        text = translate.clean(self.canvas.selected_text())
+        if text:
+            translate.search(text)
+
+    def translate_selection(self):
+        text = translate.clean(self.canvas.selected_text())
+        if not text:
+            return
+        self._translated = text
+        self._translate_anchor = self.canvas.selection_box() or (self.height() / 3, self.height() / 3, self.width() / 2)
+        self._fill_translation(f'<p style="color:{theme.TEXT_DIM.name()}">Translating…</p>')
+        if not self._translate_open:
+            self._translate_open = True
+            QApplication.instance().installEventFilter(self._click_away)
+            self.translate_panel.fade(True)
+        self.translator.translate(text)
+
+    def hide_translation(self):
+        if not self._translate_open:
+            return
+        self._translate_open = False
+        QApplication.instance().removeEventFilter(self._click_away)
+        self.translator.cancel()
+        self.translate_panel.fade(False)
+
+    def _show_translation(self, result):
+        dim = theme.TEXT_DIM.name()
+        esc = html.escape
+        big = round(self.translate_label.font().pointSizeF() * 1.4, 1)
+        parts = [f'<p style="font-size:{big}pt">{esc(result["translation"])}</p>']
+        for pos, words in result["meanings"]:
+            parts.append(f'<p><span style="color:{dim}">{esc(pos)}</span>&nbsp;&nbsp;{esc("، ".join(words))}</p>')
+        definitions = [(pos, gloss) for pos, glosses in result["definitions"] for gloss in glosses]
+        if definitions:
+            parts.append(f'<p style="color:{dim}; margin-top:10px">Definitions</p>')
+            parts += [f'<p><span style="color:{dim}">{esc(pos)}</span>&nbsp;&nbsp;{esc(gloss)}</p>'
+                      for pos, gloss in definitions]
+        self._fill_translation("".join(parts))
+
+    def _fill_translation(self, body):
+        original = self._translated if len(self._translated) <= 160 else self._translated[:157] + "…"
+        self.translate_label.setText(f'<p style="color:{theme.TEXT_DIM.name()}">{html.escape(original)}</p>' + body)
+        self._place_translation()
+
+    def _place_translation(self):
+        """Just below the selection (above it if there's no room), as tall as its text up to half the window."""
+        w = min(TRANSLATE_W, self.width() - 2 * PAD)
+        h = min(self.translate_label.heightForWidth(w - 16 - 8 - 14) + 24 + 2, round(self.height() * 0.55))
+        top, bottom, x = self._translate_anchor
+        y = bottom + 12 if bottom + 12 + h <= self.height() - PAD else top - 12 - h
+        y = min(max(round(y), PAD), self.height() - PAD - h)
+        x = min(max(round(x - w / 2), PAD), self.width() - PAD - w)
+        self.translate_panel.setGeometry(x, y, w, h)
+
+    def hideEvent(self, event):
+        self.hide_translation()
+        super().hideEvent(event)
+
     def _relayout_find(self):
         self.find_panel.adjustSize()
         self._place_find()
@@ -696,6 +816,8 @@ class ReaderView(QWidget):
         add(["C"], self.toggle_toc)
         add(["Ctrl+I", "N"], lambda: self.set_night(not self.canvas.night))
         add(["Ctrl+C"], self.copy_or_contents)
+        add(["T"], self.translate_selection)
+        add(["S"], self.search_selection)
         add(["Ctrl+A"], self.canvas.select_page)
         add(["Ctrl+Home"], lambda: self.canvas.scroll_to(0))
         add(["Ctrl+End"], lambda: self.canvas.scroll_to(self.canvas.verticalScrollBar().maximum()))

@@ -27,6 +27,7 @@ The tablet app is `../reed-android` (its own git repo, own `CLAUDE.md`). Human s
 | `reed/store.py` | Library data: `library.json`, folders own their files in `~/Documents/reed/<folder>/`, trash, `sync()` adopts hand-added files | `data/LibraryStore.kt` |
 | `reed/reader.py` | Reader screen: toolbar that drops from the top edge, contents tree, find bar, shortcuts, reading position | `ui/ReaderScreen.kt` |
 | `reed/pdfcanvas.py` | The page view: layout, zoom, ←/→ flip, rendering, text selection + grips, search, mouse/keyboard (sections marked `# ----`) | `reader/PageView.kt`, `reader/TextIndex.kt` |
+| `reed/translate.py` | Selected text → Google Translate's free `gtx` address (no key; POST, `TARGET` language, translation + a word's meanings + definitions), `clean()` PDF line breaks, `search()` opens a Google search. The box itself is `reader.translate_panel` (T, S, right-click on the selection → `pdfcanvas.selectionMenuRequested`; `_ClickAway` closes it on any click / mouse back / Esc / scroll) | — |
 | `reed/renderworker.py` / `renderclient.py` | All MuPDF work in a separate process (the window never imports pymupdf) | `pdf/DocEngine.kt` |
 | `reed/thumbs.py` | First-page thumbnails (own worker process), cached in `~/.cache/reed/thumbs` | in `data/AppData.kt` |
 | `reed/formats.py` | Which file types open (single source of truth) | `data/Formats.kt` |

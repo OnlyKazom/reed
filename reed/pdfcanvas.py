@@ -154,6 +154,7 @@ class PdfCanvas(QAbstractScrollArea):
     searchFinished = Signal(bool)    # found / not found
     searchProgress = Signal(int, int)  # pages checked, total
     contentChanged = Signal()          # a page arrived sharp or night pages changed (the reader's glassy bars follow)
+    selectionMenuRequested = Signal(QPointF)   # right-click on the selected text (view point): translate / search
 
     def __init__(self, client, parent=None):
         super().__init__(parent)
@@ -865,6 +866,23 @@ class PdfCanvas(QAbstractScrollArea):
                 return end
         return None
 
+    def _in_selection(self, pos: QPointF) -> bool:
+        hit = self._hit(pos)
+        if not hit or hit[0] != "text":
+            return False
+        rng = self._selection_range(hit[1])
+        return rng is not None and rng[0] <= hit[2] <= rng[1]
+
+    def selection_box(self):
+        """Where the selection is on screen: (top of its first line, bottom of its last line, x of its end),
+        or None when neither end is in view."""
+        a, b = self._handle(0), self._handle(1)
+        if a is None and b is None:
+            return None
+        top = (a or b)["top"].y()
+        end = b or a
+        return top, end["bottom"].y(), end["bottom"].x()
+
     def has_search(self) -> bool:
         return bool(self._query)
 
@@ -981,6 +999,9 @@ class PdfCanvas(QAbstractScrollArea):
             return super().mousePressEvent(event)
         self._stop_motion()
         pos = event.position()
+        if event.button() == Qt.RightButton and self._in_selection(pos):
+            self.selectionMenuRequested.emit(pos)
+            return
         end = self._handle_at(pos)
         if end is not None:                    # grabbed a selection grip: move that end, keep the other
             sel = self._ordered_selection()

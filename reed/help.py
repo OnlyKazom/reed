@@ -21,6 +21,8 @@ READER = [
     ("In contents: go there  ·  open sub-chapters", "Click  ·  Right-click"),
     ("Night pages", "Ctrl+I  ·  N"),
     ("Copy selected text  ·  select page", "Ctrl+C  ·  Ctrl+A"),
+    ("Translate  ·  search on Google (selected text)", "T  ·  S  ·  right-click the selection"),
+    ("Close the translation", "Click anywhere  ·  Mouse back  ·  Esc"),
     ("Select word / line", "Double / triple click"),
     ("Change a selection", "Drag the round grips at its ends"),
     ("Right button", "Works like the left one"),
