@@ -16,6 +16,9 @@ from reed.reader import ReaderView
 from reed.space import Sky
 from reed.transition import Transition
 
+DRAG_BAND = 40       # px: pressing the empty map this close to the top of the window moves the window…
+PAGE_DRAG_BAND = 10  # …and the page only this close (so text near the top can still be selected)
+
 
 class BusyPill(NightFrame):
     """A small floating note shown while a slide deck is being prepared."""
@@ -266,7 +269,27 @@ class MainWindow(QMainWindow):
             return
         super().keyPressEvent(event)
 
+    def _drags_window(self, obj, event) -> bool:
+        """A left press on the window's "title bar": the empty map near the top, the page's top edge, or the
+        reader toolbar's empty space (its buttons and fields keep their clicks)."""
+        if event.button() != Qt.LeftButton or self.isFullScreen() or not isinstance(obj, QWidget) \
+                or obj.window() is not self:
+            return False
+        if obj is self.reader.bar:
+            return True
+        y = obj.mapTo(self, event.position().toPoint()).y()
+        if obj is self.library.map:
+            pt = event.position()
+            return y < DRAG_BAND and self.library.map.box_at(pt) is None and self.library.map.star_at(pt) is None
+        return obj is self.reader.canvas.viewport() and y < PAGE_DRAG_BAND
+
+    def _start_move(self):
+        self.windowHandle().startSystemMove()          # the window manager takes it from here (also out of a tile)
+
     def eventFilter(self, obj, event):
+        if event.type() == QEvent.MouseButtonPress and self._drags_window(obj, event):
+            self._start_move()
+            return True
         if event.type() == QEvent.MouseButtonPress and self.isActiveWindow():
             if event.button() == Qt.BackButton:
                 self.go_back()

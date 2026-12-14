@@ -84,5 +84,63 @@ class FullScreenTest(unittest.TestCase):
         self.assertFalse(self.win.isFullScreen())
 
 
+class WindowDragTest(unittest.TestCase):
+    """No title bar: pressing the top of the window moves it (through the window manager)."""
+
+    def setUp(self):
+        self.win = MainWindow()
+        self.win.show()
+        self.win.showNormal()
+        settle()
+        self.moves = 0
+        self.win._start_move = lambda: setattr(self, "moves", self.moves + 1)
+
+    def tearDown(self):
+        self.win.close()
+        settle(100)
+
+    def press(self, widget, x, y):
+        from PySide6.QtCore import QPoint
+        QTest.mousePress(widget, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+        QTest.mouseRelease(widget, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+        settle(50)
+
+    def test_the_empty_map_at_the_top_moves_the_window_and_lower_down_it_doesnt(self):
+        self.press(self.win.library.map, 200, 15)
+        self.assertEqual(self.moves, 1)
+        self.press(self.win.library.map, 200, 200)
+        self.assertEqual(self.moves, 1)
+
+    def test_the_window_buttons_keep_their_clicks(self):
+        from PySide6.QtCore import QPoint
+        b = self.win.library.win_buttons[0]                 # minimise
+        QTest.mousePress(b, Qt.LeftButton, Qt.NoModifier, QPoint(5, 5))
+        self.assertTrue(b.isDown())
+        self.assertEqual(self.moves, 0)
+
+    def test_in_full_screen_nothing_moves(self):
+        self.win.showFullScreen()
+        settle()
+        self.press(self.win.library.map, 200, 15)
+        self.assertEqual(self.moves, 0)
+
+    def test_the_readers_toolbar_and_the_pages_top_edge_move_the_window(self):
+        path = os.path.join(SANDBOX, "drag.pdf")
+        doc = pymupdf.open()
+        doc.new_page().insert_text((72, 72), "a page")
+        doc.save(path)
+        self.win.open_pdf(path)
+        settle(800)
+        vp = self.win.reader.canvas.viewport()
+        self.press(vp, 300, 200)                            # the page: no
+        self.assertEqual(self.moves, 0)
+        self.press(vp, 300, 3)                              # its very top edge: yes
+        self.assertEqual(self.moves, 1)
+        self.win.reader.set_ui_visible(True)
+        settle(400)
+        self.press(self.win.reader.bar, self.win.reader.bar.width() // 2, 5)
+        self.assertEqual(self.moves, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
