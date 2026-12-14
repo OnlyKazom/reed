@@ -87,6 +87,9 @@ object Translate {
             c.connectTimeout = 5000; c.readTimeout = 8000
             c.requestMethod = "POST"; c.doOutput = true
             c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded;charset=utf-8")
+            // Android's own "Dalvik/…" name gets sent to Google's "are you a robot?" page (then it always went offline)
+            c.setRequestProperty("User-Agent", "Mozilla/5.0")
+            c.instanceFollowRedirects = false
             c.outputStream.use { it.write(("q=" + URLEncoder.encode(text, "UTF-8")).toByteArray()) }
             if (c.responseCode != 200) error("Google said ${c.responseCode}")
             return parse(c.inputStream.bufferedReader().readText())
