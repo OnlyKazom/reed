@@ -1,5 +1,7 @@
 package app.reed.ui
 
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -115,7 +117,8 @@ fun Modifier.panel(radius: Dp = 16.dp) = this.readerPanel(radius)
 fun ReedMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
     DropdownMenu(expanded, onDismissRequest, shape = RoundedCornerShape(10.dp), containerColor = Space.box,
         border = BorderStroke(1.2.dp, Space.edge), shadowElevation = 0.dp, tonalElevation = 0.dp) {
-        CompositionLocalProvider(LocalReaderGlass provides false, LocalOutlined provides false) { content() }
+        // (a menu is its own window, which takes the device's direction: keep it left to right, see ReedTheme)
+        CompositionLocalProvider(LocalReaderGlass provides false, LocalOutlined provides false, LocalLayoutDirection provides LayoutDirection.Ltr) { content() }
     }
 
 /**
@@ -225,7 +228,7 @@ fun ReedAlert(
     onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: (@Composable () -> Unit)? = null,
     title: @Composable () -> Unit, text: @Composable () -> Unit,
 ) {
-    Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { CompositionLocalProvider(LocalReaderGlass provides false, LocalOutlined provides false) {
+    Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { CompositionLocalProvider(LocalReaderGlass provides false, LocalOutlined provides false, LocalLayoutDirection provides LayoutDirection.Ltr) {
         val view = LocalView.current
         SideEffect { (view.parent as? DialogWindowProvider)?.window?.let(::plainWindow) }
         val shown = remember { Animatable(0f) }
@@ -252,6 +255,10 @@ private fun plainWindow(w: android.view.Window) {
     w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND or android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
     w.setDimAmount(0f)
     w.setWindowAnimations(0)
+    // see-through system bars, like the screen behind (Android 14 and older painted them black behind a dialog)
+    w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+    @Suppress("DEPRECATION") run { w.statusBarColor = android.graphics.Color.TRANSPARENT; w.navigationBarColor = android.graphics.Color.TRANSPARENT }
+    if (android.os.Build.VERSION.SDK_INT >= 29) { w.isNavigationBarContrastEnforced = false; w.isStatusBarContrastEnforced = false }
     if (android.os.Build.VERSION.SDK_INT >= 31) {
         w.attributes = w.attributes.apply { blurBehindRadius = 0 }
         w.setBackgroundBlurRadius(0)

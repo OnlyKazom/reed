@@ -437,7 +437,7 @@ private fun ColourDialog(color: String, icon: String?, onDone_: (String?) -> Uni
 @Composable
 private fun ColourBar(value: Float, range: ClosedFloatingPointRange<Float>, colors: List<Color>, onChange: (Float) -> Unit) {
     Box(contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(12.dp).clip(RoundedCornerShape(6.dp))
+        Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(12.dp)       // (the handle travels to 2 dp from each end).clip(RoundedCornerShape(6.dp))
             .background(Brush.horizontalGradient(colors)))
         Slider(value, onChange, valueRange = range, colors = SliderDefaults.colors(thumbColor = Reed.text,
             activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent))

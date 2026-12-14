@@ -54,6 +54,9 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
   stacked layout (reader toolbar in two rows, find bar along the bottom, safe-home card, colour/help dialogs,
   Recently opened as a strip of covers along the bottom, `RecentStrip`); the pen palette is hidden on phones unless the toolbar's pen button is on (pref `pen_tools`).
   The tablet (≥ 711 dp either way) never takes those paths — keep phone-only changes behind it.
+- Always left to right: devices in Arabic (the Xiaomi Pad 6 is) would otherwise mirror the app. `ReedTheme` forces
+  `LayoutDirection.Ltr`, and `ReedMenu`/`ReedAlert` do it again inside (menus and dialogs are their own windows, which
+  take the device's direction). A new Popup/Dialog must do the same. Test: `ArabicLayoutTest`.
 - Library model must stay snapshot state (`mutableStateListOf` / `mutableStateOf`), or Compose skips redraws.
 - Files in `app.reed.ui` must not import `androidx.compose.material3.Text`.
 - Library UI tests: put stars where you want them with `Sky.place` and find them on screen with `Sky.screen`
