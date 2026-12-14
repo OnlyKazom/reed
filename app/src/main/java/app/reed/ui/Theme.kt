@@ -3,6 +3,9 @@ package app.reed.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
@@ -66,6 +69,9 @@ fun ReedTheme(content: @Composable () -> Unit) {
             surfaceContainerHigh = Reed.sheet, surfaceContainer = Reed.sheet, surfaceContainerLow = Reed.sheet,
             surfaceContainerHighest = Reed.paper, outline = Reed.border, secondaryContainer = Reed.ink(0.1f),
         ),
-        content = content,
-    )
+    ) {
+        // always laid out left to right, also when the device is in Arabic (it mirrored the library: boxes on the
+        // wrong side of their star, the Recently opened arrow on the left); Arabic text itself still reads right to left
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, content = content)
+    }
 }
