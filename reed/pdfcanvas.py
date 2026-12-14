@@ -216,12 +216,6 @@ class PdfCanvas(QAbstractScrollArea):
         self._flip.finished.connect(self._flip_done)
         self._flip_path = None   # (page, zoom from, zoom to, screen pos from, screen pos to, fit at the end)
         self._flip_rest = None   # (page, h, v, zoom) where the last ← / → left the view
-        self._unflip = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=FLIP_MS,
-                                         easingCurve=QEasingCurve.OutCubic)
-        self._unflip.valueChanged.connect(self._unflip_step)
-        self._unflip.finished.connect(self._unflip_done)
-        self._unflip_zooms = None    # (zoom from, zoom to) while gliding back to filling the width
-        self._anchor = None          # [(page, x, y) in page points, view point] kept in place during that glide
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
         self.horizontalScrollBar().valueChanged.connect(self.viewport().update)
 
@@ -435,10 +429,6 @@ class PdfCanvas(QAbstractScrollArea):
         self._kinetic.stop()
         self._scroll_anim.stop()
         self._flip.stop()
-        if self._unflip.state() == QVariantAnimation.Running:     # a glide back to the width gets there at once
-            self._unflip.stop()
-            self._unflip_step(1.0)
-            self._unflip_done()
 
     def _page_fit_zoom(self, i):
         """The zoom at which page i fits the view whole."""
@@ -517,36 +507,6 @@ class PdfCanvas(QAbstractScrollArea):
         self._want_delay = 0
         self._schedule_wants()
         self._flip_rest = (i, self.horizontalScrollBar().value(), self.verticalScrollBar().value(), self._zoom)
-
-    def _gliding_back(self):
-        return self._unflip.state() == QVariantAnimation.Running
-
-    def _leave_flip(self, pos: QPointF, grab=None) -> bool:
-        """Scrolling on from a page ← / → showed whole: glide back to filling the width, keeping the spot
-        under the pointer (or the grabbed spot, while panning) where it is. True if a glide started."""
-        if self._flipped_page() is None:
-            return False
-        self._flip.stop()
-        self._flip_rest = None
-        z1 = self._width_zoom()
-        if abs(z1 - self._zoom) < 1e-6:
-            self._fit = "width"
-            return False
-        self._fit = None
-        self._anchor = [grab or self._grab(pos), pos]
-        self._unflip_zooms = (self._zoom, z1)
-        self._unflip.start()
-        return True
-
-    def _unflip_step(self, t):
-        z0, z1 = self._unflip_zooms
-        self._set_zoom_raw(z1 if t >= 1 else z0 * (z1 / z0) ** t)
-        self._place(*self._anchor)
-
-    def _unflip_done(self):
-        self._fit = "width"
-        self._want_delay = 0
-        self._schedule_wants()
 
     def _grab(self, pos: QPointF):
         """The spot under a view point, as (page, x, y) in page points."""
@@ -1094,12 +1054,7 @@ class PdfCanvas(QAbstractScrollArea):
             else:
                 return
         if drag["mode"] == "pan":
-            # the grabbed spot follows the pointer (also while the zoom glides back to the width)
-            if not drag.get("moved") and (pos - drag["start"]).manhattanLength() > 3:
-                drag["moved"] = True
-                self._leave_flip(pos, drag["grab"])
-            if self._gliding_back():
-                self._anchor[1] = pos
+            # the grabbed spot follows the pointer
             self._place(drag["grab"], pos)
             drag["trail"] = (drag["trail"] + [(event.timestamp(), pos)])[-6:]
         elif drag["mode"] == "select":
@@ -1150,7 +1105,7 @@ class PdfCanvas(QAbstractScrollArea):
                 speed = math.hypot(v.x(), v.y())
                 if speed > 90:
                     v *= 90 / speed
-                if speed > 3 and not self._gliding_back():
+                if speed > 3:
                     self._velocity = v
                     self._kinetic.start()
         self.mouseMoveEvent(event)        # refresh cursor shape
@@ -1178,8 +1133,6 @@ class PdfCanvas(QAbstractScrollArea):
             steps = event.angleDelta().y() / 120
             self.zoom_by(1.12 ** steps, event.position())
             return
-        if self._gliding_back() or self._leave_flip(event.position()):
-            return                       # the first notch after ← / → brings back the full width
         self._flip.stop()
         hsb = self.horizontalScrollBar()
         # Touchpad: follow the fingers exactly. Touchpad scrolling always comes in gesture phases;
@@ -1204,8 +1157,7 @@ class PdfCanvas(QAbstractScrollArea):
 
     def nudge(self, dx: float, dy: float):
         """Scroll by (dx, dy) px at once (a game controller's stick, a little every frame)."""
-        if not self._rects or self._gliding_back() or \
-                self._leave_flip(QPointF(self.viewport().width() / 2, self.viewport().height() / 2)):
+        if not self._rects:
             return
         self._kinetic.stop()
         self._flip.stop()
@@ -1220,9 +1172,6 @@ class PdfCanvas(QAbstractScrollArea):
             return super().keyPressEvent(event)
         key, mods = event.key(), event.modifiers()
         vh = self.viewport().height()
-        if key in (Qt.Key_Down, Qt.Key_J, Qt.Key_Up, Qt.Key_K, Qt.Key_PageDown, Qt.Key_PageUp, Qt.Key_Space) and \
-                (self._gliding_back() or self._leave_flip(QPointF(self.viewport().width() / 2, vh / 2))):
-            return                       # scrolling on from a page ← / → showed whole: back to the full width first
         if key == Qt.Key_Down or key == Qt.Key_J:
             self.scroll_by(70)
         elif key == Qt.Key_Up or key == Qt.Key_K:

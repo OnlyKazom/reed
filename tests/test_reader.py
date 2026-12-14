@@ -156,8 +156,8 @@ class ReaderTest(unittest.TestCase):
                                  r.top() + (y0 + y1) / 2 * z - self.canvas.verticalScrollBar().value())
         self.assertEqual(self.canvas._hit(view)[:2], ("text", 4))
 
-    def flip_to_page_2(self):
-        self.open(make_pdf("flip.pdf", [(612, 792)] * 5))
+    def flip_to_page_2(self, name="flip.pdf"):
+        self.open(make_pdf(name, [(612, 792)] * 5))
         self.assertEqual(self.canvas.fit_mode, "width")
         QTest.keyClick(self.canvas, Qt.Key_Right)
         settle(500)
@@ -172,22 +172,28 @@ class ReaderTest(unittest.TestCase):
                          Qt.NoScrollPhase, False)
         QApplication.sendEvent(vp, ev)
 
-    def test_the_wheel_after_an_arrow_glides_back_to_the_full_width(self):
-        self.flip_to_page_2()
-        page = self.canvas._centre_page()
+    def test_the_wheel_after_an_arrow_keeps_the_zoom(self):
+        self.flip_to_page_2("wheel.pdf")
+        zoom = self.canvas.zoom
+        before = self.canvas.verticalScrollBar().value()
         self.wheel()
         settle(500)
-        self.assertEqual(self.canvas.fit_mode, "width")
-        self.assertAlmostEqual(self.canvas.zoom, self.width_zoom())
-        self.assertEqual(self.canvas._centre_page(), page)            # still on the same page
+        self.assertAlmostEqual(self.canvas.zoom, zoom)                  # no zooming back in
+        self.assertGreater(self.canvas.verticalScrollBar().value(), before)   # it just scrolls
+
+    def test_down_after_an_arrow_keeps_the_zoom(self):
+        self.flip_to_page_2("down.pdf")
+        zoom = self.canvas.zoom
         before = self.canvas.verticalScrollBar().value()
-        self.wheel()                                                   # and then the wheel scrolls as usual
-        settle(400)
+        QTest.keyClick(self.canvas, Qt.Key_Down)
+        settle(500)
+        self.assertAlmostEqual(self.canvas.zoom, zoom)
         self.assertGreater(self.canvas.verticalScrollBar().value(), before)
 
-    def test_dragging_after_an_arrow_glides_back_to_the_full_width(self):
+    def test_dragging_after_an_arrow_keeps_the_zoom(self):
         from PySide6.QtCore import QPoint
-        self.flip_to_page_2()
+        self.flip_to_page_2("drag.pdf")
+        zoom = self.canvas.zoom
         vp = self.canvas.viewport()
         start = QPoint(12, vp.height() // 2)                           # the empty space beside the page
         QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, start)
@@ -196,8 +202,7 @@ class ReaderTest(unittest.TestCase):
         settle(500)
         QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, start - QPoint(0, 60))
         settle(100)
-        self.assertEqual(self.canvas.fit_mode, "width")
-        self.assertAlmostEqual(self.canvas.zoom, self.width_zoom())
+        self.assertAlmostEqual(self.canvas.zoom, zoom)
 
     def test_a_book_left_after_an_arrow_opens_filling_the_width(self):
         self.flip_to_page_2()
