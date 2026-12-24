@@ -16,14 +16,14 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pymupdf
-from PySide6.QtCore import QEvent, QPoint, QPointF, QSettings, Qt
-from PySide6.QtGui import QMouseEvent, QWheelEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSettings, Qt, QTimer
+from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from reed import theme
 from reed.app import MainWindow
-from reed.board import BOX_W, ROW_H
+from reed.board import BOX_W, ROW_H, InAppDrag
 from reed.starmap import GAP, PARK
 
 app = QApplication.instance() or QApplication([])
@@ -145,6 +145,40 @@ class BoxesTest(unittest.TestCase):
         self.assertFalse(self.boxes._dragging)
         self.assertFalse(self.boxes.columns[0].indicator.isVisible())
         self.assertEqual([[g["items"] for g in c["groups"]] for c in self.columns()], before)
+
+    def test_a_drag_whose_release_got_lost_ends_at_the_next_move(self):
+        before = [[list(g["items"]) for g in c["groups"]] for c in self.columns()]
+        source = self.boxes.columns[0].groups[0].rows[0]
+        self.start_drag(source)
+        target = self.boxes.columns[1].groups[0].rows[1]
+        mouse(source, QEvent.MouseMove, self.at(source, target, QPointF(80, 3)))
+        mouse(source, QEvent.MouseMove, self.at(source, target, QPointF(80, 6)), Qt.NoButton, Qt.NoButton)
+        self.assertFalse(self.boxes._dragging)
+        self.assertIsNone(InAppDrag.current)
+        self.assertIsNone(QApplication.overrideCursor())
+        self.assertFalse(self.boxes.columns[1].indicator.isVisible())
+        settle(400)
+        self.assertEqual([[g["items"] for g in c["groups"]] for c in self.columns()], before)
+
+    def test_a_right_click_during_a_drag_opens_no_menu(self):
+        source = self.boxes.columns[0].groups[0].rows[0]
+        self.start_drag(source)
+        popups = []
+
+        def close_menu():                                     # (a menu would wait here for a choice)
+            menu = QApplication.activePopupWidget()
+            if menu is not None:
+                popups.append(menu)
+                menu.close()
+
+        QTimer.singleShot(300, close_menu)
+        at = QPoint(60, 30)
+        QApplication.sendEvent(source, QContextMenuEvent(QContextMenuEvent.Mouse, at, source.mapToGlobal(at)))
+        settle(400)
+        self.assertEqual(popups, [])
+        self.assertTrue(self.boxes._dragging, "the drag goes on")
+        mouse(source, QEvent.MouseButtonRelease, at, Qt.LeftButton, Qt.NoButton)
+        self.assertFalse(self.boxes._dragging)
 
     def test_a_group_dragged_into_the_other_box_moves_there_with_its_files(self):
         header = self.boxes.columns[0].groups[1].header

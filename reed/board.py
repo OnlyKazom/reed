@@ -100,6 +100,11 @@ class InAppDrag(QObject):
 
     def eventFilter(self, obj, event):
         t = event.type()
+        if t == QEvent.MouseMove and not event.buttons() & Qt.LeftButton:
+            self._end()                     # the button came up without reed being told: don't stick to the pointer
+            return False
+        if t == QEvent.ContextMenu:         # (a menu would take the release, and the drag would never end)
+            return True
         if obj is self.source and t == QEvent.MouseMove:
             self._move(self.source.mapTo(self.win, event.position().toPoint()))
             return True
