@@ -23,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 /**
  * The library's star map: stars for folders, their boxes, the hold menus — and every change shows up right away
@@ -58,6 +59,34 @@ class LibraryUiTest {
         tapStar(SURGERY)
         compose.onNodeWithText("sample").assertExists()
     }
+
+    /** Recently opened's files come in one after another, then stay put; tapped again, it's all gone. */
+    private fun recentsFlyIn(sideways: Boolean) {
+        val dir = TestSupport.createTempDir()
+        for (n in 4 downTo 1) data.addRecent(File(dir, "r$n.pdf").also { TestSupport.sample("sample.pdf", dir).copyTo(it) }.path)
+        compose.waitForIdle()
+        fun at(name: String) = compose.onNodeWithText(name).fetchSemanticsNode().boundsInRoot.center.let { if (sideways) it.x else it.y }
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithContentDescription("Recently opened").performClick()
+        val seen = ArrayList<Pair<Float, Float>>()
+        for (k in 1..75) {
+            compose.mainClock.advanceTimeBy(16)
+            if (compose.onAllNodesWithText("r4").fetchSemanticsNodes().isNotEmpty()) seen += at("r1") to at("r4")
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        val (first, last) = at("r1") to at("r4")
+        val late = seen.first { (a, _) -> a - first < 12f }              // the first file has arrived…
+        assertTrue("the last one is still on its way: $late, ends at $last", late.second - last > 12f)
+        assertEquals("both in place", first to last, seen.last())
+        compose.onNodeWithContentDescription("Recently opened").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("r1").assertCountEquals(0)
+    }
+
+    @Test fun recentsFlyInOnTheTablet() = recentsFlyIn(sideways = true)
+
+    @Test @Config(qualifiers = "w451dp-h977dp-port-560dpi") fun recentsFlyInOnThePhone() = recentsFlyIn(sideways = false)
 
     @Test fun deleteAStar() {
         holdStar(ANATOMY)
