@@ -40,14 +40,15 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /*
- * Recently opened coming out of its arrow, in light, like a star's boxes: a line of light spreads from the arrow and
+ * A phone's Recently opened coming out of its arrow, in light, like a star's boxes (the tablet's just slides in: the
+ * user wants this on the phone only): a line of light spreads from the arrow and
  * unfolds into the panel, two lights run round the panel's edge and meet, and the files fly out of the arrow, turning,
  * one after another. Put away, it all goes back into the arrow. (No burst or sparks at the arrow: the user had them removed.)
  * Everything here is read only while placing or drawing, so nothing is rebuilt while it moves.
  */
 
-/** [up]: the panel is above its arrow (phone); otherwise to the left of it (tablet). [arrow]: the arrow's middle, in the panel's px. */
-class RecentMotion(open: Boolean, private val up: Boolean, private val arrow: Density.(Size) -> Offset) {
+/** [arrow]: the arrow's middle (just under the panel), in the panel's px. */
+class RecentMotion(open: Boolean, private val arrow: Density.(Size) -> Offset) {
     private val grow = Animatable(if (open) 1f else 0f)              // the panel: 0 in the arrow … 1 out (springs a little past it)
     private val clock = Animatable(if (open) 1f else 0f)             // the time the files have had, of FILES_MS; runs back when closing
     private val light = Animatable(1f)                               // the light's time, of LIGHT_MS (1: none)
@@ -113,8 +114,7 @@ class RecentMotion(open: Boolean, private val up: Boolean, private val arrow: De
         val spread = 1 - (1 - (g / 0.6f).coerceAtMost(1f)).pow(3)
         val thin = 3.dp.toPx(); val short = 10.dp.toPx()
         val open = part(g, 0.12f to 1f)
-        return if (up) Rect(mix(a.x - short, 0f, spread), mix(size.height - thin, 0f, open), mix(a.x + short, size.width, spread), size.height)
-        else Rect(mix(size.width - thin, 0f, open), mix(a.y - short, 0f, spread), size.width, mix(a.y + short, size.height, spread))
+        return Rect(mix(a.x - short, 0f, spread), mix(size.height - thin, 0f, open), mix(a.x + short, size.width, spread), size.height)
     }
 
     /** Two lights running round the edge from the arrow, one each way, until they meet on the far side. */
@@ -151,15 +151,14 @@ class RecentMotion(open: Boolean, private val up: Boolean, private val arrow: De
             if (at == null || box == null || !at.isAttached || !box.isAttached) { alpha = 0f; return@graphicsLayer }
             val a = arrow(Size(box.size.width.toFloat(), box.size.height.toFloat()))
             val d = a - box.localPositionOf(at, Offset(size.width / 2, size.height / 2))
-            val far = if (up) 0.8f else 0.25f                                                        // goes a little too far, and back (a row has less room)
-            val p = 1 + (1 + far) * (t - 1).pow(3) + far * (t - 1).pow(2)
+            val p = 1 + 1.8f * (t - 1).pow(3) + 0.8f * (t - 1).pow(2)                                // (goes a little too far, and back)
             translationX = d.x * (1 - p)
-            translationY = d.y * (1 - p) - if (up) abs(d.x) * sin(PI.toFloat() * t) * 0.08f else 0f  // (the covers in a slight arc)
+            translationY = d.y * (1 - p) - abs(d.x) * sin(PI.toFloat() * t) * 0.08f             // (in a slight arc)
             scaleX = 0.12f + 0.88f * p; scaleY = scaleX
             alpha = (t * 5).coerceAtMost(1f)
             cameraDistance = 14f
             rotationY = (1 - t).pow(2) * 120f * (if (d.x > 0) 1 else -1)
-            rotationZ = (1 - p) * (if (up) 38f * (if (d.x > 0) -1 else 1) else 16f * (if (d.y > 0) 1 else -1))
+            rotationZ = (1 - p) * 38f * (if (d.x > 0) -1 else 1)
         }
     }
 
@@ -167,7 +166,7 @@ class RecentMotion(open: Boolean, private val up: Boolean, private val arrow: De
     fun Modifier.settling(): Modifier = graphicsLayer {
         val t = since(120, 330)
         val p = 1 - (1 - t).pow(3)
-        alpha = t; if (up) translationY = (1 - p) * 16.dp.toPx() else translationX = (1 - p) * 40.dp.toPx()
+        alpha = t; translationY = (1 - p) * 16.dp.toPx()
     }
 
     private fun since(from: Int, ms: Int) = ((clock.value * FILES_MS - from) / ms).coerceIn(0f, 1f)

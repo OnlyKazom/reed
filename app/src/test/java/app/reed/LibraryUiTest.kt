@@ -60,7 +60,7 @@ class LibraryUiTest {
         compose.onNodeWithText("sample").assertExists()
     }
 
-    /** Recently opened comes out of its arrow and goes back; however it's tapped meanwhile, everything ends up where it is without animations. */
+    /** Recently opened comes and goes (sliding on a tablet, out of its arrow on a phone); however it's tapped meanwhile, everything ends up where it is without animations. */
     private fun recentsFlyIn() {
         val dir = TestSupport.createTempDir()
         val names = (1..7).map { "r$it" }

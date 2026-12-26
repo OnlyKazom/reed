@@ -6,6 +6,10 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -88,7 +92,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -762,33 +765,34 @@ private fun SearchResults(data: AppData, query: String, onOpen: (String) -> Unit
 
 // ====================================================================== recently opened
 
-/** The arrow on the right edge, and Recently opened coming out of it (tap the arrow: it stays, remembered; tap again: it goes). */
+/** The arrow on the right edge, and Recently opened sliding in beside it (tap the arrow: it stays, remembered; tap again: it goes). */
 @Composable
 private fun RecentSide(lib: Lib, recents: List<String>, pinned: Boolean, panelW: androidx.compose.ui.unit.Dp,
                        maxW: androidx.compose.ui.unit.Dp, maxH: androidx.compose.ui.unit.Dp, onPin: (Boolean) -> Unit) {
+    val shown = remember { Animatable(if (pinned) 1f else 0f) }
+    LaunchedEffect(pinned) {
+        if (lib.map.animate) shown.animateTo(if (pinned) 1f else 0f, tween(if (pinned) 240 else 200, easing = if (pinned) LinearOutSlowInEasing else FastOutLinearInEasing))
+        else shown.snapTo(if (pinned) 1f else 0f)
+    }
     val edgeW = 26.dp
-    val top = 76.dp
-    val motion = remember(maxH) { RecentMotion(pinned, up = false) { Offset(it.width + (edgeW / 2).toPx(), (maxH / 2 - top).toPx()) } }
-    val out by rememberUpdatedState(pinned)                         // (a tap while the screen changes still counts)
-    LaunchedEffect(motion, pinned) { motion.run(pinned, lib.map.animate) }
-    if (motion.visible) {
-        val tall = maxOf(150.dp, maxH - top - 14.dp)
-        Box(Modifier.offset(x = maxW - edgeW - panelW, y = top).width(panelW).height(tall)) {
-            RecentPanel(lib, recents, motion, with(motion) { Modifier.fillMaxSize().unfolding() })
+    if (shown.value > 0f) {
+        val tall = maxOf(150.dp, maxH - 76.dp - 14.dp)
+        Box(Modifier.offset(x = maxW - edgeW - panelW * shown.value, y = 76.dp).width(panelW).height(tall)) {
+            RecentPanel(lib, recents, Modifier.fillMaxSize())
         }
     }
     Canvas(Modifier.offset(x = maxW - edgeW, y = (maxH - 96.dp) / 2).size(edgeW, 96.dp)
         .semantics { contentDescription = "Recently opened" }
-        .pointerInput(Unit) { detectTapGestures { onPin(!out) } }) {
+        .pointerInput(pinned) { detectTapGestures { onPin(!pinned) } }) {
         val cx = size.width / 2; val cy = size.height / 2; val d = 5.dp.toPx()
-        val k = motion.turned                                        // ‹ while it's away (it comes from here), › while it's in, turning as it moves
+        val k = if (shown.value > 0.5f) 1 else -1              // ‹ while it's away (it comes from here), › while it's in
         val path = Path().apply { moveTo(cx - k * d / 2, cy - d * 1.6f); lineTo(cx + k * d / 2, cy); lineTo(cx - k * d / 2, cy + d * 1.6f) }
         drawPath(path, Color.White, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
 @Composable
-private fun RecentPanel(lib: Lib, recents: List<String>, motion: RecentMotion, modifier: Modifier) {
+private fun RecentPanel(lib: Lib, recents: List<String>, modifier: Modifier) {
     val data = lib.data
     val store = data.store
     val list = recents.filter { File(it).exists() }
@@ -796,17 +800,17 @@ private fun RecentPanel(lib: Lib, recents: List<String>, motion: RecentMotion, m
     for (f in store.folders) for (p in store.files(f)) where.getOrPut(p) { mutableListOf() } += f.name
     Column(modifier.clip(RoundedCornerShape(14.dp)).background(Space.night)     // solid: the boxes behind mustn't show through
         .nightBox(14.dp).padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 10.dp)) {
-        Row(with(motion) { Modifier.settling() }, verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Recently opened", style = Reed.heading, modifier = Modifier.weight(1f))
             if (list.isNotEmpty()) Text("Clear", style = Reed.small, modifier = Modifier.clip(RoundedCornerShape(8.dp))
                 .clickable { lib.dialog(LibDialog.ClearRecents) }.padding(horizontal = 10.dp, vertical = 6.dp))
         }
-        Text("Long-press a file and drag it onto a star to file it", style = Reed.small, modifier = with(motion) { Modifier.settling() })
+        Text("Long-press a file and drag it onto a star to file it", style = Reed.small)
         Gap(8.dp)
         if (list.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Text("Files you open will show up here.", style = Reed.small) }
         else LazyColumn(Modifier.weight(1f)) {
-            itemsIndexed(list, key = { _, p -> p }) { i, p ->
-                Row(with(motion) { Modifier.flying(i) }.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(10.dp))
+            items(list, key = { it }) { p ->
+                Row(Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(10.dp))
                     .dragSource(lib.drag, onHold = { lib.recentMenu(p, lib.drag.pos) }) { DragItem.File(p, null, Formats.displayName(p)) }
                     .clickable { lib.open(p) }, verticalAlignment = Alignment.CenterVertically) {
                     Thumb(p, Modifier.padding(start = 6.dp).size(34.dp, 46.dp))
@@ -820,7 +824,7 @@ private fun RecentPanel(lib: Lib, recents: List<String>, motion: RecentMotion, m
             }
         }
         Gap(8.dp)
-        Row(with(motion) { Modifier.settling() }.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(Reed.field).clickable { lib.openFile() },
+        Row(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(Reed.field).clickable { lib.openFile() },
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Icon(ReedIcons.get("file"), null, Modifier.size(18.dp), tint = Reed.text)
             Spacer(Modifier.width(8.dp)); Text("Open a file…", style = Reed.body)
@@ -835,7 +839,7 @@ private fun RecentPanel(lib: Lib, recents: List<String>, motion: RecentMotion, m
 @Composable
 private fun BoxScope.RecentStrip(lib: Lib, recents: List<String>, pinned: Boolean, onPin: (Boolean) -> Unit) {
     val arrowH = 30.dp
-    val motion = remember { RecentMotion(pinned, up = true) { Offset(it.width / 2, it.height + (arrowH / 2).toPx()) } }
+    val motion = remember { RecentMotion(pinned) { Offset(it.width / 2, it.height + (arrowH / 2).toPx()) } }
     val out by rememberUpdatedState(pinned)                         // (a tap while the screen changes still counts)
     LaunchedEffect(pinned) { motion.run(pinned, lib.map.animate) }
     val data = lib.data
