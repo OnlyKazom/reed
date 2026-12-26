@@ -161,7 +161,7 @@ class PageViewTest {
         view.open(DocInfo("/no/such/book.pdf", List(4300) { floatArrayOf(600f, 800f) }, "", emptyList(), false))
         view.setPosition(4200, 0.5f)
         view.zoomTo(100f)                                  // (as far in as it goes)
-        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)   // not a palm (the clock starts near 0)
         downTime = SystemClock.uptimeMillis()
         finger(MotionEvent.ACTION_DOWN, 1200f, 1200f)
         finger(MotionEvent.ACTION_MOVE, 1200f, 1100f)       // past the point where it counts as a drag
