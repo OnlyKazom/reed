@@ -7,13 +7,13 @@ import os
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QModelIndex, QObject, QPersistentModelIndex, QPropertyAnimation, QTimer,
                             QPoint, QRect, QRectF, QSize, Qt, QVariantAnimation, Signal)
-from PySide6.QtGui import QAction, QColor, QCursor, QIntValidator, QKeySequence, QPainter, QPainterPath
+from PySide6.QtGui import QAction, QColor, QCursor, QIntValidator, QKeySequence, QPainter, QPainterPath, QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QScrollArea,
                                QScrollBar, QToolButton, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget)
 
 from reed import icons, outline, theme, translate
-from reed.frames import Frame, Menu, blurred, glass_rim
+from reed.frames import Frame, Menu, blurred, draw_exact, glass_rim
 from reed.formats import default_fit, display_name
 from reed.pdfcanvas import PdfCanvas
 from reed.renderclient import RenderClient
@@ -184,6 +184,37 @@ class ContentsTree(QTreeWidget):
         self.setItemDelegate(outline.Items(self))                 # white titles with a black outline
         self.viewport().setMouseTracking(True)
         self.verticalScrollBar().valueChanged.connect(self._update_hover)
+        self._changes = 0            # counts every change to what the list shows
+        self._picture = (None, None)     # (what it was painted for, the list painted)
+        model = self.model()
+        for signal in (model.dataChanged, model.layoutChanged, model.modelReset, model.rowsInserted, model.rowsRemoved,
+                       self.expanded, self.collapsed):
+            signal.connect(self._changed)
+
+    def _changed(self, *_):
+        self._changes += 1
+
+    def changeEvent(self, event):
+        self._changed()                  # (fonts, colours, …)
+        super().changeEvent(event)
+
+    def paintEvent(self, event):
+        """The rows are painted into a picture, painted again only when they change: the glass behind them is
+        repainted all the time while the page scrolls."""
+        vp, dpr = self.viewport(), self.devicePixelRatioF()
+        self.executeDelayedItemsLayout()
+        now = (self._changes, vp.size(), dpr, self.verticalScrollBar().value(), QModelIndex(self._hover),
+               self.header().sectionSize(0), self.header().sectionSize(1), self.isActiveWindow())
+        if self._picture[0] != now:
+            pm = QPixmap(vp.size() * dpr)
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.transparent)
+            p = QPainter(pm)
+            p.setFont(vp.font())
+            self.drawTree(p, QRegion(vp.rect()))
+            p.end()
+            self._picture = (now, pm)
+        draw_exact(QPainter(vp), self._picture[1], dpr)
 
     def _update_hover(self, *_):
         pos = self.viewport().mapFromGlobal(QCursor.pos())

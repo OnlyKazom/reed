@@ -7,7 +7,7 @@ from PySide6.QtGui import QAction, QKeySequence, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QProgressBar, QStackedWidget, QVBoxLayout, QWidget)
 
-from reed import convert, icons, theme
+from reed import anim, convert, icons, theme
 from reed.frames import NightFrame
 from reed.formats import display_name, needs_conversion
 from reed.help import HelpOverlay
@@ -319,6 +319,7 @@ def main() -> int:
     QApplication.setDesktopFileName("reed")
     app = QApplication(sys.argv)
     theme.apply(app)
+    anim.smooth(app)
     from reed.tooltip import TipFilter
     app.installEventFilter(TipFilter(app))       # hover labels in reed's own look
     win = MainWindow()

@@ -8,6 +8,7 @@ rendering is shown stretched (or a blank sheet on first view).
 import bisect
 import ctypes
 import gc
+import itertools
 import math
 import unicodedata
 from collections import Counter, OrderedDict
@@ -15,10 +16,11 @@ from collections import Counter, OrderedDict
 from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation, QRect, QRectF, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter, QPainterPath, QPen, QPixmap,
-                           QClipboard)
+                           QClipboard, QRegion)
 from PySide6.QtWidgets import QAbstractScrollArea, QFrame
 
-from reed import outline, theme
+from reed import anim, outline, theme
+from reed.frames import draw_exact
 
 
 GAP = 18            # vertical space between pages (px)
@@ -147,6 +149,30 @@ class PageText:
         return rects
 
 
+class PageRects:
+    """Where every page is, in canvas pixels, at one zoom. Each is worked out when it's asked for, so zooming
+    a book of thousands of pages costs no more than zooming a short one."""
+
+    def __init__(self, shown=(), heights=(), zoom=1.0, content_w=0.0, top=0.0):
+        self.shown, self.heights = shown, heights     # page sizes; heights[i]: of all the pages before i together
+        self.zoom, self.content_w, self.first_top = zoom, content_w, top
+
+    def __len__(self):
+        return len(self.shown)
+
+    def top(self, i):
+        return self.first_top + self.heights[i] * self.zoom + i * GAP
+
+    def __getitem__(self, i):
+        w, h = self.shown[i]                          # (past the end: IndexError, which also ends a for loop)
+        pw = w * self.zoom
+        return QRectF((self.content_w - pw) / 2, self.top(i), pw, h * self.zoom)
+
+    def at(self, y):
+        """The page at height y (or the last one above it)."""
+        return min(max(bisect.bisect_right(range(len(self)), y, key=self.top) - 1, 0), len(self) - 1)
+
+
 class PdfCanvas(QAbstractScrollArea):
     pageChanged = Signal(int)        # 0-based page nearest the top of the view
     zoomChanged = Signal(float)
@@ -167,7 +193,8 @@ class PdfCanvas(QAbstractScrollArea):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setContextMenuPolicy(Qt.PreventContextMenu)     # the right button selects/pans like the left
         self.viewport().setMouseTracking(True)
-        self.viewport().setAutoFillBackground(False)     # the reader's black shows through
+        # it paints all of itself (pages on black), so Qt doesn't paint the reader and the starry sky behind it too
+        self.viewport().setAttribute(Qt.WA_OpaquePaintEvent)
         self.viewport().setCursor(Qt.OpenHandCursor)
 
         self.path = None
@@ -177,13 +204,15 @@ class PdfCanvas(QAbstractScrollArea):
         self._sizes = []         # page sizes in points
         self._k = []             # per page: how much it's scaled so that every page shows as wide as most are
         self._shown = []         # page sizes in points after that scaling (what the layout works with)
-        self._rects = []         # page rects in canvas pixels
-        self._tops = []
+        self._heights = []       # per page: the heights of all pages before it, added up (points)
+        self._max_h = 0          # the tallest page's height (points)
+        self._rects = PageRects()    # page rects in canvas pixels
         self._zoom = 1.0
         self._fit = "width"      # "width", "page" or None (free zoom)
         self._cache = OrderedDict()   # page -> (key, QPixmap)            whole page
         self._cache_pixels = 0
-        self._detail = {}             # page -> (key, QRectF clip in points, QPixmap)   visible region, deep zoom
+        self._detail = {}             # page -> (key, QRectF clip in points, QPixmap, (x, y) of its corner on the
+                                      # page in its own pixels)                        visible region, deep zoom
         self._text = {}               # page -> PageText (arrives from the worker)
         self._links = {}              # page -> [link dict]
         self._last_want = self._last_text = None
@@ -206,10 +235,9 @@ class PdfCanvas(QAbstractScrollArea):
         self._scroll_anim = QPropertyAnimation(self.verticalScrollBar(), b"value", self)
         self._scroll_anim.setDuration(170)
         self._scroll_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._autoscroll = QTimer(self, interval=16)
-        self._autoscroll.timeout.connect(self._do_autoscroll)
-        self._kinetic = QTimer(self, interval=16)
-        self._kinetic.timeout.connect(self._do_kinetic)
+        self._autoscroll = anim.FrameTimer(self, self._do_autoscroll)
+        self._kinetic = anim.FrameTimer(self, self._do_kinetic)
+        self._carry = QPointF()       # the part of a pixel the last glide step couldn't scroll by
         self._velocity = QPointF()
         self._flip = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=FLIP_MS,
                                        easingCurve=QEasingCurve.OutCubic)
@@ -233,6 +261,8 @@ class PdfCanvas(QAbstractScrollArea):
         common = Counter(round(w, 1) for w, _ in self._sizes).most_common(1)[0][0]
         self._k = [common / w for w, _ in self._sizes]
         self._shown = [(common, h * k) for (_, h), k in zip(self._sizes, self._k)]
+        self._heights = list(itertools.accumulate((h for _, h in self._shown[:-1]), initial=0.0))
+        self._max_h = max(h for _, h in self._shown)
         self._fit = "width"
         self._relayout()
         self.verticalScrollBar().setValue(0)
@@ -245,7 +275,7 @@ class PdfCanvas(QAbstractScrollArea):
         if self.path is not None:
             self.client.send({"op": "close", "path": self.path})
         self.path = None
-        self._sizes, self._k, self._shown, self._rects, self._tops = [], [], [], [], []
+        self._sizes, self._k, self._shown, self._heights, self._rects = [], [], [], [], PageRects()
         self._cache.clear()
         self._cache_pixels = 0
         self._detail.clear()
@@ -293,23 +323,16 @@ class PdfCanvas(QAbstractScrollArea):
             self.horizontalScrollBar().setRange(0, 0)
             return
         max_w = self._shown[0][0]                     # (all pages show equally wide)
-        max_h = max(h for w, h in self._shown)
         if self._fit == "width":
             self._zoom = self._width_zoom()
         elif self._fit == "page":
-            self._zoom = min((vw - 2 * MARGIN) / max_w, (vh - 2 * GAP) / max_h, self._max_fit)
+            self._zoom = min((vw - 2 * MARGIN) / max_w, (vh - 2 * GAP) / self._max_h, self._max_fit)
         self._zoom = min(max(self._zoom, MIN_ZOOM), MAX_ZOOM)
         z = self._zoom
         content_w = max(vw, max_w * z + 2 * MARGIN)
-        self._rects, self._tops = [], []
         # pages shorter than the view get room above/below, so the first and last can sit centred too
-        y = max(GAP, (vh - self._shown[0][1] * z) / 2)
-        for w, h in self._shown:
-            pw, ph = w * z, h * z
-            self._rects.append(QRectF((content_w - pw) / 2, y, pw, ph))
-            self._tops.append(y)
-            y += ph + GAP
-        content_h = y - GAP + max(GAP, (vh - self._shown[-1][1] * z) / 2)
+        self._rects = PageRects(self._shown, self._heights, z, content_w, max(GAP, (vh - self._shown[0][1] * z) / 2))
+        content_h = self._rects[len(self._rects) - 1].bottom() + max(GAP, (vh - self._shown[-1][1] * z) / 2)
         vsb, hsb = self.verticalScrollBar(), self.horizontalScrollBar()
         vsb.setRange(0, max(0, math.ceil(content_h - vh)))
         vsb.setPageStep(vh)
@@ -327,7 +350,7 @@ class PdfCanvas(QAbstractScrollArea):
         return min(max(z, MIN_ZOOM), MAX_ZOOM)
 
     def _page_at_y(self, y: float) -> int:
-        return min(max(bisect.bisect_right(self._tops, y) - 1, 0), len(self._tops) - 1)
+        return self._rects.at(y)
 
     def position(self):
         """Scroll position as (page, fraction of page height) — zoom independent."""
@@ -573,9 +596,16 @@ class PdfCanvas(QAbstractScrollArea):
 
     def paintEvent(self, event):
         p = QPainter(self.viewport())
+        pages = self._visible_pages()
+        black = QRegion(event.rect())                # around the pages (they paint all of their own rectangles)
+        ox, oy = self.horizontalScrollBar().value(), self.verticalScrollBar().value()
+        for i in pages:
+            black -= QRegion(self._rects[i].translated(-ox, -oy).toAlignedRect().adjusted(2, 2, -2, -2))
+        for rect in black:
+            p.fillRect(rect, Qt.black)
         if not self._rects:
             return
-        self._draw_pages(p, self._visible_pages())
+        self._draw_pages(p, pages)
         self._paint_handles(p)
         self._schedule_wants()
 
@@ -602,24 +632,29 @@ class PdfCanvas(QAbstractScrollArea):
         paper = QColor(36, 38, 46) if self.night else QColor(250, 250, 248)
         for i in pages:
             r = self._rects[i].translated(-ox, -oy)
-            for k, a in ((6, 18), (3, 30), (1, 50)):     # soft shadow
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(0, 0, 0, a))
-                p.drawRoundedRect(r.adjusted(-k, -k + 2, k, k + 2), k + 2, k + 2)
             cached = self._cache.get(i)
             if cached is not None:
                 self._cache.move_to_end(i)
                 if not self._detail_ok(i):       # else the sharp detail below covers all of it that's in view
-                    p.drawPixmap(r, cached[1], QRectF(cached[1].rect()))
+                    self._draw_picture(p, i, r, cached[1], cached[0][0], (0, 0), r)
             else:
                 p.fillRect(r, paper)
                 outline.text(p, r, Qt.AlignCenter, "Loading…")
             detail = self._detail.get(i)
             if detail is not None and detail[0][1] == self.night:
-                z, clip, pm = self.page_scale(i), detail[1], detail[2]
+                z, clip = self.page_scale(i), detail[1]
                 target = QRectF(r.left() + clip.left() * z, r.top() + clip.top() * z, clip.width() * z, clip.height() * z)
-                p.drawPixmap(target, pm, QRectF(pm.rect()))
+                self._draw_picture(p, i, r, detail[2], detail[0][0], detail[3], target)
             self._paint_overlays(p, i, r)
+
+    def _draw_picture(self, p: QPainter, i, r: QRectF, pm: QPixmap, scale, at, target: QRectF):
+        """A rendering of (part of) page i, whose page is at r. Made for just this zoom: its pixels go one to one
+        on the screen's (fast, and the sharpest text; at = its corner on the page). Otherwise stretched to target."""
+        dpr, m = self.devicePixelRatioF(), p.deviceTransform()
+        if scale != self._scale(i) or abs(m.m11() - dpr) > 1e-6 or abs(pm.width() - target.width() * dpr) > 2:
+            p.drawPixmap(target, pm, QRectF(pm.rect()))
+            return
+        draw_exact(p, pm, dpr, round(r.left() * dpr) + at[0], round(r.top() * dpr) + at[1])
 
     def _paint_handles(self, p: QPainter):
         """A slim bar with a round grip at each end of the selected text; drag one to change the selection."""
@@ -740,7 +775,7 @@ class PdfCanvas(QAbstractScrollArea):
                 return       # we already have this page at the current zoom
         elif key != self._cache_key(i):
             return           # a detail for a zoom level we've already left
-        img = QImage(msg["samples"], msg["w"], msg["h"], msg["stride"], QImage.Format_RGB888).copy()
+        img = msg["image"]
         if self.night:
             img.invertPixels()
             painter = QPainter(img)
@@ -752,7 +787,7 @@ class PdfCanvas(QAbstractScrollArea):
         pm = QPixmap.fromImage(img)
         if clip is not None:
             x0, y0, x1, y1 = clip
-            self._detail[i] = (key, QRectF(x0, y0, x1 - x0, y1 - y0), pm)
+            self._detail[i] = (key, QRectF(x0, y0, x1 - x0, y1 - y0), pm, (msg["x"], msg["y"]))
             self.viewport().update()
             return
         old = self._cache.pop(i, None)
@@ -1099,13 +1134,12 @@ class PdfCanvas(QAbstractScrollArea):
             self._sel = (self._sel[0], target)
             self.viewport().update()
 
-    def _do_autoscroll(self):
+    def _do_autoscroll(self, frames):
         drag = self._drag
         if not drag or drag.get("mode") != "select" or not drag.get("edge"):
             self._autoscroll.stop()
             return
-        vsb = self.verticalScrollBar()
-        vsb.setValue(vsb.value() + round(drag["edge"] * 0.6))
+        self._glide(0, drag["edge"] * 0.6 * frames)
         self._extend_selection(drag["pos"])
 
     def mouseReleaseEvent(self, event):
@@ -1126,7 +1160,7 @@ class PdfCanvas(QAbstractScrollArea):
             trail = drag["trail"]
             if len(trail) >= 2 and event.timestamp() - trail[-1][0] < 60:
                 dt = max(trail[-1][0] - trail[0][0], 10)
-                v = (trail[-1][1] - trail[0][1]) / dt * 16    # px per frame
+                v = (trail[-1][1] - trail[0][1]) / dt * anim.FRAME    # px per frame
                 speed = math.hypot(v.x(), v.y())
                 if speed > 90:
                     v *= 90 / speed
@@ -1135,14 +1169,20 @@ class PdfCanvas(QAbstractScrollArea):
                     self._kinetic.start()
         self.mouseMoveEvent(event)        # refresh cursor shape
 
-    def _do_kinetic(self):
-        self._velocity *= 0.93
+    def _glide(self, dx, dy):
+        """Scroll by part of a pixel if need be: what's left over is kept for the next step."""
+        d = self._carry + QPointF(dx, dy)
+        x, y = round(d.x()), round(d.y())
+        self._carry = QPointF(d.x() - x, d.y() - y)
+        self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() + x)
+        self.verticalScrollBar().setValue(self.verticalScrollBar().value() + y)
+
+    def _do_kinetic(self, frames):
+        self._velocity *= 0.93 ** frames
         if self._velocity.manhattanLength() < 0.5:
             self._kinetic.stop()
             return
-        hsb, vsb = self.horizontalScrollBar(), self.verticalScrollBar()
-        hsb.setValue(round(hsb.value() - self._velocity.x()))
-        vsb.setValue(round(vsb.value() - self._velocity.y()))
+        self._glide(-self._velocity.x() * frames, -self._velocity.y() * frames)
 
     def _follow_link(self, link):
         if link.get("kind") == LINK_URI and link.get("uri"):

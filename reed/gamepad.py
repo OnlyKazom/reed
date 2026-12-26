@@ -23,6 +23,7 @@ from PySide6.QtCore import QFileSystemWatcher, QObject, QPointF, QSocketNotifier
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMenu
 
+from reed import anim
 from reed.screenkeys import ScreenKeys, editable
 
 try:
@@ -84,7 +85,7 @@ class Gamepad(QObject):
         self._carry = [0.0] * 6                          # sub-pixel leftovers: pointer x y, scroll x y, wheel x y
         self._nav_at = 0.0
         self._last = time.monotonic()
-        self._tick = QTimer(self, interval=16)
+        self._tick = QTimer(self, interval=anim.tick_ms)
         self._tick.timeout.connect(self._step)
         QGuiApplication.instance().applicationStateChanged.connect(lambda _: self._active() or self._let_go())
         QApplication.instance().focusChanged.connect(self._focus_changed)

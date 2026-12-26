@@ -12,7 +12,7 @@ import zlib
 from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFrame, QMenu
 
 from reed import theme
@@ -93,6 +93,16 @@ def blurred(img: QImage, radius: float) -> QImage:
     im = Image.frombuffer("RGBA", (img.width(), img.height()), bytes(img.constBits()), "raw", "RGBA", img.bytesPerLine(), 1)
     im = im.filter(ImageFilter.GaussianBlur(radius=radius))
     return QImage(im.tobytes(), img.width(), img.height(), 4 * img.width(), QImage.Format_RGBA8888).copy()
+
+
+def draw_exact(p: QPainter, pm: QPixmap, dpr: float, x: int = 0, y: int = 0):
+    """pm's pixels one to one on the screen's, its corner at x, y (in screen pixels) from p's own corner: a plain
+    copy, many times faster than letting Qt scale it (which it does on a 120 % screen even at the right size)."""
+    pm.setDevicePixelRatio(1.0)
+    p.save()
+    p.scale(1 / dpr, 1 / dpr)
+    p.drawPixmap(x, y, pm)
+    p.restore()
 
 
 def paint(widget, kind: str):

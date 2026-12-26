@@ -20,7 +20,7 @@ from PySide6.QtCore import QEvent, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from reed import pdfcanvas, theme
+from reed import pdfcanvas, renderworker, theme
 from reed.app import MainWindow
 
 app = QApplication.instance() or QApplication([])
@@ -383,6 +383,67 @@ class ReaderTest(unittest.TestCase):
         finally:
             translate.open_url = real
         self.assertTrue(self.canvas.has_selection())
+
+    def test_a_page_is_shown_pixel_for_pixel(self):
+        """Not resampled: what's on screen is exactly what MuPDF drew (so text is as sharp as it can be)."""
+        path = make_pdf("exact.pdf", [(595.304, 841.89)] * 2, text={0: "sharp little letters"})
+        for cap in (8_000_000, 100_000):                     # as a whole page, and as a deep zoom's detail
+            with mock.patch.object(pdfcanvas, "BASE_PIXELS", cap):
+                self.win.open_pdf(path)
+                settle(3000, lambda: self.canvas._last_want == ((), (0,)))
+                self.canvas.verticalScrollBar().setValue(37)
+                settle(300)
+                shown = self.canvas.viewport().grab().toImage()
+                scale, r = self.canvas._scale(0), self.canvas._rects[0]
+                x0, y0 = round(r.left()), round(r.top() - 37)
+                pix = pymupdf.open(path)[0].get_pixmap(matrix=pymupdf.Matrix(scale, scale))
+                differ = sum(shown.pixelColor(x0 + x, y).getRgb()[:3] != pix.pixel(x, y - y0)
+                             for x in range(100, 500, 2) for y in range(60, 200, 2))
+                self.assertEqual(differ, 0)
+                self.win.show_library()
+                settle(100)
+
+    def test_every_page_has_its_size_without_being_loaded(self):
+        """Rotated and cropped pages too: the quick way gives what loading each page gives."""
+        doc = pymupdf.open()
+        for k in range(4):
+            doc.new_page(width=300 + k, height=500)
+        doc[1].set_rotation(90)
+        doc[2].set_cropbox(pymupdf.Rect(10, 20, 200, 300))
+        doc[3].set_rotation(270)
+        doc[3].set_cropbox(pymupdf.Rect(10, 20, 200, 300))
+        for (w, h), page in zip(renderworker.page_sizes(doc), doc):
+            self.assertAlmostEqual(w, page.rect.width, 2)
+            self.assertAlmostEqual(h, page.rect.height, 2)
+
+    def test_a_crashed_worker_is_replaced_and_the_page_comes_back(self):
+        self.win.open_pdf(make_pdf("crash.pdf", [(400, 600)] * 3))
+        settle(2000, lambda: self.canvas._fresh(0))
+        old = self.reader.client._proc
+        old.kill()
+        settle(3000, lambda: self.reader.client._proc is not old)
+        self.assertIsNot(self.reader.client._proc, old)
+        self.canvas.go_to_page(2)
+        self.canvas._cache.clear()
+        settle(5000, lambda: 2 in self.canvas._cache)
+        self.assertIn(2, self.canvas._cache)
+
+    def test_the_contents_list_shows_changes_though_its_rows_are_kept_as_a_picture(self):
+        self.win.open_pdf(make_pdf("toc.pdf", [(400, 600)] * 4, toc=[[1, "One", 1], [2, "Inside", 2], [1, "Two", 3]]))
+        self.reader.toggle_toc()
+        settle(400)
+        tree = self.reader.toc
+
+        def look():
+            settle(30)
+            return tree.viewport().grab().toImage()
+        first = look()
+        self.assertEqual(first, look())
+        tree.topLevelItem(0).setExpanded(not tree.topLevelItem(0).isExpanded())
+        folded = look()
+        self.assertNotEqual(first, folded)
+        tree.topLevelItem(1).setText(0, "Renamed")
+        self.assertNotEqual(folded, look())
 
     def test_deep_zoom_image_lasts_while_scrolling(self):
         """An A4 page 595.304 pt wide: its sharp image, asked for in rounded points, still covers the page's edge

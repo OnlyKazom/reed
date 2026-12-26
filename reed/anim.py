@@ -2,15 +2,57 @@
 
 The library rebuilds its widgets after every change, so an animation that should outlive that
 (a check mark appearing, a progress bar filling) keeps its state here, keyed by file path or group id.
+
+Also here: how often things move. Qt's animations and reed's own timers run at the screen's refresh rate
+(smooth(); Qt's own rate is a fixed 60 a second, which looks jerky on a 144 or 180 Hz screen).
 """
+import ctypes
 import math
 import time
+
+from PySide6.QtCore import QTimer
+
+FRAME = 16               # ms: speeds "per frame" are for frames this long, however often the screen refreshes
+tick_ms = FRAME          # how often things actually move (smooth() sets it)
 
 CHECK_IN_MS = 620        # a check mark drawing itself in
 CHECK_OUT_MS = 260       # …and fading away when removed
 
 _checks = {}             # path -> (start time, done)
 bars = {}                # group id -> (fill shown, visibility shown) — where its progress bar last was
+
+
+def smooth(app):
+    """Move things as often as the fastest screen refreshes. Qt has no public way to say so to its animations;
+    if a future Qt no longer has this private one, they simply stay at 60 a second."""
+    global tick_ms
+    tick_ms = min(FRAME, max(5, int(1000 / max(60.0, *(s.refreshRate() for s in app.screens())))))
+    try:
+        qt = ctypes.CDLL("libQt6Core.so.6")
+        clock, set_interval = qt._ZN13QUnifiedTimer8instanceEv, qt._ZN13QUnifiedTimer17setTimingIntervalEi
+        clock.restype, clock.argtypes = ctypes.c_void_p, []
+        set_interval.restype, set_interval.argtypes = None, [ctypes.c_void_p, ctypes.c_int]
+        set_interval(clock(), tick_ms)
+    except (OSError, AttributeError):
+        pass
+
+
+class FrameTimer(QTimer):
+    """Calls step(frames) while it runs: frames = the time since the last call, in frames of FRAME ms."""
+
+    def __init__(self, parent, step):
+        super().__init__(parent, interval=tick_ms)
+        self._step, self._last = step, 0.0
+        self.timeout.connect(self._tick)
+
+    def start(self):
+        self._last = now_ms()
+        super().start()
+
+    def _tick(self):
+        now = now_ms()
+        frames, self._last = min((now - self._last) / FRAME, 3.0), now
+        self._step(frames)
 
 
 def now_ms() -> float:

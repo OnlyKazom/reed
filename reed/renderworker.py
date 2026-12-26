@@ -5,13 +5,17 @@ process. The window sends small request dicts over a pipe and gets results back:
 
   open    {path, password}            → opened {path, ok, needs_pass, error, sizes, toc, title, reflowable}
   want    {path, items: [[page, scale, clip]], visible: [page]}
-                                      → rendered {path, page, scale, clip, w, h, stride, samples}  (one per item)
-                                        clip is None for a whole page, or (x0, y0, x1, y1) in page points
+                                      → rendered {path, page, scale, clip, x, y, picture}  (one per item)
+                                        clip is None for a whole page, or (x0, y0, x1, y1) in page points;
+                                        x, y: where the picture starts on the page, in its own pixels
   text    {path, pages}               → text {path, page, chars, links}                      (one per page)
   search  {path, sid, query, page, forward}
                                       → searching {sid, page} … then found {sid, page, rects} / notfound {sid}
-  thumb   {path, width}               → thumb {path, ok, w, h, stride, samples}
+  thumb   {path, width}               → thumb {path, ok, picture}
   close   {path}
+
+"picture": the reply is followed by the picture's raw bytes (w × h, RGB, stride bytes a row); the window's side
+(renderclient) turns them into msg["image"].
 
 "want" and "text" *replace* the previous request, so when you zoom or scroll on,
 pages that are no longer needed are simply never rendered. Renders go first,
@@ -26,6 +30,7 @@ import time
 from collections import OrderedDict
 
 import pymupdf
+from pymupdf import mupdf
 
 MAX_PAGE_PIXELS = 24_000_000
 SEARCH_STEP = 8          # pages searched before checking for more urgent work
@@ -132,6 +137,24 @@ def contents(doc: pymupdf.Document, sizes):
     return out
 
 
+def page_sizes(doc: pymupdf.Document):
+    """Every page's (width, height) in points, as displayed (rotated). In a PDF they're read straight from the page
+    entries: loading each page just to measure it (its links, annotations…) took seconds in big books."""
+    if not doc.is_pdf:
+        return [(page.rect.width, page.rect.height) for page in doc]
+    pdf, sizes = pymupdf._as_pdf_document(doc), []
+    for i in range(doc.page_count):
+        try:
+            box, ctm = mupdf.FzRect(), mupdf.FzMatrix()
+            mupdf.pdf_page_obj_transform(mupdf.pdf_lookup_page_obj(pdf, i), box, ctm)
+            r = mupdf.fz_transform_rect(box, ctm)
+            sizes.append((r.x1 - r.x0, r.y1 - r.y0))
+        except Exception:                       # (a damaged page entry)
+            r = doc[i].rect
+            sizes.append((r.width, r.height))
+    return sizes
+
+
 def page_links(page: pymupdf.Page):
     mat = page.rotation_matrix if page.rotation else None
     links = []
@@ -226,10 +249,7 @@ class Worker:
             if doc.is_reflowable:        # every page has the layout's size
                 sizes = [(REFLOW_RECT.width, REFLOW_RECT.height)] * doc.page_count
             else:
-                sizes = []
-                for i in range(doc.page_count):
-                    r = doc[i].rect
-                    sizes.append((r.width, r.height))
+                sizes = page_sizes(doc)
             reply.update(ok=True, sizes=sizes, toc=contents(doc, sizes), reflowable=doc.is_reflowable,
                          title=(doc.metadata or {}).get("title") or "")
         except Exception as exc:
@@ -255,8 +275,13 @@ class Worker:
             return
         if rss_mb() - before > HEAVY_PAGE_MB:
             self.heavy.add((path, pno))
-        self.conn.send({"op": "rendered", "path": path, "page": pno, "scale": scale, "clip": clip, "w": pix.width,
-                        "h": pix.height, "stride": pix.stride, "samples": bytes(pix.samples)})
+        self.send_picture({"op": "rendered", "path": path, "page": pno, "scale": scale, "clip": clip,
+                           "x": pix.x, "y": pix.y}, pix)
+
+    def send_picture(self, msg, pix):
+        """msg, then pix's bytes on their own (the window's reader thread takes them in without holding it up)."""
+        self.conn.send(dict(msg, w=pix.width, h=pix.height, stride=pix.stride, picture=True))
+        self.conn.send_bytes(pix.samples_mv)
 
     def text_one(self):
         path, pno = self.texts.pop(0)
@@ -305,17 +330,20 @@ class Worker:
 
     def thumb_one(self):
         msg = self.thumbs.pop(0)
-        reply = {"op": "thumb", "path": msg["path"], "ok": False}
+        reply, pix = {"op": "thumb", "path": msg["path"], "ok": False}, None
         try:
             with open_fast(msg["path"]) as doc:
                 if not doc.needs_pass and doc.page_count:
                     page = doc[0]
                     s = msg.get("width", 180) / page.rect.width
                     pix = page.get_pixmap(matrix=pymupdf.Matrix(s, s), alpha=False)
-                    reply.update(ok=True, w=pix.width, h=pix.height, stride=pix.stride, samples=bytes(pix.samples))
+                    reply["ok"] = True
         except Exception:
             pass
-        self.conn.send(reply)
+        if reply["ok"]:
+            self.send_picture(reply, pix)
+        else:
+            self.conn.send(reply)
 
     def run(self):
         while True:

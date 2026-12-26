@@ -1,9 +1,10 @@
 """First-page thumbnails, cached on disk and generated in a background worker process."""
 import hashlib
 import os
+from functools import lru_cache
 
 from PySide6.QtCore import QObject, QRectF, QStandardPaths, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from reed import convert, outline
@@ -104,13 +105,19 @@ class Thumbnails(QObject):
         path = self._src.pop(msg["path"], msg["path"])
         pm = QPixmap()
         if msg["ok"]:
-            img = QImage(msg["samples"], msg["w"], msg["h"], msg["stride"], QImage.Format_RGB888).copy()
+            img = msg["image"]
             pm = QPixmap.fromImage(img)
             f = self._file(path)
             if f:
                 pm.save(f, "PNG")
         self.memory[path] = pm       # a null pixmap means "unreadable", so we don't keep retrying
         self.ready.emit(path)
+
+
+@lru_cache(maxsize=512)
+def _shrunk(pm: QPixmap, w: int, h: int) -> QPixmap:
+    """pm made w × h with every pixel of it counted (a painter skips most of them when shrinking this much: speckles)."""
+    return pm.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
 
 
 def paint_thumb(p: QPainter, box: QRectF, pm):
@@ -128,6 +135,10 @@ def paint_thumb(p: QPainter, box: QRectF, pm):
     p.setBrush(QColor(0, 0, 0, 60))
     p.drawRoundedRect(target.adjusted(-1, 0, 1, 2), 3, 3)
     if pm is not None and not pm.isNull():
+        k = p.deviceTransform().m11()                   # screen pixels per px here (the box's zoom, the screen's scale)
+        w, h = max(1, round(target.width() * k)), max(1, round(target.height() * k))
+        if w < pm.width():
+            pm = _shrunk(pm, w, h)
         p.drawPixmap(target, pm, QRectF(pm.rect()))
     else:
         p.setBrush(QColor(226, 220, 208))
