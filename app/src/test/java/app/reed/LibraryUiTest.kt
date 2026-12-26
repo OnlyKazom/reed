@@ -60,33 +60,43 @@ class LibraryUiTest {
         compose.onNodeWithText("sample").assertExists()
     }
 
-    /** Recently opened's files come in one after another, then stay put; tapped again, it's all gone. */
-    private fun recentsFlyIn(sideways: Boolean) {
+    /** Recently opened comes out of its arrow and goes back; however it's tapped meanwhile, everything ends up where it is without animations. */
+    private fun recentsFlyIn() {
         val dir = TestSupport.createTempDir()
-        for (n in 4 downTo 1) data.addRecent(File(dir, "r$n.pdf").also { TestSupport.sample("sample.pdf", dir).copyTo(it) }.path)
+        val names = (1..7).map { "r$it" }
+        for (n in names.reversed()) data.addRecent(File(dir, "$n.pdf").also { TestSupport.sample("sample.pdf", dir).copyTo(it) }.path)
         compose.waitForIdle()
-        fun at(name: String) = compose.onNodeWithText(name).fetchSemanticsNode().boundsInRoot.center.let { if (sideways) it.x else it.y }
+        fun places() = (names + "Recently opened" + "Clear").associateWith { n -> compose.onAllNodesWithText(n).fetchSemanticsNodes().map { it.boundsInRoot } }
+        fun tapArrow() = compose.onNodeWithContentDescription("Recently opened").performClick()
+        fun tapAndWait() { tapArrow(); compose.waitForIdle() }
+        tapAndWait()
+        val animated = places()
+        assertEquals("the files are there: $animated", 1, animated["r1"]!!.size)
+        tapAndWait()
+        compose.onAllNodesWithText("r1").assertCountEquals(0)
+
         compose.mainClock.autoAdvance = false
-        compose.onNodeWithContentDescription("Recently opened").performClick()
-        val seen = ArrayList<Pair<Float, Float>>()
-        for (k in 1..75) {
-            compose.mainClock.advanceTimeBy(16)
-            if (compose.onAllNodesWithText("r4").fetchSemanticsNodes().isNotEmpty()) seen += at("r1") to at("r4")
+        for (gap in listOf(7, 10, 16, 25, 33)) {                       // tapped again before it's done, five times: open at the end
+            tapArrow()
+            compose.waitForIdle()                                     // (the clock stands still)
+            repeat(gap) { compose.mainClock.advanceTimeBy(16) }
         }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
-        val (first, last) = at("r1") to at("r4")
-        val late = seen.first { (a, _) -> a - first < 12f }              // the first file has arrived…
-        assertTrue("the last one is still on its way: $late, ends at $last", late.second - last > 12f)
-        assertEquals("both in place", first to last, seen.last())
-        compose.onNodeWithContentDescription("Recently opened").performClick()
-        compose.waitForIdle()
+        assertEquals("after tapping it over and over", animated, places())
+        tapAndWait()
         compose.onAllNodesWithText("r1").assertCountEquals(0)
+
+        data.setBool("animations", false)
+        compose.activityRule.scenario.recreate()                      // (the map reads the setting when it starts)
+        compose.waitForIdle()
+        tapAndWait()
+        assertEquals("without animations", places(), animated)
     }
 
-    @Test fun recentsFlyInOnTheTablet() = recentsFlyIn(sideways = true)
+    @Test fun recentsFlyInOnTheTablet() = recentsFlyIn()
 
-    @Test @Config(qualifiers = "w451dp-h977dp-port-560dpi") fun recentsFlyInOnThePhone() = recentsFlyIn(sideways = false)
+    @Test @Config(qualifiers = "w451dp-h977dp-port-560dpi") fun recentsFlyInOnThePhone() = recentsFlyIn()
 
     @Test fun deleteAStar() {
         holdStar(ANATOMY)

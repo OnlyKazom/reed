@@ -48,6 +48,7 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
 | `ui/Outline.kt` | reed's own `Text` (use it, not material3's): black-outlined in the reader, plain white where `LocalOutlined` is false (library, menus, dialogs) |
 | `ui/Components.kt` | Shared pieces: `ReedAlert` (never Material AlertDialog), `ReedMenu` (never raw DropdownMenu), `ReedField`, `IconBtn`, `CheckMark`, `once()` |
 | `ui/Drag.kt`, `ui/Icons.kt` | Long-press drag in the library; line icons |
+| `ui/RecentMotion.kt` | Recently opened coming out of its arrow (tablet: right edge, phone: bottom): the burst of light, the panel unfolding, the files flying out, and all of it going back. Off with the "animations" setting. Read only while placing/drawing: keep it so |
 | `ui/DragOut.kt` | Dragging a file into another app: once a held file moves, Android's own drag takes it over (`DragController.tryOut`), and reed follows it through `dragOutTarget` while it's over reed. Groups, and tests (Robolectric can't start a system drag), keep the library's own drag |
 
 ## Rules that bite
