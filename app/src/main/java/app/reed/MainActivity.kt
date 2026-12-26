@@ -71,6 +71,29 @@ class MainActivity : ComponentActivity() {
         AppData.get(this).sync.onBackground()
     }
 
+    // ---- smooth movement: Android keeps reed at 60 pictures a second unless it asks for more. The screen's fastest
+    //      rate is asked for while the screen is touched and a moment after (things gliding on), to spare the battery.
+
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val calm = Runnable { screenRate(fast = false) }
+
+    private fun screenRate(fast: Boolean) {
+        val now = window.decorView.display?.mode ?: return
+        val mode = if (!fast) 0 else window.decorView.display.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.maxBy { it.refreshRate }.modeId
+        if (window.attributes.preferredDisplayModeId != mode) window.attributes = window.attributes.apply { preferredDisplayModeId = mode }
+    }
+
+    private fun lively() {
+        screenRate(fast = true)
+        handler.removeCallbacks(calm)
+        handler.postDelayed(calm, 4000)
+    }
+
+    override fun onUserInteraction() { super.onUserInteraction(); lively() }          // (a press or a key)
+
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean { lively(); return super.dispatchTouchEvent(e) }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)

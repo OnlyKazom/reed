@@ -476,6 +476,7 @@ class AppData private constructor(context: Context) {
 
     private val thumbMemory = LruCache<String, Bitmap>(120)
     private val thumbAsked = HashSet<String>()
+    private val thumbReader = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "reed-thumbs").apply { isDaemon = true } }
 
     private fun thumbFile(path: String): File? {
         val f = File(path)
@@ -483,18 +484,22 @@ class AppData private constructor(context: Context) {
         return File(thumbDir, sha1("$path|${f.lastModified()}|${f.length()}") + ".png")
     }
 
-    /** A thumbnail now if one is ready; otherwise null, and done(bitmap) is called once it's made. */
+    /** A thumbnail now if it's in memory; otherwise null, and done(bitmap) is called once it's read or made. */
     fun thumbnail(path: String, done: (Bitmap?) -> Unit): Bitmap? {
         thumbMemory.get(path)?.let { return it }
-        val file = thumbFile(path) ?: return null
-        if (file.exists()) BitmapFactory.decodeFile(file.path)?.let { thumbMemory.put(path, it); return it }
-        if (!thumbAsked.add(path)) return null
-        thumbEngine.thumbnail(path, 200) { bmp ->
-            if (bmp != null) {
-                thumbMemory.put(path, bmp)
-                runCatching { thumbDir.mkdirs(); FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 90, it) } }
+        thumbReader.execute {                  // (looking up and reading dozens of small pictures would hold up the screen)
+            val file = thumbFile(path)
+            val ready = file?.takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
+            backupHandler.post {
+                if (ready != null) { thumbMemory.put(path, ready); done(ready) }
+                else if (file != null && thumbAsked.add(path)) thumbEngine.thumbnail(path, 200) { bmp ->
+                    if (bmp != null) {
+                        thumbMemory.put(path, bmp)
+                        thumbReader.execute { runCatching { thumbDir.mkdirs(); FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 90, it) } } }
+                    }
+                    done(bmp)
+                }
             }
-            done(bmp)
         }
         return null
     }

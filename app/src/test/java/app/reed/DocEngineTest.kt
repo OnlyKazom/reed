@@ -81,6 +81,28 @@ class DocEngineTest {
         assertEquals(t.size * 4, t.boxes.size)
     }
 
+    /** Sizes read from the page entries are the ones the loaded pages have, however a page is cropped or turned. */
+    @Test fun pageSizesWithoutLoadingThePages() {
+        val pdf = com.artifex.mupdf.fitz.PDFDocument()
+        fun page(turn: Int, change: (com.artifex.mupdf.fitz.PDFObject) -> Unit = {}) {
+            val p = pdf.addPage(com.artifex.mupdf.fitz.Rect(10f, 20f, 610f, 820f), turn, pdf.newDictionary(), "")
+            change(p)
+            pdf.insertPage(-1, p)
+        }
+        page(0); page(90); page(180); page(-90); page(450)
+        page(0) { it.put("CropBox", com.artifex.mupdf.fitz.Rect(50f, 60f, 350f, 460f)) }
+        page(90) { it.put("CropBox", com.artifex.mupdf.fitz.Rect(-100f, 60f, 350f, 9000f)) }      // (sticks out of the page)
+        page(0) { it.put("UserUnit", 2f) }
+        val f = File(TestSupport.createTempDir(), "sizes.pdf").path
+        pdf.save(f, "")
+        val doc = DocEngine.openFast(f)
+        val quick = DocEngine.pageSizes(doc)
+        assertEquals(listOf(600f, 800f), quick[0].toList())
+        assertEquals(listOf(800f, 600f), quick[1].toList())
+        assertEquals(listOf(300f, 400f), quick[5].toList())
+        for (i in quick.indices) assertEquals("page $i", DocEngine.loadedSize(doc, i).toList(), quick[i].toList())
+    }
+
     @Test fun contentsKnowWhereEachHeadingIs() {
         val info = open("contents.pdf")
         assertEquals(listOf("Part one", "Early section", "Mid-page section", "Part two (no page of its own)",

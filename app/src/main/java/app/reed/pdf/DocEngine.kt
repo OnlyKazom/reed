@@ -10,6 +10,7 @@ import app.reed.data.Formats
 import com.artifex.mupdf.fitz.ColorSpace
 import com.artifex.mupdf.fitz.Document
 import com.artifex.mupdf.fitz.Matrix
+import com.artifex.mupdf.fitz.PDFObject
 import com.artifex.mupdf.fitz.Page
 import com.artifex.mupdf.fitz.Rect
 import com.artifex.mupdf.fitz.android.AndroidDrawDevice
@@ -191,7 +192,7 @@ class DocEngine(
             }
             val n = doc.countPages()
             val sizes = if (doc.isReflowable) List(n) { floatArrayOf(REFLOW_W, REFLOW_H) }
-            else List(n) { i -> val p = doc.loadPage(i); val b = p.bounds; p.destroy(); floatArrayOf(b.x1 - b.x0, b.y1 - b.y0) }
+            else pageSizes(doc)
             val toc = mutableListOf<TocEntry>()
             fun walk(items: Array<com.artifex.mupdf.fitz.Outline>?, level: Int) {
                 for (o in items.orEmpty()) {
@@ -346,6 +347,38 @@ class DocEngine(
             return doc
         }
 
+        /**
+         * Every page's width and height in points, as displayed. In a PDF they're read straight from the page entries:
+         * loading each page just to measure it (its links, annotations…) took seconds in big books.
+         */
+        fun pageSizes(doc: Document): List<FloatArray> {
+            val pdf = if (doc.isPDF) doc.asPDF() else null
+            return List(doc.countPages()) { i ->
+                pdf?.let { runCatching { it.findPage(i).let { p -> entrySize(p).also { p.destroy() } } }.getOrNull() } ?: loadedSize(doc, i)
+            }
+        }
+
+        fun loadedSize(doc: Document, i: Int): FloatArray {
+            val p = doc.loadPage(i)
+            return try { p.bounds.let { floatArrayOf(it.x1 - it.x0, it.y1 - it.y0) } } finally { p.destroy() }
+        }
+
+        /** A page's size from its entry in the PDF, as MuPDF works it out; null if the entry is out of the ordinary. */
+        private fun entrySize(page: PDFObject): FloatArray? {
+            fun box(name: String): RectF? {
+                val a = page.getInheritable(name)
+                if (!a.isArray || a.size() < 4) return null
+                val v = FloatArray(4) { a.get(it).run { if (isNumber) asFloat() else return null } }
+                return RectF(minOf(v[0], v[2]), minOf(v[1], v[3]), maxOf(v[0], v[2]), maxOf(v[1], v[3]))
+            }
+            val r = box("MediaBox") ?: return null
+            if (!page.getInheritable("CropBox").isNull) { if (!r.intersect(box("CropBox") ?: return null)) return null }
+            if (r.width() < 1 || r.height() < 1 || !page.get("UserUnit").isNull) return null
+            val turn = page.getInheritable("Rotate").let { if (it.isNull) 0 else if (it.isNumber) it.asInteger() else return null }
+            if (turn % 90 != 0) return null
+            return if (turn % 180 == 0) floatArrayOf(r.width(), r.height()) else floatArrayOf(r.height(), r.width())
+        }
+
         /** Scale to use for a rendering, capped so one bitmap stays a sane size. */
         fun cappedScale(w: Float, h: Float, scale: Float): Float =
             if (w * h * scale * scale > MAX_PAGE_PIXELS) sqrt(MAX_PAGE_PIXELS / (w * h)) else scale
@@ -367,7 +400,9 @@ class DocEngine(
             } finally {
                 dev.destroy()
             }
-            return bitmap
+            // onto the graphics chip here, on the engine's thread: left to the first frame that shows it, a page this
+            // big makes that frame late (a hitch while scrolling)
+            return bitmap.copy(Bitmap.Config.HARDWARE, false)?.also { bitmap.recycle() } ?: bitmap
         }
 
         /** Renderer used by tests on a PC (no Android drawing device there): renders via a MuPDF pixmap. */

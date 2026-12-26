@@ -156,6 +156,21 @@ class PageViewTest {
         finger(MotionEvent.ACTION_UP, to.first, to.second)
     }
 
+    /** Zoomed in thousands of pages down, positions are tens of millions of pixels: the page still follows the finger exactly. */
+    @Test fun aVeryLongBookFollowsTheFinger() {
+        view.open(DocInfo("/no/such/book.pdf", List(4300) { floatArrayOf(600f, 800f) }, "", emptyList(), false))
+        view.setPosition(4200, 0.5f)
+        view.zoomTo(100f)                                  // (as far in as it goes)
+        idle()
+        downTime = SystemClock.uptimeMillis()
+        finger(MotionEvent.ACTION_DOWN, 1200f, 1200f)
+        finger(MotionEvent.ACTION_MOVE, 1200f, 1100f)       // past the point where it counts as a drag
+        val from = view.pageOnScreen(4200).top
+        for (k in 1..100) finger(MotionEvent.ACTION_MOVE, 1200f, 1100f - k * 1.5f)
+        assertEquals("the page moved as far as the finger", -150f, view.pageOnScreen(4200).top - from, 1f)
+        finger(MotionEvent.ACTION_UP, 1200f, 950f)
+    }
+
     @Test fun penDrawsPressureSensitiveInkOnThePage() {
         assertEquals(Tool.PEN, view.tool)
         penStroke(600f, 500f, 1200f)
