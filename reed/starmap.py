@@ -393,17 +393,27 @@ class StarMap(QWidget):
                 if on:
                     col.move(self.box_topleft(col).toPoint())
                     col.raise_()
-                else:
-                    if col.pos() != PARK or col.col_id not in self.pictures:
-                        self._picture(col)
+                elif col.pos() != PARK:
+                    self.pictures.pop(col.col_id, None)      # (what it shows may have changed since)
                     col.move(PARK)
+        self._fill_pictures()
         self.update()
+
+    def _fill_pictures(self):
+        """Pictures for the boxes that need one now: those in view (the rest get theirs when they come into view)."""
+        view = QRectF(self.rect())
+        for fid, b in self.boards.items():
+            if not self.live(fid):
+                for col in b.columns:
+                    if col.col_id not in self.pictures and self.box_rect(col).intersects(view):
+                        self._picture(col)
 
     def _place_live(self, fid=None):
         for f, b in self.boards.items():
             if (fid is None or f == fid) and self.live(f):
                 for col in b.columns:
                     col.move(self.box_topleft(col).toPoint())
+        self._fill_pictures()
 
     def _picture(self, col):
         col.adjustSize()
@@ -418,7 +428,8 @@ class StarMap(QWidget):
         for fid, b in self.boards.items():
             if not self.live(fid):
                 for col in b.columns:
-                    self._picture(col)
+                    self.pictures.pop(col.col_id, None)
+        self._fill_pictures()
         self.update()
 
     def _rescale(self):
