@@ -25,8 +25,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -83,15 +85,15 @@ class BoxGeometry {
     val hints = HashMap<Pair<String, Int>, Rect>()                      // (column id, group) → its "drop here" hint
 }
 
-/** One column's box. */
+/** One column's box. [rowsReady]: how many of the star's file rows are there yet (the rest keep an empty place). */
 @Composable
-fun ColumnBox(lib: Lib, folder: LibraryStore.Folder, ci: Int, col: LibraryStore.Column) {
+fun ColumnBox(lib: Lib, folder: LibraryStore.Folder, ci: Int, col: LibraryStore.Column, rowsReady: IntState) {
     val geo = lib.geo
     SideEffect { geo.where[col.id] = folder.id to ci }
     DisposableEffect(col.id) { onDispose { geo.boxes.remove(col.id); geo.where.remove(col.id) } }
     Column(Modifier.width(BOX_W.dp).nightBox(12.dp).trackBounds(geo.boxes, col.id).padding(horizontal = 6.dp, vertical = 6.dp)) {
         BoxName(lib, folder, ci, col)
-        col.groups.forEachIndexed { gi, g -> key(g.id) { GroupBlock(lib, folder, col.id, ci, gi, g, only = col.groups.size == 1) } }
+        col.groups.forEachIndexed { gi, g -> key(g.id) { GroupBlock(lib, folder, col.id, ci, gi, g, only = col.groups.size == 1, rowsReady) } }
         Text("+  New group", style = Reed.small.copy(fontSize = 11.sp), modifier = Modifier.padding(top = 2.dp).clip(RoundedCornerShape(8.dp))
             .pointerInput(ci) { detectTapGestures { lib.dialog(LibDialog.NewGroup(folder.id, ci)) } }
             .padding(horizontal = 8.dp, vertical = 6.dp))
@@ -138,13 +140,19 @@ private fun BoxName(lib: Lib, folder: LibraryStore.Folder, ci: Int, col: Library
 }
 
 @Composable
-private fun GroupBlock(lib: Lib, folder: LibraryStore.Folder, colId: String, ci: Int, gi: Int, g: LibraryStore.Group, only: Boolean) {
+private fun GroupBlock(lib: Lib, folder: LibraryStore.Folder, colId: String, ci: Int, gi: Int, g: LibraryStore.Group, only: Boolean, rowsReady: IntState) {
     val geo = lib.geo
     DisposableEffect(colId, gi) { onDispose { geo.groups.remove(colId to gi); geo.hints.remove(colId to gi) } }
     Column(Modifier.fillMaxWidth().padding(vertical = 1.dp).clip(RoundedCornerShape(9.dp)).background(Color(255, 255, 255, 9))
         .trackBounds(geo.groups, colId to gi).padding(start = 3.dp, end = 3.dp, top = 2.dp, bottom = 4.dp)) {
         if (g.title.isNotEmpty()) GroupHeader(lib, folder, ci, gi, g)
-        g.items.forEachIndexed { k, path -> key(path) { FileRow(lib, folder, colId, ci, gi, k, path) } }
+        val before = folder.columns.take(ci).sumOf { c -> c.groups.sumOf { it.items.size } } + folder.columns[ci].groups.take(gi).sumOf { it.items.size }
+        g.items.forEachIndexed { k, path ->
+            key(path) {
+                val ready by remember(before + k) { derivedStateOf { before + k < rowsReady.intValue } }
+                if (ready) FileRow(lib, folder, colId, ci, gi, k, path) else Spacer(Modifier.height(ROW_H.dp))
+            }
+        }
         if (g.items.isEmpty()) EmptyHint(if (only) "Drop files here" else "Empty group — drop files here", Modifier.trackBounds(geo.hints, colId to gi))
     }
 }

@@ -15,8 +15,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -186,30 +188,45 @@ fun StarMap(lib: Lib, modifier: Modifier = Modifier) {
         }) {
         Canvas(Modifier.fillMaxSize()) { paintMap(map, lib, density, ::label, icons) }
         // the boxes of open stars (and of stars opening or closing: they fade in and out)
-        for (fid in map.shown.toList()) {
-            val folder = store.folder(fid) ?: continue
-            val live = map.live(fid)
-            folder.columns.forEachIndexed { ci, col ->
-                key(col.id) {
-                    Box(Modifier
-                        .offset {
-                            val at = map.pos[fid]; val off = map.offsets[col.id]
-                            if (at == null || off == null) IntOffset(-40000, -40000)
-                            else map.toScreen(at + off).let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) }
-                        }
-                        .wrapContentSize(Alignment.TopStart, unbounded = true)
-                        .graphicsLayer {
-                            scaleX = map.zoom; scaleY = map.zoom
-                            transformOrigin = TransformOrigin(0f, 0f)
-                            alpha = part(map.openness[fid] ?: 0f, FILL)
-                        }
-                        .onSizeChanged { map.boxMeasured(col.id, Size(it.width / density, it.height / density)) }
-                        .then(if (live) Modifier else Modifier.pointerInput(Unit) {       // (not to be used while it flies)
-                            awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
-                        })) {
-                        ColumnBox(lib, folder, ci, col)
-                    }
+        for (fid in map.shown.toList()) key(fid) { StarBoxes(lib, fid) }
+    }
+}
+
+/** The boxes of the open star [fid], in their places on the map. */
+@Composable
+private fun StarBoxes(lib: Lib, fid: String) {
+    val map = lib.map
+    val store = lib.data.store
+    val density = LocalDensity.current.density
+    val folder = store.folder(fid) ?: return
+    val live = map.live(fid)
+    // A star flying open gets its rows a few per picture, while its boxes can't be seen yet: all of them at
+    // once made it catch. (Empty rows keep their place, so the boxes have their full size straight away.)
+    val rowsReady = remember { mutableIntStateOf(if (live) Int.MAX_VALUE else 0) }
+    LaunchedEffect(Unit) {
+        val all = store.files(folder).size
+        while (rowsReady.intValue < all) { withFrameNanos { }; rowsReady.intValue += max(3, all / 25) }
+        rowsReady.intValue = Int.MAX_VALUE
+    }
+    folder.columns.forEachIndexed { ci, col ->
+        key(col.id) {
+            Box(Modifier
+                .offset {
+                    val at = map.pos[fid]; val off = map.offsets[col.id]
+                    if (at == null || off == null) IntOffset(-40000, -40000)
+                    else map.toScreen(at + off).let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) }
                 }
+                .wrapContentSize(Alignment.TopStart, unbounded = true)
+                .graphicsLayer {
+                    scaleX = map.zoom; scaleY = map.zoom
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    alpha = part(map.openness[fid] ?: 0f, FILL)
+                }
+                .onSizeChanged { map.boxMeasured(col.id, Size(it.width / density, it.height / density)) }
+                .then(if (live) Modifier else Modifier.pointerInput(Unit) {       // (not to be used while it flies)
+                    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+                })) {
+                ColumnBox(lib, folder, ci, col, rowsReady)
             }
         }
     }
