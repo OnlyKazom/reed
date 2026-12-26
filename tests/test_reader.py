@@ -4,6 +4,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 SANDBOX = tempfile.mkdtemp(prefix="reed-reader-test-", dir=os.path.expanduser("~/.cache"))
 for var in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"):
@@ -19,7 +20,7 @@ from PySide6.QtCore import QEvent, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from reed import theme
+from reed import pdfcanvas, theme
 from reed.app import MainWindow
 
 app = QApplication.instance() or QApplication([])
@@ -382,6 +383,21 @@ class ReaderTest(unittest.TestCase):
         finally:
             translate.open_url = real
         self.assertTrue(self.canvas.has_selection())
+
+    def test_deep_zoom_image_lasts_while_scrolling(self):
+        """An A4 page 595.304 pt wide: its sharp image, asked for in rounded points, still covers the page's edge
+        (it was taken for too small, so every scroll step rendered it again)."""
+        with mock.patch.object(pdfcanvas, "BASE_PIXELS", 100_000):       # any zoom counts as deep
+            self.win.open_pdf(make_pdf("a4.pdf", [(595.304, 841.89)] * 3))
+            settle(3000, lambda: self.canvas._last_want == ((), (0,)))      # nothing left to render
+            self.assertTrue(self.canvas._needs_detail(0))
+            self.assertTrue(self.canvas._detail_ok(0))
+            before = self.canvas._detail[0][2].cacheKey()
+            for y in range(0, 100, 10):
+                self.canvas.verticalScrollBar().setValue(y)
+                self.canvas.viewport().repaint()
+                settle(30)
+            self.assertEqual(self.canvas._detail[0][2].cacheKey(), before, "the same image all along")
 
 
 class TranslateTextTest(unittest.TestCase):

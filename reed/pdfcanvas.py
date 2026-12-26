@@ -553,7 +553,10 @@ class PdfCanvas(QAbstractScrollArea):
 
     def _detail_ok(self, i):
         d = self._detail.get(i)
-        return d is not None and d[0] == self._cache_key(i) and d[1].contains(self._visible_clip(i))
+        if d is None or d[0] != self._cache_key(i):
+            return False
+        # (its clip was asked for rounded to 0.01 pt, so at the page's edge it can be that much short)
+        return d[1].contains(self._visible_clip(i).adjusted(0.01, 0.01, -0.01, -0.01))
 
     def _visible_pages(self):
         if not self._rects:
@@ -606,7 +609,8 @@ class PdfCanvas(QAbstractScrollArea):
             cached = self._cache.get(i)
             if cached is not None:
                 self._cache.move_to_end(i)
-                p.drawPixmap(r, cached[1], QRectF(cached[1].rect()))
+                if not self._detail_ok(i):       # else the sharp detail below covers all of it that's in view
+                    p.drawPixmap(r, cached[1], QRectF(cached[1].rect()))
             else:
                 p.fillRect(r, paper)
                 outline.text(p, r, Qt.AlignCenter, "Loading…")
