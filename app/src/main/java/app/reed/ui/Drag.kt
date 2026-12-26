@@ -46,6 +46,13 @@ class DragController {
     var indicator by mutableStateOf<Rect?>(null)
     var highlight by mutableStateOf<String?>(null)        // e.g. the folder card a file would go into
     var carried = false                                   // the root follows the finger (it can't in a pop-up sheet)
+    /** Hands a file over to Android once it moves, so it can be dropped in other apps too ([dragOut]); false: it can't be. */
+    var onOut: ((DragItem.File) -> Boolean)? = null
+    private var asked = false
+    /** Android is carrying the item (and shows it at the finger); [over] and [leave] tell where it is. */
+    var out by mutableStateOf(false); private set
+    /** …and it's over another app now. */
+    var away by mutableStateOf(false); private set
     var onDrop: ((DragItem, Offset) -> Unit)? = null
     /** Meanwhile, other fingers scroll: the active screen moves what's under `at` by `delta` (one axis at a time)… */
     var onScroll: ((at: Offset, delta: Offset) -> Unit)? = null
@@ -54,9 +61,19 @@ class DragController {
 
     /** Picks [item] up at [at]; [onHold]: what letting go without moving it does (its menu: the touch right-click). */
     fun start(item: DragItem, at: Offset, onHold: (() -> Unit)? = null) {
-        start = at; moved = false; hold = onHold
+        start = at; moved = false; hold = onHold; asked = false; out = false; away = false
         this.item = item; pos = at; carried = false
     }
+
+    fun tryOut() {
+        val i = item as? DragItem.File ?: return
+        if (!moved || asked) return
+        asked = true
+        out = onOut?.invoke(i) == true
+    }
+
+    fun over(p: Offset) { away = false; pos = p }
+    fun leave() { away = true; indicator = null }
 
     fun drop() {
         val i = item
@@ -106,13 +123,14 @@ fun Modifier.dragFingers(drag: DragController): Modifier = pointerInput(drag) {
         while (true) {
             val e = awaitPointerEvent(PointerEventPass.Initial)
             if (drag.item == null) carrier = null
-            else if (carrier == null) {
+            else if (carrier == null && !drag.out) {
                 carrier = e.changes.firstOrNull { it.previousPressed && it.id !in fingers }?.id   // down since the pick-up
                 drag.carried = carrier != null
             }
             for (c in e.changes) {
                 if (c.id == carrier) {
-                    if (c.pressed) drag.pos = c.position
+                    if (drag.out) carrier = null                                                  // Android has it: this touch ends here
+                    else if (c.pressed) { drag.pos = c.position; drag.tryOut() }
                     else { if (c.isConsumed) drag.cancel() else drag.drop(); carrier = null }     // (a cancelled touch arrives consumed)
                     c.consume()
                     continue

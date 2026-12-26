@@ -894,7 +894,7 @@ private fun HelpDialog(onClose: () -> Unit) {
         "Hold a star" to "Drag it to move it · let go without moving for its menu: add a column, rename, icon, colour, add files, delete",
         "Hold the sky" to "Its menu: add a star, import, search, settings",
         "A box's name" to "Drag (or hold and drag) to move the box · double-tap to rename · ⋮ for its menu",
-        "Long-press & drag" to "Move files and groups, into another box or onto a star",
+        "Long-press & drag" to "Move files and groups, into another box or onto a star · a file can also be dropped into another app (split screen or floating window)",
         "Long-press & let go" to "The file's or group's menu",
         "Tap a file's right end" to "Mark it as done (tap again to remove the check mark)",
         "Sync star (top right)" to "Tap to sync now · hold it for the sync settings",

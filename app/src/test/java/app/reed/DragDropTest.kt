@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import app.reed.data.AppData
 import app.reed.pdf.DocEngine
+import app.reed.ui.fileClip
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -128,6 +129,20 @@ class DragDropTest {
         val names = data.store.files(data.store.folder(folderId)!!).map { File(it).nameWithoutExtension }
         assertEquals("f01 dropped between f24 and f25: $names", 23, names.indexOf("f01"))
         assertEquals(30, names.size)
+    }
+
+    /** What another app gets when a file is dropped on it: the file's type, name and contents. */
+    @Test fun aFileDraggedOutCanBeReadByTheOtherApp() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val file = File(app.filesDir, "Lecture 1.pdf").also { TestSupport.sample("sample.pdf", TestSupport.createTempDir()).copyTo(it, overwrite = true) }
+        // a fresh provider: it remembers the folders of the test before this one
+        org.robolectric.Robolectric.buildContentProvider(androidx.core.content.FileProvider::class.java)
+            .create(app.packageManager.resolveContentProvider("${app.packageName}.files", android.content.pm.PackageManager.GET_META_DATA)!!)
+        val clip = fileClip(app, file.path)
+        assertEquals("application/pdf", clip.description.getMimeType(0))
+        val uri = clip.getItemAt(0).uri
+        assertEquals("Lecture 1.pdf", uri.lastPathSegment!!.substringAfterLast('/'))
+        org.junit.Assert.assertArrayEquals(file.readBytes(), app.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
     }
 
     /** Seen on the tablet: two identical folders — a double tap on the dialog's button must only make one star. */

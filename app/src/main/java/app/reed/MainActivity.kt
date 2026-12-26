@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.reed.data.AppData
@@ -41,6 +42,8 @@ import app.reed.ui.ReaderScreen
 import app.reed.ui.Reed
 import app.reed.ui.ReedTheme
 import app.reed.ui.dragFingers
+import app.reed.ui.dragOut
+import app.reed.ui.dragOutTarget
 import app.reed.ui.LocalOutlined
 import app.reed.ui.Space.sky
 import app.reed.ui.nightBox
@@ -96,11 +99,12 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun App(data: AppData, openRequest: androidx.compose.runtime.MutableState<String?>) {
-    val drag = remember { DragController() }
+    val view = LocalView.current
+    val drag = remember { DragController().apply { onOut = { dragOut(view, it) } } }
     val reading = openRequest.value
     val animate = data.bool("animations", true)
     // the night sky (the reader covers it with black)
-    Box(Modifier.fillMaxSize().dragFingers(drag).sky()) {
+    Box(Modifier.fillMaxSize().dragFingers(drag).dragOutTarget(drag).sky()) {
         AnimatedContent(reading, label = "screen", transitionSpec = {
             if (!animate) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
             else if (targetState != null) (fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.965f)) togetherWith (fadeOut(tween(120)) + scaleOut(tween(180), targetScale = 1.035f))
@@ -111,7 +115,7 @@ private fun App(data: AppData, openRequest: androidx.compose.runtime.MutableStat
         }
         // the item being dragged follows the finger, and a line shows where it would land
         drag.item?.let { item ->
-            if (drag.moved) CompositionLocalProvider(LocalOutlined provides false) {
+            if (drag.moved && !drag.out) CompositionLocalProvider(LocalOutlined provides false) {
                 Text(item.label, style = Reed.body, maxLines = 1, modifier = Modifier
                     .offset { IntOffset(drag.pos.x.roundToInt() + 24, drag.pos.y.roundToInt() - 64) }
                     .nightBox().padding(horizontal = 14.dp, vertical = 10.dp))

@@ -81,7 +81,7 @@ fun StarMap(lib: Lib, modifier: Modifier = Modifier) {
 
     // dragging a file or a group: where it would land (a box's slot, or a star), the map moving near its edge
     LaunchedEffect(Unit) {
-        snapshotFlow { drag.item to drag.pos }.collect { (item, p) ->
+        snapshotFlow { drag.item.takeIf { !drag.away } to drag.pos }.collect { (item, p) ->
             if (item == null) { map.dropOn(null); return@collect }
             val t = boxTarget(lib, item, p)
             drag.indicator = t?.second
@@ -95,7 +95,7 @@ fun StarMap(lib: Lib, modifier: Modifier = Modifier) {
         }
         while (drag.item != null) {
             val p = drag.pos
-            if (drag.moved) {
+            if (drag.moved && !drag.away) {
                 val v = Offset(speed(map.size.width - p.x) - speed(p.x), speed(map.size.height - p.y) - speed(p.y))
                 if (v != Offset.Zero) {
                     map.pan -= v

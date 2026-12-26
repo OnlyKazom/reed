@@ -95,7 +95,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -122,7 +121,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
@@ -406,7 +404,7 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
 
 /** Send the book to another app (the system's share sheet); pen notes and highlights stay in reed. */
 private fun share(context: Context, path: String) {
-    val uri = runCatching { FileProvider.getUriForFile(context, "${context.packageName}.files", File(path)) }
+    val uri = runCatching { sharedUri(context, path) }
         .getOrElse { Toast.makeText(context, "This file can't be shared", Toast.LENGTH_SHORT).show(); return }
     val send = Intent(Intent.ACTION_SEND).setType(Formats.mimeType(path))
         .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
