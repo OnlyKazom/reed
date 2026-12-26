@@ -15,6 +15,7 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
   export JAVA_HOME=~/.local/opt/jdk-21
   ./gradlew assembleRelease -q
   adb install -r app/build/outputs/apk/release/app-release.apk
+  adb shell cmd package compile -m speed -f app.reed   # else it runs uncompiled (twice the hitches) until some night
   cp app/build/outputs/apk/release/app-release.apk reed.apk
   ```
 - **Never** `./gradlew connectedAndroidTest` (uninstalls the app = wipes its settings). On-device checks: a
@@ -33,13 +34,13 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
 | `ui/LibraryScreen.kt` | Library screen: `Lib` (shared state + every hold menu), all its dialogs (colour, icon, sync…), sync star, search, Recently opened edge, help |
 | `ui/StarMap.kt` | The star map (= desktop `starmap.py`): painting stars/lines/open-close animation, pinch, pan, star drag, taps, long-press menus, drops onto stars |
 | `ui/MapState.kt` | Map state + geometry: star/box places (prefs `map_star_<id>`, `map_box_<col>`, `map_view`, `map_open`, `map_icon_<id>`; view and open stars stay this tablet's, star/box places and icons sync — stamped `map_t_<star|box|icon>_<id>`, newest wins, `Sync.kt` `mapPlaces`/`writeMap` → `AppData.placesRevision` → `reloadPlaces()`), nothing overlaps (`clearSpot`, `makeRoom`), open/close animation (`GROW/TRACE/FILL`) |
-| `ui/Boxes.kt` | A star's column boxes: name, groups, file rows (tap right end = check mark), drop targets (`boxTarget`) |
+| `ui/Boxes.kt` | A star's column boxes (rows appear a few per frame while the star flies open: `rowsReady`): name, groups, file rows (tap right end = check mark), drop targets (`boxTarget`) |
 | `ui/Space.kt`, `ui/StarIcons.kt` | Night sky, `sparkle()`, `Modifier.nightBox()` (boxes, menus, dialogs); star icons (generated from desktop `staricons.py`) |
 | `ui/ReaderScreen.kt` | Reader: tap-to-toggle toolbar, ink palette, contents, search bar, selection copy bar, share |
-| `reader/PageView.kt` | The page view (classic Android View): layout, zoom, flip, rendering, touch input, selection, lasso, search (sections marked `// ====`) |
+| `reader/PageView.kt` | The page view (classic Android View; up-and-down positions are Doubles: a Float is 2–8 px off deep in a zoomed Harrison; pictures made for the current zoom are copied pixel for pixel): layout, zoom, flip, rendering, touch input, selection, lasso, search (sections marked `// ====`) |
 | `reader/Translate.kt` | Selected text → Arabic (= desktop `translate.py`): Google's free `gtx` address when online (translation + a word's meanings + definitions), else ML Kit on the device (English → Arabic, translation only; model ~30 MB fetched on Wi-Fi by `prepareOffline()` when a book opens). `engine` = what the reader calls (tests swap it). The box: `TranslationCard` in `ReaderScreen.kt`, opened from the selection bar's Translate button; a full-screen catcher closes it on any tap (which does nothing else), back too |
 | `reader/TextIndex.kt` | Hit-testing + selection over a page's characters |
-| `pdf/DocEngine.kt` | All MuPDF work on its own thread, memory recycling for huge books |
+| `pdf/DocEngine.kt` | All MuPDF work on its own thread (page pictures are made HARDWARE bitmaps there, so showing one doesn't hold up a frame), memory recycling for huge books |
 | `ink/Ink.kt`, `ink/Handwriting.kt`, `ink/NoteFonts.kt` | Pen strokes / highlights / typed text notes; experimental handwriting → text (removal steps in its header); fonts |
 | `sync/Sync.kt` | Login, finding the home server (scans the /24 on port 47121), auto sync |
 | `ui/Theme.kt` | Colours, text styles, field colours |
@@ -67,3 +68,9 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
 - Release builds on the Honor don't show `Log` output: append timings to `/sdcard/Android/data/app.reed/files/<file>`.
 - Tablet's data: `/sdcard/Documents/reed/<folder>/` (books), `/sdcard/Documents/reed/.reed/` (library.json, ink, inbox,
   state.json, trash). Force-stop `app.reed` before editing it over adb.
+
+## Measuring speed on the tablet
+- Use a copy with another `applicationId` (e.g. `app.reed.bench`, built in a temp clone) so the user's library, positions and sync stay
+  untouched; `adb shell dumpsys gfxinfo <id>` after `input swipe`s. Compile both versions (`cmd package compile`) before comparing.
+- The Honor keeps reed at 60 Hz whatever the app asks for (`preferredDisplayModeId` is ignored) while Settings > Display > Refresh rate is "Dynamic".
+- Davidson takes ~1.4 s to open: MuPDF reads its whole page list first; keeping page sizes on disk didn't help.
