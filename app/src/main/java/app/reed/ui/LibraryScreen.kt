@@ -62,6 +62,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +70,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -771,7 +773,8 @@ private fun SearchResults(data: AppData, query: String, onOpen: (String) -> Unit
 
 /** Recently opened coming and going: the panel springs in, and its files follow one after another. */
 private class RecentMotion(open: Boolean) {
-    val shown = Animatable(if (open) 1f else 0f)
+    val shown = Animatable(if (open) 1f else 0f)                    // (read it only while placing or drawing: the panel needn't be rebuilt per frame)
+    val visible by derivedStateOf { shown.value > 0f }
     private val files = Animatable(if (open) 1f else 0f)            // the time that has passed for the files, 0..1
 
     suspend fun run(open: Boolean, animate: Boolean) = coroutineScope {
@@ -779,7 +782,10 @@ private class RecentMotion(open: Boolean) {
         when {
             !animate -> { shown.snapTo(to); files.snapTo(to) }
             open -> {
-                if (shown.value == 0f) files.snapTo(0f)
+                if (shown.value == 0f) {                             // built out of sight first (~60 ms on the phone), then it moves
+                    files.snapTo(0f); shown.snapTo(0.001f)
+                    repeat(3) { withFrameNanos { } }
+                }
                 if (files.value < 1f) launch { files.animateTo(1f, tween(FILES_MS, easing = LinearEasing)) }
                 shown.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 320f))
             }
@@ -806,9 +812,9 @@ private fun RecentSide(lib: Lib, recents: List<String>, pinned: Boolean, panelW:
     val shown = motion.shown
     LaunchedEffect(pinned) { motion.run(pinned, lib.map.animate) }
     val edgeW = 26.dp
-    if (shown.value > 0f) {
+    if (motion.visible) {
         val tall = maxOf(150.dp, maxH - 76.dp - 14.dp)
-        Box(Modifier.offset(x = maxW - edgeW - panelW * shown.value, y = 76.dp).width(panelW).height(tall)) {
+        Box(Modifier.offset { IntOffset((maxW - edgeW - panelW * shown.value).roundToPx(), 76.dp.roundToPx()) }.width(panelW).height(tall)) {
             RecentPanel(lib, recents, motion, Modifier.fillMaxSize())
         }
     }
@@ -875,7 +881,7 @@ private fun BoxScope.RecentStrip(lib: Lib, recents: List<String>, pinned: Boolea
     val arrowH = 30.dp
     val data = lib.data
     val list = recents.filter { File(it).exists() }
-    if (shown.value > 0f) Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
+    if (motion.visible) Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
         .padding(start = 10.dp, end = 10.dp, bottom = arrowH).fillMaxWidth()
         .graphicsLayer { translationY = (1 - shown.value) * (size.height + arrowH.toPx() * 3) }
         .clip(RoundedCornerShape(14.dp)).background(Space.night)              // solid: the boxes behind mustn't show through
