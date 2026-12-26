@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
@@ -37,14 +36,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 
 /*
- * Recently opened coming out of its arrow, in light, like a star's boxes: the arrow flares up into a star and throws
- * sparks, a line of light spreads from it and unfolds into the panel, two lights run round the panel's edge and meet,
- * and the files fly out of the arrow, turning, one after another. Put away, it all goes back into the arrow.
+ * Recently opened coming out of its arrow, in light, like a star's boxes: a line of light spreads from the arrow and
+ * unfolds into the panel, two lights run round the panel's edge and meet, and the files fly out of the arrow, turning,
+ * one after another. Put away, it all goes back into the arrow. (No burst or sparks at the arrow: the user had them removed.)
  * Everything here is read only while placing or drawing, so nothing is rebuilt while it moves.
  */
 
@@ -53,7 +51,6 @@ class RecentMotion(open: Boolean, private val up: Boolean, private val arrow: De
     private val grow = Animatable(if (open) 1f else 0f)              // the panel: 0 in the arrow … 1 out (springs a little past it)
     private val clock = Animatable(if (open) 1f else 0f)             // the time the files have had, of FILES_MS; runs back when closing
     private val light = Animatable(1f)                               // the light's time, of LIGHT_MS (1: none)
-    private var opening = true                                       // which light: the big one, or the small flash when it's all back in
     private var panel: LayoutCoordinates? = null
 
     val visible by derivedStateOf { grow.value > 0f }
@@ -67,7 +64,6 @@ class RecentMotion(open: Boolean, private val up: Boolean, private val arrow: De
             grow.value == to && clock.value == to -> light.snapTo(1f)
             open -> {
                 if (grow.value == 0f) { grow.snapTo(0.001f); repeat(3) { withFrameNanos { } } }      // built out of sight first (~60 ms on a phone)
-                opening = true
                 light.snapTo(0f)
                 launch { light.animateTo(1f, tween(LIGHT_MS, easing = LinearEasing)) }
                 launch { clock.animateTo(1f, tween(((1 - clock.value) * FILES_MS).toInt(), easing = LinearEasing)) }
@@ -78,9 +74,6 @@ class RecentMotion(open: Boolean, private val up: Boolean, private val arrow: De
                 launch { clock.animateTo(0f, tween(300, easing = LinearEasing)) }
                 delay(110)
                 grow.animateTo(0f, tween(260, easing = FastOutLinearInEasing))
-                opening = false
-                light.snapTo(0f)
-                light.animateTo(1f, tween(380, easing = LinearEasing))
             }
         }
     }
@@ -97,7 +90,7 @@ class RecentMotion(open: Boolean, private val up: Boolean, private val arrow: De
         .onPlaced { panel = it }
         .drawWithContent {
             val g = grow.value.coerceIn(0f, 1f)
-            val l = if (opening) light.value else 1f
+            val l = light.value
             if (g >= 1f && l >= 1f) { drawContent(); return@drawWithContent }
             val a = arrow(size)
             val r = unfolded(g, a)
@@ -142,7 +135,6 @@ class RecentMotion(open: Boolean, private val up: Boolean, private val arrow: De
                 if (hi > all) m.getSegment(0f, hi - all, p, true)
                 drawPath(p, GLOW.copy(alpha = alpha * fade), style = Stroke(w.dp.toPx(), cap = StrokeCap.Round))
             }
-            spark(m.getPosition(((from + way * head) % all + all) % all), 4.dp.toPx(), fade, 0f)
         }
     }
 
@@ -180,38 +172,6 @@ class RecentMotion(open: Boolean, private val up: Boolean, private val arrow: De
 
     private fun since(from: Int, ms: Int) = ((clock.value * FILES_MS - from) / ms).coerceIn(0f, 1f)
 
-    // ------------------------------------------------------------------ the light
-
-    /** The arrow's burst, round [c]: a star flaring up, a ring going out, sparks thrown the panel's way. */
-    fun DrawScope.burst(c: Offset) {
-        val l = light.value
-        if (l >= 1f) return
-        val size = if (opening) 1f else 0.5f
-        val flare = if (l < 0.1f) l / 0.1f else (1 - part(l, 0.1f to 0.62f)).pow(2)
-        val glow = 95.dp.toPx() * size * (0.6f + 0.4f * flare)
-        drawCircle(Brush.radialGradient(0f to GLOW.copy(alpha = 0.75f * flare), 0.35f to GLOW.copy(alpha = 0.22f * flare), 1f to Color.Transparent, center = c, radius = glow), glow, c)
-        spark(c, 30.dp.toPx() * size * (0.35f + 0.65f * flare), flare, 50f * l)
-        if (!opening) return
-        val out = 1 - (1 - part(l, 0.02f to 0.6f)).pow(3)
-        if (out < 1f) drawCircle(GLOW.copy(alpha = 0.55f * (1 - out)), 170.dp.toPx() * out, c, style = Stroke((3f - 2.4f * out).dp.toPx()))
-        for (s in SPARKS) {
-            val t = part(l, s.late to s.late + 0.72f)
-            if (t <= 0f || t >= 1f) continue
-            val far = (1 - (1 - t).pow(3)) * s.far.dp.toPx()
-            val angle = (if (up) -PI / 2 else PI) + s.angle
-            val twinkle = 0.75f + 0.25f * sin(t * 26 + s.angle * 9)
-            spark(c + Offset((cos(angle) * far).toFloat(), (sin(angle) * far).toFloat()), s.r.dp.toPx(), (1 - t).pow(0.8f) * twinkle, s.angle * 40 + 120 * t, s.color)
-        }
-    }
-
-    private fun DrawScope.spark(c: Offset, r: Float, alpha: Float, turn: Float, color: Color = Color.White) {
-        if (alpha <= 0f || r <= 0f) return
-        drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.4f * alpha), Color.Transparent), c, r * 2.4f), r * 2.4f, c)
-        withTransform({ translate(c.x, c.y); rotate(turn, Offset.Zero) }) { drawPath(sparkle(r), color.copy(alpha = alpha.coerceAtMost(1f))) }
-    }
-
-    private class Spark(val angle: Float, val far: Float, val r: Float, val late: Float, val color: Color)
-
     private companion object {
         const val LIGHT_MS = 1000
         const val FIRST_MS = 70; const val STEP_MS = 65; const val FILE_MS = 600; const val LAST = 8
@@ -219,10 +179,6 @@ class RecentMotion(open: Boolean, private val up: Boolean, private val arrow: De
         val GLOW = Color(214, 228, 255)                                          // the sky's cool white
         val HALO = listOf(14f to 0.10f, 7f to 0.20f, 2f to 0.95f)                // dp wide, how bright
         val TAILS = listOf(Triple(0.20f, 2f, 0.35f), Triple(0.12f, 5f, 0.25f), Triple(0.06f, 2.6f, 1f))      // part of the way round, dp wide, how bright
-        val SPARKS = java.util.Random(5).let { rnd ->
-            List(22) { Spark((rnd.nextFloat() - 0.5f) * 2.9f, 70f + 190f * rnd.nextFloat(), 1.6f + 3.4f * rnd.nextFloat(), 0.04f + 0.14f * rnd.nextFloat(),
-                listOf(Color.White, Color(205, 220, 255), Color(255, 236, 214))[rnd.nextInt(3)]) }
-        }
     }
 }
 

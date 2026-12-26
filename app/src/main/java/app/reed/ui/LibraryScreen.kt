@@ -784,7 +784,6 @@ private fun RecentSide(lib: Lib, recents: List<String>, pinned: Boolean, panelW:
         val k = motion.turned                                        // ‹ while it's away (it comes from here), › while it's in, turning as it moves
         val path = Path().apply { moveTo(cx - k * d / 2, cy - d * 1.6f); lineTo(cx + k * d / 2, cy); lineTo(cx - k * d / 2, cy + d * 1.6f) }
         drawPath(path, Color.White, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        with(motion) { burst(center) }
     }
 }
 
@@ -877,7 +876,6 @@ private fun BoxScope.RecentStrip(lib: Lib, recents: List<String>, pinned: Boolea
         val k = -motion.turned                                       // ˄ while it's away (it comes up from here), ˅ while it's up, turning as it moves
         val path = Path().apply { moveTo(cx - d * 1.6f, cy + k * d / 2); lineTo(cx, cy - k * d / 2); lineTo(cx + d * 1.6f, cy + k * d / 2) }
         drawPath(path, Color.White, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        with(motion) { burst(center) }
     }
 }
 
