@@ -13,10 +13,11 @@ import random
 import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QRadialGradient
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 from reed import theme
+from reed.frames import draw_exact
 
 TILE_W, TILE_H = 2800, 1700       # the sky repeats every this many px (bigger than most screens: no repeats seen)
 DRIFT = False                     # (see above)
@@ -79,6 +80,7 @@ class Sky(QWidget):
         self._last = time.monotonic()
         self.t = 0.0                        # seconds of drift so far (it only counts while the sky is moving)
         self.paused = False                 # set by the main window while the library isn't showing
+        self._picture = None                # the whole sky, painted (while it stands still)
         self._shown = []                    # (star, x, y) for every star in the window now
         self._timer = QTimer(self, interval=round(1000 / FPS))
         self._timer.timeout.connect(self._tick)
@@ -131,8 +133,17 @@ class Sky(QWidget):
         super().resizeEvent(event)
 
     def paintEvent(self, event):
-        p = QPainter(self)
-        clip = event.rect()
+        if DRIFT:
+            return self._paint(QPainter(self), event.rect())
+        dpr = self.devicePixelRatioF()          # standing still: painted once, then copied
+        size = self.size() * dpr
+        if self._picture is None or self._picture.size() != size:
+            self._picture = QPixmap(size)
+            self._picture.setDevicePixelRatio(dpr)
+            self._paint(QPainter(self._picture), self.rect())
+        draw_exact(QPainter(self), self._picture, dpr)
+
+    def _paint(self, p, clip):
         p.fillRect(clip, theme.SPACE)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)

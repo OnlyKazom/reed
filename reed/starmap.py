@@ -23,9 +23,9 @@ from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetricsF, QIcon,
     QPolygonF, QRadialGradient
 from PySide6.QtWidgets import QApplication, QColorDialog, QInputDialog, QWidget
 
-from reed import outline, theme
+from reed import anim, outline, theme
 from reed.board import ColumnWidget, FolderBoxes, InAppDrag, read_mime
-from reed.frames import Menu
+from reed.frames import Menu, draw_exact
 from reed.reader import is_done
 from reed import staricons
 from reed.space import sparkle
@@ -113,8 +113,10 @@ class StarMap(QWidget):
         self.glow = {}                      # folder id → 0…1: how lit up it is (hover / drop)
         self._press = None                  # (where, star id or None, its place or the pan then)
         self._moved = False
-        self._glow_timer = QTimer(self, interval=16)
-        self._glow_timer.timeout.connect(self._step_glow)
+        self._moving = False                # the map or a star is being moved: pictures of the boxes, not the widgets
+        self._still_timer = QTimer(self, singleShot=True, interval=150)     # (a controller's stick has no release)
+        self._still_timer.timeout.connect(lambda: self._set_moving(False))
+        self._glow_timer = anim.FrameTimer(self, self._step_glow)
         self._save_view_timer = QTimer(self, singleShot=True, interval=400)
         self._save_view_timer.timeout.connect(self._save_view)
         self.boards = {}                    # folder id → FolderBoxes, for every star that's open (or closing)
@@ -126,8 +128,7 @@ class StarMap(QWidget):
         self._sig = {}                      # folder id → what its boxes show (rebuilt only when that changes)
         self._sys_box = None                # the box a file from another app is being dragged over
         self._edge_v = QPointF()
-        self._edge_timer = QTimer(self, interval=16)
-        self._edge_timer.timeout.connect(self._edge_step)
+        self._edge_timer = anim.FrameTimer(self, self._edge_step)
         self._rescale_timer = QTimer(self, singleShot=True, interval=180)     # zooming stopped: boxes to this size
         self._rescale_timer.timeout.connect(self._rescale)
         self._settle = None                 # (animation, {thing: (from, to)}) while things glide apart
@@ -367,8 +368,16 @@ class StarMap(QWidget):
     def live(self, fid) -> bool:
         """Are fid's boxes the real widgets right now (fully out, not moving, made for this zoom)?"""
         b = self.boards.get(fid)
-        return (b is not None and fid in self.opened and fid not in self._anims and self.openness.get(fid) == 1.0
-                and b.scale == self.zoom)
+        return (b is not None and not self._moving and fid in self.opened and fid not in self._anims
+                and self.openness.get(fid) == 1.0 and b.scale == self.zoom)
+
+    def _set_moving(self, on: bool):
+        """While the map moves, pictures of the boxes move with it (repainting every row of every box each frame
+        made it lag); the working widgets come back when it stops."""
+        self._still_timer.stop()
+        if on != self._moving:
+            self._moving = on
+            self._sync_widgets()
 
     def _showing_pictures(self) -> bool:
         return any(not self.live(fid) for fid in self.boards)
@@ -691,7 +700,7 @@ class StarMap(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        o, z = self.origin(), self.zoom
+        o, z, dpr = self.origin(), self.zoom, self.devicePixelRatioF()
         line = QPen(QColor(255, 255, 255, 105), max(0.8, 1.4 * min(z, 1.2)), Qt.SolidLine, Qt.RoundCap)
         p.setPen(line)
         p.setBrush(Qt.NoBrush)
@@ -738,7 +747,11 @@ class StarMap(QWidget):
                 picture = self.pictures.get(col.col_id)
                 if picture is not None and fill > 0.0:      # then what's in it
                     p.setOpacity(fill)
-                    p.drawPixmap(r, picture, QRectF(picture.rect()))
+                    if b.scale == z:                        # just where, and as sharp as, the widget itself
+                        at = r.topLeft().toPoint() * dpr
+                        draw_exact(p, picture, dpr, at.x(), at.y())
+                    else:
+                        p.drawPixmap(r, picture, QRectF(picture.rect()))
                     p.setOpacity(1.0)
 
     def _bend(self, fid) -> float:
@@ -831,16 +844,20 @@ class StarMap(QWidget):
 
     # ------------------------------------------------------------------ hover glow
 
+    def _start_glow(self):
+        if not self._glow_timer.isActive():
+            self._glow_timer.start()
+
     def _set_hover(self, fid):
         if fid != self.hover:
             self.hover = fid
             self.setCursor(Qt.PointingHandCursor if fid else Qt.ArrowCursor)
-            self._glow_timer.start()
+            self._start_glow()
 
-    def _step_glow(self):
-        step = self._glow_timer.interval() / HOVER_MS
+    def _step_glow(self, frames):
+        step = frames * anim.FRAME / HOVER_MS
         busy = False
-        for fid in set(self.glow) | {self.hover, self.drop_target} - {None}:
+        for fid in (set(self.glow) | {self.hover, self.drop_target}) & set(self.pos_of):
             want = 1.0 if fid in (self.hover, self.drop_target) else 0.0
             v = self.glow.get(fid, 0.0)
             v = min(want, v + step) if want > v else max(want, v - step)
@@ -849,9 +866,10 @@ class StarMap(QWidget):
             else:
                 self.glow[fid] = v
             busy = busy or v != want
+            c, r = self.to_screen(self.pos_of[fid]), STAR * 4.2 * 1.25 * self.zoom + 2      # (just its light and name)
+            self.update((QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r) | self.label_rect(fid)).toAlignedRect())
         if not busy:
             self._glow_timer.stop()
-        self.update()
 
     # ------------------------------------------------------------------ mouse
 
@@ -876,6 +894,7 @@ class StarMap(QWidget):
             return
         if not self._moved:
             self._moved = True
+            self._set_moving(True)
             self.setCursor(Qt.ClosedHandCursor)
         if fid:                                        # carrying a star (and its boxes)
             self.pos_of[fid] = was + d / self.zoom
@@ -891,6 +910,7 @@ class StarMap(QWidget):
         _, fid, _, _ = self._press
         self._press = None
         if self._moved:
+            self._set_moving(False)
             if fid:
                 self.place(fid, self.pos_of[fid])
                 self.star_dropped(fid)
@@ -914,6 +934,9 @@ class StarMap(QWidget):
     def pan_by(self, d: QPointF):
         """Move the view by d screen px (a game controller's stick, a little every frame)."""
         self.pan = self.pan - d                         # (a new point: a drag may hold the old one)
+        if InAppDrag.current is None:                   # (what's being dragged needs the real boxes to land in)
+            self._set_moving(True)
+            self._still_timer.start()
         self._place_live()
         self.update()
         self._save_view_timer.start()
@@ -1024,7 +1047,7 @@ class StarMap(QWidget):
     def _set_drop_target(self, fid):
         if fid != self.drop_target:
             self.drop_target = fid
-            self._glow_timer.start()
+            self._start_glow()
 
     def drag_off(self):
         self._set_drop_target(None)
@@ -1089,11 +1112,11 @@ class StarMap(QWidget):
         elif not self._edge_timer.isActive():
             self._edge_timer.start()
 
-    def _edge_step(self):
+    def _edge_step(self, frames):
         if self._edge_v.isNull():
             self._edge_timer.stop()
             return
-        self.pan -= self._edge_v
+        self.pan -= self._edge_v * frames
         self._place_live()
         self.update()
         self._save_view_timer.start()

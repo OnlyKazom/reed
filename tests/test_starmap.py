@@ -120,6 +120,25 @@ class StarMapTest(unittest.TestCase):
         self.assertAlmostEqual(still.x(), at.x(), delta=0.5, msg="the point under the pointer stays put")
         self.assertAlmostEqual(still.y(), at.y(), delta=0.5)
 
+    def test_while_the_map_moves_pictures_of_the_boxes_move_and_the_real_ones_come_back(self):
+        fid = self.win.library.store.folders[0]["id"]
+        m = self.map
+        m.open_star(fid, animate=False)
+        settle(100)
+        self.assertTrue(m.live(fid))
+        empty = QPointF(15, m.height() - 15)
+        mouse(m, QEvent.MouseButtonPress, empty, Qt.LeftButton)
+        mouse(m, QEvent.MouseMove, empty + QPointF(60, -40))
+        self.assertFalse(m.live(fid))
+        mouse(m, QEvent.MouseButtonRelease, empty + QPointF(60, -40), Qt.LeftButton, Qt.NoButton)
+        self.assertTrue(m.live(fid))
+        for col in m.boards[fid].columns:
+            self.assertEqual(col.pos(), m.box_topleft(col).toPoint())
+        m.pan_by(QPointF(5, 5))                      # a controller's stick: nothing says when it's let go
+        self.assertFalse(m.live(fid))
+        settle(300)
+        self.assertTrue(m.live(fid))
+
     def test_a_sync_moves_stars_and_boxes_where_the_tablet_put_them(self):
         s = self.win.settings
         drag(self.map, self.star(self.a), self.star(self.a) + QPointF(40, 0))
