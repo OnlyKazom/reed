@@ -953,6 +953,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     }).apply { isQuickScaleEnabled = false }
 
     private var ignoreGesture = false
+    private var guardX = 0f                 // where the ignored finger landed
+    private var guardY = 0f
     private var twoFingerTap = false
     private var twoFingerStart = 0L
     private var twoFingerX = 0f
@@ -1011,9 +1013,17 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         // --- holding picked-up ink (one finger moves it, two pinch and twist it)
         if (moving) { holdPicked(e); return true }
 
-        // --- palm rejection: a finger landing right after the pen was used is a palm
+        // --- palm rejection: a finger landing right after the pen was used is a palm, until it clearly swipes up or down
         if (action == MotionEvent.ACTION_DOWN) {
             ignoreGesture = !isPen(e) && SystemClock.uptimeMillis() - lastStylusTime < PALM_GUARD_MS
+            guardX = e.x; guardY = e.y
+        }
+        if (ignoreGesture && action == MotionEvent.ACTION_MOVE && e.pointerCount == 1 &&
+            abs(e.y - guardY) > PALM_SWIPE_DP * density && abs(e.y - guardY) > 2 * abs(e.x - guardX)) {
+            // a swipe after all: it scrolls from where it landed, so nothing of it is lost
+            ignoreGesture = false
+            val down = MotionEvent.obtain(e).apply { setAction(MotionEvent.ACTION_DOWN); setLocation(guardX, guardY) }
+            scaleDetector.onTouchEvent(down); gestures.onTouchEvent(down); down.recycle()
         }
         if (ignoreGesture) {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) ignoreGesture = false
@@ -1632,7 +1642,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         const val BASE_PIXELS = 9_000_000f    // a page filling the tablet's width on its side: sharp in one go, without a second picture
         const val ERASER_RADIUS_DP = 10f
         const val MORPH_MS = 280L             // handwriting fading into typed text
-        const val PALM_GUARD_MS = 400L
+        const val PALM_GUARD_MS = 150L        // a finger landing this soon after the pen (touching or hovering) is taken for a palm…
+        const val PALM_SWIPE_DP = 16f         // …unless it moves this far up or down
         const val BAR_LINGER_MS = 1100L       // the scrollbar stays this long after the pages stop
         const val BAR_TOUCH_DP = 30           // width of the strip that grabs it (only while visible)
         const val MARKER_ALPHA = 110

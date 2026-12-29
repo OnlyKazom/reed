@@ -398,11 +398,11 @@ class PageViewTest {
 
     @Test fun fingersScrollButAPalmRightAfterThePenIsIgnored() {
         val before = view.position()
-        // a finger landing right after the pen = palm: no scrolling
+        // a finger landing right after the pen and staying about there, or sliding along the line = palm: no scrolling
         penStroke(600f, 500f, 300f)
         downTime = SystemClock.uptimeMillis()
-        finger(MotionEvent.ACTION_DOWN, 1200f, 1200f); finger(MotionEvent.ACTION_MOVE, 1200f, 900f); finger(MotionEvent.ACTION_MOVE, 1200f, 500f)
-        finger(MotionEvent.ACTION_UP, 1200f, 500f)
+        finger(MotionEvent.ACTION_DOWN, 1200f, 1200f); finger(MotionEvent.ACTION_MOVE, 1205f, 1190f); finger(MotionEvent.ACTION_MOVE, 1400f, 1160f)
+        finger(MotionEvent.ACTION_UP, 1400f, 1160f)
         assertEquals("palm didn't scroll", before, view.position())
         // a little later, the same finger gesture scrolls
         shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
@@ -412,6 +412,26 @@ class PageViewTest {
         finger(MotionEvent.ACTION_UP, 1200f, 500f)
         idle()
         assertTrue("finger scrolled: ${view.position()}", view.position().second > before.second + 0.05f || view.position().first > before.first)
+        assertEquals("fingers never draw", 1, view.ink.pages[0]!!.strokes.size)
+    }
+
+    /** Lifting the pen and swiping at once scrolls, exactly as far as the same swipe does later. */
+    @Test fun aSwipeRightAfterThePenScrolls() {
+        fun swipe(): Double {
+            val before = view.position()
+            downTime = SystemClock.uptimeMillis()
+            finger(MotionEvent.ACTION_DOWN, 1200f, 1200f)
+            for (k in 1..10) finger(MotionEvent.ACTION_MOVE, 1200f, 1200f - k * 30)
+            finger(MotionEvent.ACTION_CANCEL, 1200f, 900f)             // (no fling)
+            val after = view.position()
+            assertEquals("still on the first page", before.first, after.first)
+            return (after.second - before.second).toDouble()
+        }
+        penStroke(600f, 500f, 300f)
+        val atOnce = swipe()
+        assertTrue("scrolled right after the pen: $atOnce", atOnce > 0.02)
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+        assertEquals(swipe(), atOnce, 0.002)
         assertEquals("fingers never draw", 1, view.ink.pages[0]!!.strokes.size)
     }
 
