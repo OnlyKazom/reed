@@ -1,12 +1,12 @@
 # reed for Android
 
-The Android / tablet port of reed — a calm library and reader for PDFs, e-books,
+The Android app of [reed](..) — a calm library and reader for PDFs, e-books,
 comics and images, with pressure-sensitive pen ink. One app for tablets and phones: it looks at the
 screen and lays itself out to fit. Needs Android 8 or newer and a 64-bit ARM device (nearly all are).
 
 ## Install
 
-1. On the tablet or phone, download **`reed.apk`** from the [latest release](https://github.com/OnlyKazom/reed-android/releases/latest).
+1. On the tablet or phone, download [**`reed.apk`**](https://github.com/OnlyKazom/reed/releases/latest/download/reed.apk).
 2. Open it. Android asks to allow installing from that app ("unknown apps"): allow it once.
 3. Open **reed** from the app drawer.
 

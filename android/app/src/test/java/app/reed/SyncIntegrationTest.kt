@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [35])
 class SyncIntegrationTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
-    private val reedDir = File(System.getProperty("user.dir"), "../../reed").canonicalFile
+    private val reedDir = File(System.getProperty("user.dir"), "../../linux").canonicalFile
     private val python = File(reedDir, ".venv/bin/python")
     // under the home directory (the computer's trash doesn't work in /tmp), cleaned up afterwards
     private val box = File(System.getProperty("user.home"), ".cache/reed-sync-it-${System.nanoTime()}")

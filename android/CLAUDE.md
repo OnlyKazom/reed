@@ -1,7 +1,7 @@
 # reed for Android (one app for tablets and phones) — map for Claude
 
-Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. The desktop app is `../reed`
-(its own git repo and `CLAUDE.md`, which has the full Linux ↔ tablet file table). Human setup notes: `DEVELOPING.md`.
+Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. The desktop app is `../linux`
+(same repository, own `CLAUDE.md`, which has the full Linux ↔ tablet file table). Human setup notes: `DEVELOPING.md`.
 
 ## Workflow
 

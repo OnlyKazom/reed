@@ -1,7 +1,7 @@
 # reed (Linux desktop app) — map for Claude
 
 Python 3.14 · PySide6 (the system Arch package, through `.venv --system-site-packages`) · PyMuPDF.
-The tablet app is `../reed-android` (its own git repo, own `CLAUDE.md`). Human setup notes: `DEVELOPING.md`.
+The tablet app is `../android` (same repository, own `CLAUDE.md`). Human setup notes: `DEVELOPING.md`.
 
 ## Workflow
 

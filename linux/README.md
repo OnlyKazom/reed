@@ -1,4 +1,4 @@
-# reed
+# reed for Linux
 
 A calm library and reader for PDFs, e-books, comics and images on Linux (Python · PySide6 · PyMuPDF).
 
@@ -11,15 +11,16 @@ A calm library and reader for PDFs, e-books, comics and images on Linux (Python 
 
 Press **F1** in the app for all keyboard shortcuts.
 
-The Android app (tablets and phones) is [reed-android](https://github.com/OnlyKazom/reed-android).
+There is an [Android app](../android) for tablets and phones too.
 
 ## Install
 
 Made for Arch-based Linux (Arch, CachyOS, …): the installer gets PySide6 with `pacman`.
 
+Download [reed-linux.tar.gz](https://github.com/OnlyKazom/reed/releases/latest/download/reed-linux.tar.gz) and unpack it
+where you want to keep it (reed runs from that folder). Then, in it:
+
 ```sh
-git clone https://github.com/OnlyKazom/reed.git
-cd reed
 ./install.sh      # creates .venv if needed and adds reed to the app launcher
 ./run.sh [file]
 ```

@@ -1,7 +1,7 @@
 # Working on reed for Android again
 
 The tools used to build this app were removed from the PC on 2026-10-30 to free space. Everything below can be
-downloaded again. The desktop app lives next to this folder in `../reed` (see its `DEVELOPING.md`).
+downloaded again. The desktop app lives next to this folder in `../linux` (see its `DEVELOPING.md`).
 
 ## 1. Get the tools back
 
@@ -37,8 +37,8 @@ export JAVA_HOME=~/.local/opt/jdk-21
 ```
 
 `adb install -r` updates the app in place and keeps its settings. `SyncIntegrationTest` runs reed's sync server
-and the PC's sync client from `../reed/.venv`; it is skipped when that isn't set up. Sync goes through the home server
-(see `../reed/DEVELOPING.md`): the tablet finds it by asking every address on the Wi-Fi on port 47121, and logs in
+and the PC's sync client from `../linux/.venv`; it is skipped when that isn't set up. Sync goes through the home server
+(see `../linux/DEVELOPING.md`): the tablet finds it by asking every address on the Wi-Fi on port 47121, and logs in
 with the account's name and password (only a token is kept).
 
 ## 3. Things that matter

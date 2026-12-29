@@ -1,6 +1,6 @@
 # Working on reed (desktop) again
 
-The tablet app lives next to this folder in `../reed-android` (see its `DEVELOPING.md`).
+The tablet app lives next to this folder in `../android` (see its `DEVELOPING.md`).
 
 ## Set up
 
