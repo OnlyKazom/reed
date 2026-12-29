@@ -285,9 +285,9 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
     var pinned by remember { mutableStateOf(data.bool("recent_pinned", false)) }
     val density = LocalDensity.current.density
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val narrow = narrowScreen()
+        val phone = phoneScreen()
         val panelW = 330.dp
-        map.rightInset = if (pinned && !narrow) panelW.value * density else 0f      // (a phone's Recently opened is along the bottom)
+        map.rightInset = if (pinned && !phone) panelW.value * density else 0f      // (a phone's Recently opened is along the bottom)
         if (searching && query.isNotBlank()) SearchResults(data, query, onOpen) { searching = false; query = ""; l.openFolder(it) }
         else StarMap(l)
         if (store.folders.isEmpty() && !searching)
@@ -302,7 +302,7 @@ fun LibraryScreen(data: AppData, drag: DragController, onOpen: (String) -> Unit)
         Box(Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(end = 10.dp)) {
             SyncStar(data) { dialog = LibDialog.Sync }
         }
-        if (narrow) RecentStrip(l, recents, pinned) { pinned = it; data.setBool("recent_pinned", it) }
+        if (phone) RecentStrip(l, recents, pinned) { pinned = it; data.setBool("recent_pinned", it) }
         else RecentSide(l, recents, pinned, panelW, maxWidth, maxHeight) { pinned = it; data.setBool("recent_pinned", it) }
 
         menu?.let { (at, items) ->

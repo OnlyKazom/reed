@@ -249,4 +249,22 @@ class AppScreenshotsTest {
         compose.mainClock.advanceTimeBy(1000)
         shot("07-phone-boxes")
     }
+
+    @Config(qualifiers = "w977dp-h451dp-land-560dpi")
+    @Test fun phoneSideways() {
+        compose.onNodeWithContentDescription("Recently opened").performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        shot("08-phone-sideways-home")
+        compose.onNodeWithText("Lecture 1").performClick()                          // (Recently opened's)
+        waitFor { runCatching { pageView().hasVisiblePages() }.getOrDefault(false) }
+        val view = pageView()
+        tap(view, view.width / 2f, view.height * 0.7f)
+        compose.mainClock.advanceTimeBy(600)
+        shot("09-phone-sideways-reader")
+        compose.onAllNodesWithContentDescription("Eraser").assertCountEquals(0)     // the pen palette waits for its button
+        compose.onNodeWithContentDescription("Pen tools").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        shot("10-phone-sideways-pen")
+        compose.onNodeWithContentDescription("Eraser").assertExists()
+    }
 }

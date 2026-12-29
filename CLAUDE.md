@@ -1,4 +1,4 @@
-# reed for Android (tablet app) — map for Claude
+# reed for Android (one app for tablets and phones) — map for Claude
 
 Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. The desktop app is `../reed`
 (its own git repo and `CLAUDE.md`, which has the full Linux ↔ tablet file table). Human setup notes: `DEVELOPING.md`.
@@ -54,8 +54,9 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
 ## Rules that bite
 
 - Phones: `narrowScreen()` (Components.kt, width < 600 dp) switches the few things too wide for a phone to a
-  stacked layout (reader toolbar in two rows, find bar along the bottom, safe-home card, colour/help dialogs,
-  Recently opened as a strip of covers along the bottom, `RecentStrip`); the pen palette is hidden on phones unless the toolbar's pen button is on (pref `pen_tools`).
+  stacked layout (reader toolbar in two rows, find bar along the bottom, safe-home card, colour/help dialogs).
+  `phoneScreen()` (short side < 600 dp, so a phone held sideways too) gives Recently opened as a strip of covers along the
+  bottom (`RecentStrip`) and hides the pen palette unless the toolbar's pen button is on (pref `pen_tools`).
   The tablet (≥ 711 dp either way) never takes those paths — keep phone-only changes behind it.
 - Always left to right: devices in Arabic (the Xiaomi Pad 6 is) would otherwise mirror the app. `ReedTheme` forces
   `LayoutDirection.Ltr`, and `ReedMenu`/`ReedAlert` do it again inside (menus and dialogs are their own windows, which

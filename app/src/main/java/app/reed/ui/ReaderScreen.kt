@@ -160,7 +160,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     var pressClosedPanel by remember { mutableStateOf(false) }     // the last press only closed the contents / search
     var tocWidth by remember { mutableFloatStateOf(data.float("toc_width", 340f)) }
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat()
-    val narrow = narrowScreen()                     // a phone: the toolbar is two rows, so what sits below it starts lower
+    val narrow = narrowScreen()                     // a phone upright: the toolbar is two rows, so what sits below it starts lower
+    val phone = phoneScreen()
     val below = if (narrow) 56.dp else 0.dp
     var penTools by remember { mutableStateOf(data.bool("pen_tools", false)) }     // a phone: the pen palette only when switched on (toolbar's pen button)
 
@@ -306,11 +307,11 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
                 onToc = { tocOpen = !tocOpen }, onSearch = { searchOpen = true }, onShare = { share(context, path) },
                 onNight = { night = !night; data.setBool("night", night) },
                 popups = popups, twoRows = narrow,
-                penTools = penTools, onPenTools = if (narrow) ({ penTools = !penTools; data.setBool("pen_tools", penTools) }) else null,
+                penTools = penTools, onPenTools = if (phone) ({ penTools = !penTools; data.setBool("pen_tools", penTools) }) else null,
             )
         }
 
-        AnimatedVisibility(ui && (!narrow || penTools),
+        AnimatedVisibility(ui && (!phone || penTools),
             enter = fadeIn(tween(220)) + slideInHorizontally(spring(dampingRatio = 0.8f, stiffness = 380f)) { it * 3 / 2 },
             exit = fadeOut(tween(180)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it * 3 / 2 },
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 84.dp + below, end = 18.dp, bottom = 14.dp)) {

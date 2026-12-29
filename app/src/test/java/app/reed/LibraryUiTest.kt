@@ -98,6 +98,18 @@ class LibraryUiTest {
 
     @Test @Config(qualifiers = "w451dp-h977dp-port-560dpi") fun recentsFlyInOnThePhone() = recentsFlyIn()
 
+    /** The screen's size picks the layout: a phone, either way up, has Recently opened along the bottom; a tablet on the right. */
+    private fun recentsArrow() = compose.onNodeWithContentDescription("Recently opened").fetchSemanticsNode().boundsInRoot.center.let { c ->
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        Offset(c.x / root.width, c.y / root.height)
+    }
+    private fun assertAtTheBottom() = recentsArrow().let { assertTrue("$it", it.x in 0.45f..0.55f && it.y > 0.9f) }
+    private fun assertOnTheRight() = recentsArrow().let { assertTrue("$it", it.x > 0.95f && it.y in 0.4f..0.6f) }
+    @Test @Config(qualifiers = "w451dp-h977dp-port-560dpi") fun phoneLayout() = assertAtTheBottom()
+    @Test @Config(qualifiers = "w977dp-h451dp-land-560dpi") fun phoneLayoutSideways() = assertAtTheBottom()
+    @Test fun tabletLayout() = assertOnTheRight()
+    @Test @Config(qualifiers = "w711dp-h1138dp-port-xhdpi") fun tabletLayoutUpright() = assertOnTheRight()
+
     @Test fun deleteAStar() {
         holdStar(ANATOMY)
         compose.onNodeWithText("Delete star…").performClick()
