@@ -2,18 +2,24 @@
 
 A calm library and reader for PDFs, e-books, comics and images on Linux (Python · PySide6 · PyMuPDF).
 
-- **Library** — your folders and files as cards with thumbnails and reading progress.
-  Drag files onto a folder (or a path segment at the top) to move them; drop files
-  from Dolphin to add them. Right-click for rename / move / trash.
-- **Reader** — only the pages. Everything else hides behind the small button in the
-  top-left corner (or `Ctrl+M`). Drag on text to select it; drag on empty space to
+- **Library** — a night sky: each folder is a star, and clicking it brings out its files in boxes
+  around it. Drag stars, boxes and files to arrange them; drop files from Dolphin on a star to add
+  them. Right-click for the menus.
+- **Reader** — only the pages. The controls drop down when you point at the top edge
+  (or press `M`). Drag on text to select it; drag on empty space to
   scroll. Mouse back button returns to the library. Your place in each file is remembered.
 
 Press **F1** in the app for all keyboard shortcuts.
 
-## Run
+The Android app (tablets and phones) is [reed-android](https://github.com/OnlyKazom/reed-android).
+
+## Install
+
+Made for Arch-based Linux (Arch, CachyOS, …): the installer gets PySide6 with `pacman`.
 
 ```sh
+git clone https://github.com/OnlyKazom/reed.git
+cd reed
 ./install.sh      # creates .venv if needed and adds reed to the app launcher
 ./run.sh [file]
 ```
