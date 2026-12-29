@@ -22,7 +22,8 @@ screen and lays itself out to fit. Needs Android 8 or newer and a 64-bit ARM dev
   Reading position is remembered for every file.
 - **Pen** — draws with pressure (smooth, tapered strokes), highlighter blends like a real marker,
   eraser. The pen's eraser end or side button always erases. While the pen is drawing, a resting palm is
-  ignored. Two-finger tap = undo. Long-press text → copy / highlight / find. Long-press anywhere else and
+  ignored. Two-finger tap = undo. No pen? Hold the sky in the library and switch on "Draw with a finger":
+  one finger draws, two scroll. Long-press text → copy / highlight / find. Long-press anywhere else and
   draw a loop touching pen ink (or long-press right on it) to pick it up: drag it to move it, pinch and twist
   with two fingers (anywhere) to resize and turn it, or delete it.
 - **Handwriting → text** (experimental) — the "T" in the ink palette. While it's on, what the pen writes turns

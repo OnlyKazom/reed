@@ -58,6 +58,8 @@ Kotlin · Jetpack Compose · MuPDF `fitz` 1.28.5 (arm64). Package `app.reed`. Th
   `phoneScreen()` (short side < 600 dp, so a phone held sideways too) gives Recently opened as a strip of covers along the
   bottom (`RecentStrip`) and hides the pen palette unless the toolbar's pen button is on (pref `pen_tools`).
   The tablet (≥ 711 dp either way) never takes those paths — keep phone-only changes behind it.
+- "Draw with a finger" (pref `finger_draws`, off; in the sky's hold menu, for devices without a pen) → `PageView.fingerDraws`:
+  one finger draws with the chosen tool, two scroll / zoom, a quick tap is a tap. On a phone only while the pen palette is out.
 - Always left to right: devices in Arabic (the Xiaomi Pad 6 is) would otherwise mirror the app. `ReedTheme` forces
   `LayoutDirection.Ltr`, and `ReedMenu`/`ReedAlert` do it again inside (menus and dialogs are their own windows, which
   take the device's direction). A new Popup/Dialog must do the same. Test: `ArabicLayoutTest`.

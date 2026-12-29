@@ -252,6 +252,7 @@ class AppScreenshotsTest {
 
     @Config(qualifiers = "w977dp-h451dp-land-560dpi")
     @Test fun phoneSideways() {
+        AppData.get(ApplicationProvider.getApplicationContext()).setBool("finger_draws", true)
         compose.onNodeWithContentDescription("Recently opened").performClick()
         compose.mainClock.advanceTimeBy(1000)
         shot("08-phone-sideways-home")
@@ -262,9 +263,15 @@ class AppScreenshotsTest {
         compose.mainClock.advanceTimeBy(600)
         shot("09-phone-sideways-reader")
         compose.onAllNodesWithContentDescription("Eraser").assertCountEquals(0)     // the pen palette waits for its button
+        assertFalse("nothing to draw with yet: a finger scrolls", view.fingerDraws)
         compose.onNodeWithContentDescription("Pen tools").performClick()
         compose.mainClock.advanceTimeBy(600)
         shot("10-phone-sideways-pen")
         compose.onNodeWithContentDescription("Eraser").assertExists()
+        assertTrue("switched on, and the palette is out", view.fingerDraws)
+        compose.onNodeWithContentDescription("Pen tools").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertFalse("put away: a finger scrolls again", view.fingerDraws)
     }
 }

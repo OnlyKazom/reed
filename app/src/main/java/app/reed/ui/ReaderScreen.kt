@@ -214,6 +214,8 @@ fun ReaderScreen(data: AppData, path: String, onBack: () -> Unit) {
     LaunchedEffect(Unit) { Translate.prepareOffline() }      // the offline translator, downloaded once on Wi-Fi
     LaunchedEffect(selText) { if (selText == null) { transJob?.cancel(); trans = null } }   // no selection, no translation
     LaunchedEffect(ui) { view.pinScrollbar = ui }          // the scrollbar stays up while the controls are open
+    // a finger draws only if that's switched on (library menu); on a phone only while the pen palette is, so it can always be stopped
+    LaunchedEffect(penTools, phone) { view.fingerDraws = data.bool("finger_draws", false) && (!phone || penTools) }
     LaunchedEffect(tool, penColor, penWidth, markerColor, markerWidth) {
         view.tool = tool; view.penColor = penColor; view.penWidth = penWidth; view.markerColor = markerColor; view.markerWidth = markerWidth
         data.prefs.edit().putString("tool", tool.name).putInt("pen_color", penColor).putFloat("pen_width", penWidth)

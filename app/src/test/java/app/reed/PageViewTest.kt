@@ -415,6 +415,84 @@ class PageViewTest {
         assertEquals("fingers never draw", 1, view.ink.pages[0]!!.strokes.size)
     }
 
+    // ---- the "Draw with a finger" setting
+
+    /** One finger from the first point to the last, `ms` in all. */
+    private fun fingerPath(vararg pts: Pair<Float, Float>, ms: Long = 340) {
+        shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+        downTime = SystemClock.uptimeMillis()
+        pts.forEachIndexed { k, (x, y) ->
+            val action = when (k) { 0 -> MotionEvent.ACTION_DOWN; pts.size - 1 -> MotionEvent.ACTION_UP; else -> MotionEvent.ACTION_MOVE }
+            view.onTouchEvent(event(action, x, y, 0.3f, MotionEvent.TOOL_TYPE_FINGER, t = downTime + ms * k / (pts.size - 1)))
+        }
+        idle()
+    }
+    private val line = Array(21) { 600f + 20f * it to 700f + 10f * it }
+
+    @Test fun aFingerDrawsWhenThatsSwitchedOn() {
+        val before = view.position()
+        view.fingerDraws = true
+        fingerPath(*line)
+        val strokes = view.ink.pages[0]!!.strokes
+        assertEquals(listOf(Tool.PEN), strokes.map { it.tool })
+        assertEquals("an even line, not the finger's pressure", PageView.FINGER_PRESSURE, strokes[0].points[2], 0.001f)
+        assertEquals("the page stayed put", before, view.position())
+        view.tool = Tool.NONE                                  // the hand: a finger scrolls again
+        fingerPath(*Array(11) { 1200f to 1200f - 70f * it })
+        assertEquals(1, view.ink.pages[0]!!.strokes.size)
+        assertTrue("scrolled", view.position() != before)
+    }
+
+    @Test fun aQuickTapOfADrawingFingerShowsTheControls() {
+        view.fingerDraws = true
+        fingerPath(1800f to 1300f, 1801f to 1301f, ms = 90)
+        assertTrue("no dot", view.ink.pages[0]?.strokes.isNullOrEmpty())
+        assertEquals("the controls toggled", 1, taps)
+    }
+
+    @Test fun twoFingersScrollAndNeitherDrawNorErase() {
+        penStroke(1150f, 1200f, 200f)
+        view.fingerDraws = true
+        for (t in listOf(Tool.PEN, Tool.ERASER)) {
+            view.tool = t
+            shadowOf(Looper.getMainLooper()).idleFor(PageView.PALM_GUARD_MS + 50, TimeUnit.MILLISECONDS)
+            val before = view.position()
+            downTime = SystemClock.uptimeMillis()
+            val at = if (t == Tool.PEN) 1200f else 480f          // (the eraser: on the stroke, wherever the page went)
+            val dir = if (t == Tool.PEN) -60 else 60
+            fingers(MotionEvent.ACTION_DOWN, 1200f to at)
+            fingers(MotionEvent.ACTION_POINTER_DOWN, 1200f to at, 1500f to at, index = 1)
+            for (k in 1..12) fingers(MotionEvent.ACTION_MOVE, 1200f to at + k * dir, 1500f to at + k * dir)
+            fingers(MotionEvent.ACTION_POINTER_UP, 1200f to at + 12 * dir, 1500f to at + 12 * dir, index = 1)
+            fingers(MotionEvent.ACTION_CANCEL, 1200f to at + 12 * dir)
+            idle()
+            assertEquals("$t: the stroke is as it was", 1, view.ink.pages[0]!!.strokes.size)
+            assertTrue("$t scrolled: ${view.position()}", view.position() != before)
+        }
+    }
+
+    @Test fun aFingerErasesWhenItRubsButNotWhenItTaps() {
+        penStroke(600f, 700f, 400f)
+        view.fingerDraws = true; view.tool = Tool.ERASER
+        val inkBefore = view.ink.pages[0]!!.strokes.toList()
+        fingerPath(600f to 700f, 601f to 700f, ms = 90)
+        assertEquals("a tap", inkBefore, view.ink.pages[0]!!.strokes.toList())
+        fingerPath(*Array(21) { 560f + 25f * it to 660f }, ms = 340)
+        fingerPath(*Array(21) { 560f + 25f * it to 700f }, ms = 340)
+        fingerPath(*Array(21) { 560f + 25f * it to 740f }, ms = 340)
+        assertTrue("rubbed out", view.ink.pages[0]?.strokes.orEmpty().toList() != inkBefore)
+    }
+
+    @Test fun aPalmRightAfterThePenDoesntDraw() {
+        view.fingerDraws = true
+        penStroke(600f, 500f, 300f)
+        downTime = SystemClock.uptimeMillis()
+        finger(MotionEvent.ACTION_DOWN, 1200f, 1200f)
+        for (k in 1..10) finger(MotionEvent.ACTION_MOVE, 1200f + k * 20, 1200f)
+        finger(MotionEvent.ACTION_UP, 1400f, 1200f)
+        assertEquals("only the pen's stroke", 1, view.ink.pages[0]!!.strokes.size)
+    }
+
     /** Lifting the pen and swiping at once scrolls, exactly as far as the same swipe does later. */
     @Test fun aSwipeRightAfterThePenScrolls() {
         fun swipe(): Double {

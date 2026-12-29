@@ -154,6 +154,7 @@ class Lib(
         MenuItem("Animate opening and closing", checked = data.bool("animations", true)) {
             data.setBool("animations", !data.bool("animations", true)); map.animate = data.bool("animations", true)
         },
+        MenuItem("Draw with a finger", checked = data.bool("finger_draws", false)) { data.setBool("finger_draws", !data.bool("finger_draws", false)) },
         MenuItem("Gestures & pen") { dialog(LibDialog.Help) },
     ))
 
@@ -901,6 +902,7 @@ private fun HelpDialog(onClose: () -> Unit) {
         "Pen" to "Draws, highlights or erases (pick the tool from the reader's controls)",
         "Pen eraser end / side button" to "Erases, whatever tool is picked",
         "Hand tool" to "The pen scrolls and selects like a finger",
+        "Draw with a finger" to "Switch it on in the sky's menu, for screens without a pen: one finger draws with the picked tool, two scroll and zoom, the hand tool scrolls as usual",
         "Tap the page" to "Show or hide the reader's controls",
         "Finger" to "Scroll · pinch to zoom · double-tap to zoom",
         "Long-press text" to "Select it, then copy or highlight",

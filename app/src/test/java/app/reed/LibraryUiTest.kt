@@ -125,6 +125,17 @@ class LibraryUiTest {
         assertEquals(listOf("surgery", "anatomy", "pharmacology"), data.store.folders.map { it.name })
     }
 
+    @Test fun drawWithAFingerIsOffUntilSwitchedOn() {
+        assertFalse(data.bool("finger_draws", false))
+        for (on in listOf(true, false)) {
+            holdAt(Sky.screen(compose, Offset(0f, 250f)))
+            compose.onNodeWithText("Draw with a finger").performClick()
+            compose.waitForIdle()
+            assertEquals(on, data.bool("finger_draws", false))
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))    // the clock catches up with the hold's made-up times
+        }
+    }
+
     @Test fun newGroupShowsUp() {
         compose.waitForIdle()
         compose.onNodeWithText("+  New group").performClick()

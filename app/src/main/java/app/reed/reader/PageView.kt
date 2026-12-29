@@ -302,6 +302,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     var ink: InkDoc = InkDoc(null)
         set(v) { field = v; invalidate(); notifyInk() }
     var tool = Tool.PEN
+    var fingerDraws = false                 // a finger draws with the chosen tool too (a setting, for screens without a pen)
         set(v) { field = v; invalidate() }
     var penColor = Color.rgb(20, 24, 38)
     var penWidth = 1.6f                 // points
@@ -911,17 +912,7 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
             return true
         }
 
-        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            if (picked != null) { clearPicked(); return true }
-            val hit = locate(e.x, e.y)
-            if (hit != null) {
-                val (i, x, y) = hit
-                links[i]?.firstOrNull { it.rect.contains(x, y) }?.let { followLink(it); return true }
-            }
-            if (selAnchor != null) { clearSelection(); return true }
-            callbacks.onTap()
-            return true
-        }
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean { tapAt(e.x, e.y); return true }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
             val wide = fitZoom("width")
@@ -960,6 +951,26 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
     private var twoFingerX = 0f
     private var twoFingerY = 0f
 
+    /** A tap on the page: a link is followed, picked ink or a selection let go, else the controls show / hide. */
+    private fun tapAt(sx: Float, sy: Float) {
+        if (picked != null) { clearPicked(); return }
+        val hit = locate(sx, sy)
+        if (hit != null) {
+            val (i, x, y) = hit
+            links[i]?.firstOrNull { it.rect.contains(x, y) }?.let { followLink(it); return }
+        }
+        if (selAnchor != null) { clearSelection(); return }
+        callbacks.onTap()
+    }
+
+    // With `fingerDraws`, a finger draws with the pen, highlighter or eraser (the hand tool: it scrolls). A second
+    // finger turns the touch into scrolling / zooming; a quick tap that hardly moved is still a tap.
+    private var fingerInk = false
+    private var inkFar = false
+    private var inkDownX = 0f
+    private var inkDownY = 0f
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
     private fun isPen(e: MotionEvent, index: Int = e.actionIndex): Boolean {
         val t = e.getToolType(index)
         return t == MotionEvent.TOOL_TYPE_STYLUS || t == MotionEvent.TOOL_TYPE_ERASER
@@ -997,14 +1008,26 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         }
 
         // --- the pen draws (unless the hand tool is chosen: then it behaves like a finger); on picked-up ink it moves it
-        if (action == MotionEvent.ACTION_DOWN && isPen(e) && penTool(e) != Tool.NONE) {
-            if (onPicked(e.x, e.y)) startDrag(e.getPointerId(0), e.x, e.y) else startInk(e)
+        if (action == MotionEvent.ACTION_DOWN && penTool(e) != Tool.NONE &&
+            (isPen(e) || fingerDraws && SystemClock.uptimeMillis() - lastStylusTime >= PALM_GUARD_MS)) {     // (right after the pen, a finger is a palm)
+            if (onPicked(e.x, e.y)) startDrag(e.getPointerId(0), e.x, e.y)
+            else { fingerInk = !isPen(e); inkFar = false; inkDownX = e.x; inkDownY = e.y; startInk(e) }
             return true
         }
-        if (inkGesture) {
+        if (inkGesture && fingerInk && action == MotionEvent.ACTION_POINTER_DOWN) {
+            // a second finger: not drawing after all, the two fingers scroll / zoom (handled below, as with the hand)
+            cancelInk()
+            val down = MotionEvent.obtain(e.downTime, e.eventTime, MotionEvent.ACTION_DOWN, e.getX(0), e.getY(0), 0)
+            gestures.onTouchEvent(down); scaleDetector.onTouchEvent(down); down.recycle()
+        } else if (inkGesture) {
             when (action) {
-                MotionEvent.ACTION_MOVE -> continueInk(e)
-                MotionEvent.ACTION_UP -> finishInk(e)
+                MotionEvent.ACTION_MOVE -> {
+                    if (hypot(e.x - inkDownX, e.y - inkDownY) > touchSlop) inkFar = true
+                    continueInk(e)
+                }
+                MotionEvent.ACTION_UP ->
+                    if (fingerInk && !inkFar && e.eventTime - e.downTime < FINGER_TAP_MS) { cancelInk(); tapAt(e.x, e.y) }
+                    else { inkFar = true; finishInk(e) }
                 MotionEvent.ACTION_CANCEL -> cancelInk()
             }
             return true         // fingers touching meanwhile (a resting palm) are ignored
@@ -1149,11 +1172,16 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         inkGesture = false
         activePath = null
         inkPoints = FloatArrayList()
+        if (fingerInk) hoverX = -1f              // (a finger doesn't hover: the eraser's circle goes with it)
         invalidate()
     }
 
-    private fun addSample(sx: Float, sy: Float, pressure: Float) {
-        if (inkTool == Tool.ERASER) { eraseTo(sx, sy); return }
+    private fun addSample(sx: Float, sy: Float, pressure_: Float) {
+        val pressure = if (fingerInk) FINGER_PRESSURE else pressure_
+        if (inkTool == Tool.ERASER) {
+            if (!fingerInk || inkFar) eraseTo(sx, sy)      // (a finger that has hardly moved may still be a tap, or the first of two)
+            return
+        }
         val r = rects.getOrNull(inkPage) ?: return
         val x = (sx + offX - r.left) / ps(inkPage)
         val y = ((sy + offY - r.top) / ps(inkPage)).toFloat()
@@ -1648,6 +1676,8 @@ class PageView(context: Context, private val engine: DocEngine) : View(context),
         const val BAR_TOUCH_DP = 30           // width of the strip that grabs it (only while visible)
         const val MARKER_ALPHA = 110
         const val FLIP_MS = 280L              // ← / → glide to the next whole page this fast
+        const val FINGER_TAP_MS = 300L        // a drawing finger down and up within this, hardly moving: a tap, not a dot
+        const val FINGER_PRESSURE = 0.75f     // a finger's line: about the pen's nominal width (Ink.widthAt)
         const val GRIP_KNOB_DP = 7.5f         // the round knob at each end of selected text
         const val GRIP_TOUCH_DP = 24f         // how close a finger has to land to take hold of it
         const val PICK_DP = 10f               // how close to pen ink a long press picks it up
