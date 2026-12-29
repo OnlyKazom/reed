@@ -1,20 +1,20 @@
 # reed for Android
 
 The Android / tablet port of reed — a calm library and reader for PDFs, e-books,
-comics and images, with pressure-sensitive pen ink. Built tablet-first (Honor Pad 10),
-works on phones too.
+comics and images, with pressure-sensitive pen ink. One app for tablets and phones: it looks at the
+screen and lays itself out to fit. Needs Android 8 or newer and a 64-bit ARM device (nearly all are).
 
 ## Install
 
-1. Copy **`reed.apk`** (in this folder) to the tablet — USB, Telegram to yourself, Drive, …
-2. Open it on the tablet. Android asks to allow installing from that app ("unknown apps"): allow it once.
+1. On the tablet or phone, download **`reed.apk`** from the [latest release](https://github.com/OnlyKazom/reed-android/releases/latest).
+2. Open it. Android asks to allow installing from that app ("unknown apps"): allow it once.
 3. Open **reed** from the app drawer.
 
 ## What's in it
 
 - **Library** — reed's own folders (colour + emoji), each with columns → groups → numbered files.
   Long-press and drag files, groups, columns and folders to rearrange. Recently opened on the right
-  (a pop-up panel on phones). Search, rename, delete, import a whole folder, add files.
+  (along the bottom on phones). Search, rename, delete, import a whole folder, add files.
   "Open with reed" / "Share to reed" from other apps.
 - **Reader** — clean screen: a tap on the page shows the controls (contents, find, share, zoom, night
   pages, black background, page scrubber), the ink palette on the right and the system's navigation bar (so its
